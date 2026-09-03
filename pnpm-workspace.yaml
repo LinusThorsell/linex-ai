@@ -1,0 +1,7 @@
+packages:
+  - manager-ui
+
+minimumReleaseAge: 10080
+
+allowBuilds:
+  esbuild: true

@@ -1,0 +1,28 @@
+{
+  "name": "@linex/repository",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "packageManager": "pnpm@11.25.0+sha512.5cde925b4f075f725eb71fbae18a42ffe784524789f19b61c731cb8721ec28aaee160e01a8d5af4fedb2a42cdbf300efe23db356b0d4a17b4d63e11f8ab7c956",
+  "engines": {
+    "node": "24.20.0",
+    "pnpm": "11.25.0"
+  },
+  "scripts": {
+    "build:ui": "corepack pnpm --filter @linex/manager-ui build",
+    "check:ui": "corepack pnpm --filter @linex/manager-ui check",
+    "format": "prettier --write README.md CONTRIBUTING.md docs/development manager-ui tooling tests package.json pnpm-workspace.yaml eslint.config.mjs prettier.config.mjs",
+    "format:check": "prettier --check README.md CONTRIBUTING.md docs/development manager-ui tooling tests package.json pnpm-workspace.yaml eslint.config.mjs prettier.config.mjs",
+    "lint": "eslint .",
+    "test:unit": "node --test tests/repository/*.test.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.8.1",
+    "eslint-plugin-svelte": "3.23.0",
+    "globals": "17.11.0",
+    "prettier": "3.9.6",
+    "prettier-plugin-svelte": "4.1.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.68.0"
+  }
+}

@@ -1,0 +1,27 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Tool and dependency state
+.cache/
+node_modules/
+**/node_modules/
+target/
+.svelte-kit/
+build/
+coverage/
+
+# Nix outputs
+result
+result-*
+
+# Editors and operating systems
+.DS_Store
+.idea/
+.vscode/
+*.swp
