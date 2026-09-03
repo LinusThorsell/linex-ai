@@ -6,7 +6,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const pins = JSON.parse(readFileSync(`${root}/tooling/pins.json`, 'utf8'));
 const allowed = new Set(pins.license.allowedDependencyLicenses);
 
-const report = JSON.parse(
+const pnpmReport = JSON.parse(
   execFileSync('corepack', ['pnpm', 'licenses', 'list', '--json'], {
     cwd: root,
     encoding: 'utf8',
@@ -14,25 +14,123 @@ const report = JSON.parse(
   }),
 );
 
-const licenseExpressions = Object.keys(report);
-if (licenseExpressions.length === 0) {
+const pnpmLicenseExpressions = Object.keys(pnpmReport);
+if (pnpmLicenseExpressions.length === 0) {
   throw new Error('dependency license report was empty');
 }
 
-function identifiers(expression) {
-  return expression
-    .replaceAll('(', ' ')
-    .replaceAll(')', ' ')
-    .split(/\s+/)
-    .filter((token) => token && !['AND', 'OR'].includes(token));
+function hasApprovedLicenseChoice(expression) {
+  const tokens = expression.match(/\(|\)|AND|OR|WITH|[^\s()]+/g) ?? [];
+  let index = 0;
+
+  function primary() {
+    if (tokens[index] === '(') {
+      index += 1;
+      const result = orExpression();
+      if (tokens[index] !== ')') throw new Error(`invalid SPDX expression: ${expression}`);
+      index += 1;
+      return result;
+    }
+    const identifier = tokens[index];
+    if (!identifier || ['AND', 'OR', 'WITH', ')'].includes(identifier)) {
+      throw new Error(`invalid SPDX expression: ${expression}`);
+    }
+    index += 1;
+    let result = allowed.has(identifier);
+    if (tokens[index] === 'WITH') {
+      index += 1;
+      const exception = tokens[index];
+      if (!exception || ['AND', 'OR', 'WITH', '(', ')'].includes(exception)) {
+        throw new Error(`invalid SPDX expression: ${expression}`);
+      }
+      index += 1;
+      result &&= allowed.has(exception);
+    }
+    return result;
+  }
+
+  function andExpression() {
+    let result = primary();
+    while (tokens[index] === 'AND') {
+      index += 1;
+      result = primary() && result;
+    }
+    return result;
+  }
+
+  function orExpression() {
+    let result = andExpression();
+    while (tokens[index] === 'OR') {
+      index += 1;
+      result = andExpression() || result;
+    }
+    return result;
+  }
+
+  const result = orExpression();
+  if (index !== tokens.length) throw new Error(`invalid SPDX expression: ${expression}`);
+  return result;
 }
 
-const rejected = licenseExpressions.filter((expression) =>
-  identifiers(expression).some((identifier) => !allowed.has(identifier)),
+const rejectedPnpm = pnpmLicenseExpressions.filter(
+  (expression) => !hasApprovedLicenseChoice(expression),
 );
 
-if (rejected.length > 0) {
-  throw new Error(`unapproved dependency license expression(s): ${rejected.sort().join(', ')}`);
+if (rejectedPnpm.length > 0) {
+  throw new Error(
+    `unapproved pnpm dependency license expression(s): ${rejectedPnpm.sort().join(', ')}`,
+  );
 }
 
-console.log(`Dependency licenses verified: ${licenseExpressions.sort().join(', ')}`);
+const cargoMetadata = JSON.parse(
+  execFileSync('cargo', ['metadata', '--locked', '--format-version', '1'], {
+    cwd: root,
+    encoding: 'utf8',
+  }),
+);
+const workspaceIds = new Set(cargoMetadata.workspace_members);
+const cargoDependencies = cargoMetadata.packages.filter((pkg) => !workspaceIds.has(pkg.id));
+if (cargoDependencies.length === 0) throw new Error('Cargo dependency license report was empty');
+
+const rejectedCargo = cargoDependencies.filter(
+  (pkg) => !pkg.license || !hasApprovedLicenseChoice(pkg.license),
+);
+if (rejectedCargo.length > 0) {
+  throw new Error(
+    `unapproved Cargo dependency license(s): ${rejectedCargo
+      .map((pkg) => `${pkg.name}@${pkg.version} (${pkg.license ?? 'missing'})`)
+      .sort()
+      .join(', ')}`,
+  );
+}
+
+const cratesIoSource = 'registry+https://github.com/rust-lang/crates.io-index';
+const rejectedSources = cargoDependencies.filter((pkg) => pkg.source !== cratesIoSource);
+if (rejectedSources.length > 0) {
+  throw new Error(
+    `Cargo dependencies must resolve from crates.io: ${rejectedSources
+      .map((pkg) => `${pkg.name}@${pkg.version} (${pkg.source})`)
+      .sort()
+      .join(', ')}`,
+  );
+}
+
+for (const [name, pin] of Object.entries(pins.rustDependencies)) {
+  const pkg = cargoDependencies.find(
+    (candidate) => candidate.name === name && candidate.version === pin.version,
+  );
+  if (!pkg) throw new Error(`pinned Cargo dependency was not resolved: ${name}@${pin.version}`);
+  if (pkg.license !== pin.license) {
+    throw new Error(`${name}@${pin.version} license changed from ${pin.license} to ${pkg.license}`);
+  }
+  if (pkg.repository !== pin.repository) {
+    throw new Error(
+      `${name}@${pin.version} repository changed from ${pin.repository} to ${pkg.repository}`,
+    );
+  }
+}
+
+console.log(`pnpm dependency licenses verified: ${pnpmLicenseExpressions.sort().join(', ')}`);
+console.log(
+  `Cargo dependency licenses and crates.io provenance verified for ${cargoDependencies.length} packages.`,
+);

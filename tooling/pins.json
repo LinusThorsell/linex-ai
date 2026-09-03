@@ -16,6 +16,62 @@
   "containers": {
     "gitleaks": "docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
   },
+  "rustDependencies": {
+    "proptest": {
+      "version": "1.11.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/proptest-rs/proptest",
+      "defaultFeatures": false,
+      "features": ["std"],
+      "kind": "dev",
+      "crates": ["linex-domain"]
+    },
+    "serde": {
+      "version": "1.0.229",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/serde-rs/serde",
+      "defaultFeatures": false,
+      "features": ["std"],
+      "kind": "normal",
+      "crates": ["linex-domain"]
+    },
+    "serde_json": {
+      "version": "1.0.151",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/serde-rs/json",
+      "defaultFeatures": false,
+      "features": ["std"],
+      "kind": "dev",
+      "crates": ["linex-application", "linex-domain"]
+    },
+    "thiserror": {
+      "version": "2.0.20",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/dtolnay/thiserror",
+      "defaultFeatures": false,
+      "features": [],
+      "kind": "normal",
+      "crates": ["linex-application", "linex-domain"]
+    },
+    "time": {
+      "version": "0.3.55",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/time-rs/time",
+      "defaultFeatures": false,
+      "features": ["formatting", "parsing", "std"],
+      "kind": "normal",
+      "crates": ["linex-domain"]
+    },
+    "uuid": {
+      "version": "1.26.0",
+      "license": "Apache-2.0 OR MIT",
+      "repository": "https://github.com/uuid-rs/uuid",
+      "defaultFeatures": false,
+      "features": ["std", "v7"],
+      "kind": "normal",
+      "crates": ["linex-domain"]
+    }
+  },
   "npmDependencies": {
     "@eslint/js": "10.0.1",
     "@sveltejs/adapter-node": "5.5.7",

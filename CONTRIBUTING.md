@@ -24,7 +24,7 @@ Do not weaken a normative requirement, modify `spec.md` or an accepted ADR, or c
 
 ## Secrets and test data
 
-Never commit credentials, tokens, private keys, production identifiers, customer data, or real provider payloads. Use only safe synthetic fixtures. M1.1's `.env.example` is intentionally documentation-only; later runtime examples must leave secrets blank or point to local/deployment secret facilities.
+Never commit credentials, tokens, private keys, production identifiers, customer data, or real provider payloads. Use only safe synthetic fixtures. M1.2's `.env.example` is intentionally documentation-only; later runtime examples must leave secrets blank or point to local/deployment secret facilities.
 
 Run `make check-secrets` before handoff. Do not add broad scanner allowlists to make a finding disappear.
 

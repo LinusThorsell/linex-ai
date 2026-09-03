@@ -27,5 +27,12 @@ for (const manifestPath of ['package.json', 'manager-ui/package.json']) {
   }
 }
 
+for (const manifestPath of ['crates/application/Cargo.toml', 'crates/domain/Cargo.toml']) {
+  const manifest = readFileSync(`${root}/${manifestPath}`, 'utf8');
+  if (!manifest.includes('license-file.workspace = true')) {
+    throw new Error(`${manifestPath} must inherit the repository license file`);
+  }
+}
+
 console.log(`PolyForm Shield 1.0.0 checksum verified: ${digest}`);
 console.log(`Required notice verified: ${pins.license.requiredNotice}`);

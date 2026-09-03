@@ -2,7 +2,7 @@
 
 Versions are reviewed implementation artifacts rather than timeless product policy. Every active tool, direct dependency, package manager, and container image is fixed in a machine-readable file and checked against `tooling/pins.json`.
 
-## Active M1.1 pins
+## Active M1.2 pins
 
 | Item            | Pin                                                                               | Authoritative file                           | Primary source                                                                             |
 | --------------- | --------------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -15,20 +15,33 @@ Versions are reviewed implementation artifacts rather than timeless product poli
 
 The exact SvelteKit, Svelte, adapter-node, Vite, TypeScript, ESLint, and Prettier dependency versions are declared in `package.json` and `manager-ui/package.json`, mirrored by `tooling/pins.json`, and resolved by `pnpm-lock.yaml`.
 
+The M1.2 Rust libraries are exact-pinned in the workspace manifest, mirrored with their approved features, licenses, and upstream repositories in `tooling/pins.json`, and transitively fixed by `Cargo.lock`:
+
+| Crate        | Version | Enabled features               | Purpose                                      |
+| ------------ | ------- | ------------------------------ | -------------------------------------------- |
+| `uuid`       | 1.26.0  | `std`, `v7`                    | UUIDv7 validation and process-local ordering |
+| `time`       | 0.3.55  | `std`, `formatting`, `parsing` | Canonical RFC 3339 UTC timestamps            |
+| `serde`      | 1.0.229 | `std`                          | Explicit primitive serialization contracts   |
+| `thiserror`  | 2.0.20  | none                           | Layer-owned typed Rust errors                |
+| `proptest`   | 1.11.0  | `std` (development only)       | Primitive property tests                     |
+| `serde_json` | 1.0.151 | `std` (development only)       | Serialization contract tests                 |
+
+All six direct Rust dependencies are `MIT OR Apache-2.0` and resolve from crates.io. Their upstream repositories are checked from Cargo metadata against `tooling/pins.json`.
+
 ## Resolution rules
 
 - Direct dependency specifications must be one exact version. Ranges, dist-tags, and unpinned Git references fail repository checks.
 - `pnpm-lock.yaml` fixes every transitive package and integrity value. Ordinary setup uses `--frozen-lockfile`.
 - pnpm applies a seven-day minimum release age to new resolutions. An urgent security update requires a reviewed, narrowly documented exception.
-- Dependency lifecycle scripts are denied unless named in `allowBuilds`. M1.1 permits only `esbuild`, whose pinned native executable is required by Vite.
+- Dependency lifecycle scripts are denied unless named in `allowBuilds`. The JavaScript graph permits only `esbuild`, whose pinned native executable is required by Vite. Rust build dependencies are forbidden for the M1.2 product crates; transitive crate build scripts remain fixed and reviewed through `Cargo.lock`.
 - Container references include both a readable version tag and a full immutable manifest digest. Floating tags such as `latest` are prohibited.
-- License expressions are checked against the approved allowlist. Unknown or additional expressions fail until explicitly reviewed; automated results are not legal advice.
+- License expressions must provide at least one complete choice from the approved allowlist. Every conjunct and exception in the selected SPDX branch must be approved; automated results are not legal advice.
 
 ## Dependency-license policy
 
 The product owner approved the globally allowed SPDX identifiers in `tooling/pins.json`. The list includes [Blue Oak Model License 1.0.0](https://blueoakcouncil.org/license/1.0.0) as a permissive license and [Mozilla Public License 2.0](https://www.mozilla.org/en-US/MPL/2.0/) as a file-level copyleft license. Neither changes the repository's PolyForm Shield license. Any distribution that contains MPL-covered source or executable form must still satisfy the MPL's notice and source-availability conditions for those covered files.
 
-The current BlueOak-licensed `minimatch` and MPL-licensed `lightningcss` packages enter through development tooling. M10.5 owns release-artifact notices, SBOM production, and final counsel review. Global approval means future dependencies using an allowed identifier pass the automated identifier check; reviewers must still evaluate dependency purpose, provenance, obligations, and artifact contents during updates.
+The current BlueOak-licensed `minimatch` and MPL-licensed `lightningcss` packages enter through development tooling. M10.5 owns release-artifact notices, SBOM production, and final counsel review. Global approval means future dependencies using an allowed identifier pass the automated identifier check; reviewers must still evaluate dependency purpose, provenance, obligations, and artifact contents during updates. Cargo dependencies are held to the same identifier allowlist, crates.io provenance, and direct-upstream metadata checks.
 
 ## Update procedure
 
@@ -42,4 +55,4 @@ The current BlueOak-licensed `minimatch` and MPL-licensed `lightningcss` package
 
 ## Deferred selections
 
-Rust application libraries, PostgreSQL, local S3-compatible storage, production base images, provider API versions, the worker runtime, and Codex CLI are not active M1.1 dependencies. Their candidate versions must be revalidated and pinned by their owning packages. In particular, M1.5 must resolve the [archived MinIO OSS distribution](https://github.com/minio/minio) and its [outstanding security posture](https://github.com/minio/minio/security/advisories/GHSA-xh8f-g2qw-gcm7) before selecting a local object-storage image; M1.1 does not silently choose an alternative prescribed technology.
+Axum and other API/runtime libraries, PostgreSQL/SQLx, local S3-compatible storage, provider SDKs and API versions, production base images, the worker runtime, and Codex CLI remain deferred to their owning packages. Their candidate versions must be revalidated and pinned when selected. In particular, M1.5 must resolve the [archived MinIO OSS distribution](https://github.com/minio/minio) and its [outstanding security posture](https://github.com/minio/minio/security/advisories/GHSA-xh8f-g2qw-gcm7) before selecting a local object-storage image; M1.2 does not silently choose an alternative prescribed technology.
