@@ -7,22 +7,23 @@ GITLEAKS_IMAGE := docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071c
 .PHONY: help setup check-versions fmt fmt-check lint build-ui test test-unit check-license check-secrets check-targets dev stop test-integration test-e2e generate migrate compose-smoke test-walking-skeleton
 
 help:
-	@echo "M1.1 supported targets:"
-	@echo "  setup          Install the pinned pnpm dependency graph"
+	@echo "M1.2 supported targets:"
+	@echo "  setup          Fetch the pinned Cargo and pnpm dependency graphs"
 	@echo "  check-versions Verify Rust, Node.js, and pnpm versions"
 	@echo "  fmt            Format repository-owned files"
 	@echo "  fmt-check      Check formatting without modifying files"
-	@echo "  lint           Check manifests, boundaries, JavaScript, TypeScript, and SvelteKit"
+	@echo "  lint           Compile and lint Rust, manifests, boundaries, JS, TS, and SvelteKit"
 	@echo "  build-ui       Build the route-less SvelteKit service shell"
-	@echo "  test-unit      Run M1.1 repository policy tests"
+	@echo "  test-unit      Run Rust unit/property/doc tests and repository policy tests"
 	@echo "  check-license  Verify project and dependency licenses"
 	@echo "  check-secrets  Scan Git history and the working tree with pinned Gitleaks"
-	@echo "  test           Run every meaningful M1.1 check"
+	@echo "  test           Run every meaningful M1.2 check"
 	@echo "Future targets exist but fail with their owning work package."
 
 setup:
 	corepack install --global "$$(node -p 'require("./package.json").packageManager')"
 	$(PNPM) install --frozen-lockfile
+	cargo fetch --locked
 
 check-versions:
 	node tooling/checks/versions.mjs
@@ -30,17 +31,19 @@ check-versions:
 fmt:
 	$(PNPM) run format
 	nixfmt shell.nix
-	@echo "Rust formatting deferred: the M1.1 Cargo workspace has no product members."
+	cargo fmt --all
 
 fmt-check:
 	$(PNPM) run format:check
 	nixfmt --check shell.nix
-	@echo "Rust formatting check deferred: the M1.1 Cargo workspace has no product members."
+	cargo fmt --all --check
 
 lint:
 	node tooling/checks/manifest-pins.mjs
 	node tooling/checks/structure.mjs
-	cargo metadata --locked --no-deps --format-version 1 >/dev/null
+	node tooling/checks/rust-boundaries.mjs
+	cargo check --workspace --all-targets --locked
+	cargo clippy --workspace --all-targets --locked -- -D warnings
 	$(PNPM) run lint
 	$(PNPM) run check:ui
 
@@ -48,6 +51,8 @@ build-ui:
 	$(PNPM) run build:ui
 
 test-unit:
+	cargo test --workspace --lib --tests --locked
+	cargo test --workspace --doc --locked
 	$(PNPM) run test:unit
 
 check-license:

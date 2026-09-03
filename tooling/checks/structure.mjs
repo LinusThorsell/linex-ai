@@ -10,6 +10,19 @@ function assert(condition, message) {
 const required = [
   'Cargo.toml',
   'Cargo.lock',
+  'crates/application/Cargo.toml',
+  'crates/application/src/context.rs',
+  'crates/application/src/error.rs',
+  'crates/application/src/lib.rs',
+  'crates/application/src/ports/clock.rs',
+  'crates/application/src/ports/mod.rs',
+  'crates/domain/Cargo.toml',
+  'crates/domain/src/actor.rs',
+  'crates/domain/src/error.rs',
+  'crates/domain/src/event.rs',
+  'crates/domain/src/id.rs',
+  'crates/domain/src/lib.rs',
+  'crates/domain/src/time.rs',
   'manager-ui/package.json',
   'manager-ui/svelte.config.js',
   'manager-ui/tsconfig.json',
@@ -25,7 +38,6 @@ for (const path of required)
 
 const deferredDirectories = [
   '.github/workflows',
-  'crates',
   'deploy',
   'manager-ui/src/routes',
   'migrations',
@@ -36,8 +48,19 @@ for (const path of deferredDirectories) {
 }
 
 const cargo = readFileSync(`${root}/Cargo.toml`, 'utf8');
-assert(/members\s*=\s*\[\s*\]/.test(cargo), 'M1.1 Cargo workspace must have no product members');
+assert(
+  cargo.includes('members = ["crates/application", "crates/domain"]'),
+  'M1.2 Cargo workspace must contain exactly the approved application and domain crates',
+);
 assert(cargo.includes('resolver = "3"'), 'Cargo resolver 3 is required');
+
+for (const crate of ['application', 'domain']) {
+  const manifest = readFileSync(`${root}/crates/${crate}/Cargo.toml`, 'utf8');
+  assert(manifest.includes('edition.workspace = true'), `${crate} must inherit the Rust edition`);
+  assert(manifest.includes('rust-version.workspace = true'), `${crate} must inherit rust-version`);
+  assert(manifest.includes('[lints]\nworkspace = true'), `${crate} must inherit workspace lints`);
+  assert(manifest.includes('publish = false'), `${crate} must not be published`);
+}
 
 const tsconfig = JSON.parse(readFileSync(`${root}/manager-ui/tsconfig.json`, 'utf8'));
 assert(tsconfig.compilerOptions.strict === true, 'manager UI TypeScript must be strict');
@@ -45,7 +68,7 @@ assert(tsconfig.compilerOptions.strict === true, 'manager UI TypeScript must be 
 const uiPackage = JSON.parse(readFileSync(`${root}/manager-ui/package.json`, 'utf8'));
 assert(uiPackage.devDependencies?.['@sveltejs/adapter-node'], 'adapter-node is required');
 assert(uiPackage.devDependencies?.svelte?.startsWith('5.'), 'Svelte 5 is required');
-assert(!uiPackage.dependencies, 'M1.1 manager UI must not declare runtime dependencies');
+assert(!uiPackage.dependencies, 'M1.2 manager UI shell must not declare runtime dependencies');
 
 const forbiddenDatabasePackages = new Set([
   '@neondatabase/serverless',
@@ -62,4 +85,4 @@ for (const section of ['dependencies', 'devDependencies', 'optionalDependencies'
   }
 }
 
-console.log('M1.1 repository and independent UI boundaries verified.');
+console.log('M1.2 Rust crate structure and independent UI boundaries verified.');

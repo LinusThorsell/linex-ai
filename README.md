@@ -1,6 +1,6 @@
 # Linex
 
-Linex is in its repository-foundation milestone. This checkout contains pinned development toolchains, the Rust workspace boundary, and an independently buildable SvelteKit service shell. It does not yet contain a runnable product, API, database, worker, provider integration, or UI route.
+Linex is in its domain-foundation milestone. This checkout contains pinned development toolchains, framework-independent Rust domain and application library crates, mechanical dependency-boundary checks, and an independently buildable SvelteKit service shell. It does not yet contain a runnable product, API, database, worker, provider integration, or UI route.
 
 `spec.md` is the authoritative product and architecture contract. `docs/implementation-plan.md` defines the ordered work packages used to implement it.
 
@@ -14,7 +14,7 @@ make setup
 make test
 ```
 
-The Nix shell provides exact Node.js, Rust bootstrap, Make, Git, and Docker client tooling. A running Docker daemon is required only for the Gitleaks checks. No credentials or local `.env` file are needed for M1.1.
+The Nix shell provides exact Node.js, Rust bootstrap, Make, Git, and Docker client tooling. A running Docker daemon is required only for the Gitleaks checks. No credentials or local `.env` file are needed for M1.2.
 
 See [the setup guide](docs/development/setup.md) for supported commands and [CONTRIBUTING.md](CONTRIBUTING.md) before making changes.
 

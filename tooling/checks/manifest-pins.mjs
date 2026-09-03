@@ -53,6 +53,12 @@ assert(
   cargoManifest.includes(`rust-version = "${pins.toolchains.rust}"`),
   'Cargo rust-version does not match pins',
 );
+for (const [name, pin] of Object.entries(pins.rustDependencies)) {
+  assert(
+    cargoManifest.includes(`${name} = { version = "=${pin.version}"`),
+    `${name} exact Cargo pin does not match tooling/pins.json`,
+  );
+}
 
 for (const [name, version, field] of [
   ...dependencyEntries(rootPackage),

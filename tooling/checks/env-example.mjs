@@ -9,7 +9,7 @@ const activeLines = example
   .filter((line) => line && !line.startsWith('#'));
 
 if (activeLines.length > 0) {
-  throw new Error(`M1.1 .env.example must remain documentation-only: ${activeLines.join(', ')}`);
+  throw new Error(`M1.2 .env.example must remain documentation-only: ${activeLines.join(', ')}`);
 }
 
 const forbiddenPatterns = [
@@ -35,4 +35,4 @@ for (const rule of ['.env', '.env.*', '!.env.example', '*.key', '*.pem']) {
   if (!gitignore.split('\n').includes(rule)) throw new Error(`.gitignore is missing ${rule}`);
 }
 
-console.log('.env.example is documentation-only and secret-safe for M1.1.');
+console.log('.env.example is documentation-only and secret-safe for M1.2.');

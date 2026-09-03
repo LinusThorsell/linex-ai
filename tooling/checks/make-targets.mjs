@@ -45,8 +45,8 @@ for (const [target, owner] of deferred) {
   });
   const output = `${result.stdout}${result.stderr}`;
   if (result.status === 0) throw new Error(`${target} must fail until ${owner}`);
-  if (!output.includes(`${target} is not available in M1.1`) || !output.includes(owner)) {
-    throw new Error(`${target} did not explain its M1.1 status and owner: ${output.trim()}`);
+  if (!output.includes(`${target} is not available in M1.2`) || !output.includes(owner)) {
+    throw new Error(`${target} did not explain its M1.2 status and owner: ${output.trim()}`);
   }
 }
 

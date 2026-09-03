@@ -1,6 +1,6 @@
 # Development setup
 
-M1.1 establishes a reproducible repository environment. It intentionally does not start an application or require an `.env` file, database, provider account, or credential.
+M1.2 adds framework-independent Rust domain and application libraries to the reproducible repository environment. It intentionally does not start an application or require an `.env` file, database, provider account, or credential.
 
 ## Supported hosts
 
@@ -24,29 +24,29 @@ make check-versions
 make test
 ```
 
-`make setup` may use the network on the first run. It installs only the dependency graph in `pnpm-lock.yaml` and stores Corepack/pnpm caches under the ignored repository `.cache` directory. It does not create `.env` or request credentials.
+`make setup` may use the network on the first run. It installs the dependency graph in `pnpm-lock.yaml`, fetches the dependency graph locked in `Cargo.lock`, and stores Corepack/pnpm caches under the ignored repository `.cache` directory. It does not create `.env` or request credentials.
 
-## Supported M1.1 commands
+## Supported M1.2 commands
 
-| Command               | Behavior                                                                                                                            |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `make help`           | List supported commands and explain that future targets fail.                                                                       |
-| `make setup`          | Activate the integrity-pinned pnpm release and perform a frozen install.                                                            |
-| `make check-versions` | Assert exact Rust, Node.js, and pnpm versions plus required Rust components.                                                        |
-| `make fmt`            | Format repository-owned text, JavaScript, TypeScript, and SvelteKit files. Rust formatting starts when M1.2 adds workspace members. |
-| `make fmt-check`      | Check the same formatting without modifying files.                                                                                  |
-| `make lint`           | Validate pins and boundaries, Cargo metadata, ESLint, strict TypeScript, and SvelteKit.                                             |
-| `make build-ui`       | Build the route-less adapter-node service shell.                                                                                    |
-| `make test-unit`      | Run repository policy and Make-target tests.                                                                                        |
-| `make check-license`  | Verify PolyForm text/notices and all resolved dependency licenses.                                                                  |
-| `make check-secrets`  | Scan Git history and the working tree with digest-pinned Gitleaks.                                                                  |
-| `make test`           | Run every meaningful M1.1 verification above.                                                                                       |
+| Command               | Behavior                                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `make help`           | List supported commands and explain that future targets fail.                                                                         |
+| `make setup`          | Activate the integrity-pinned pnpm release, perform a frozen install, and fetch locked Cargo dependencies.                            |
+| `make check-versions` | Assert exact Rust, Node.js, and pnpm versions plus required Rust components.                                                          |
+| `make fmt`            | Format Rust and repository-owned text, JavaScript, TypeScript, and SvelteKit files.                                                   |
+| `make fmt-check`      | Check the same formatting without modifying files.                                                                                    |
+| `make lint`           | Validate pins and Cargo boundaries, compile and run Clippy for all Rust targets, then check ESLint, strict TypeScript, and SvelteKit. |
+| `make build-ui`       | Build the route-less adapter-node service shell.                                                                                      |
+| `make test-unit`      | Run Rust unit, property, and compile-fail documentation tests plus repository policy and Make-target tests.                           |
+| `make check-license`  | Verify PolyForm text/notices and all resolved Cargo and pnpm dependency licenses and provenance.                                      |
+| `make check-secrets`  | Scan Git history and the working tree with digest-pinned Gitleaks.                                                                    |
+| `make test`           | Run every meaningful M1.2 verification above.                                                                                         |
 
 The required `dev`, `stop`, `test-integration`, `test-e2e`, `generate`, `migrate`, `compose-smoke`, and `test-walking-skeleton` targets are present but return a nonzero status with their owning future work package. They must not be treated as available until real production-path checks exist.
 
 ## Environment files
 
-No environment variable is consumed in M1.1. `.env.example` documents that boundary and contains no active assignments. Do not create or commit `.env` merely to run repository checks. M1.3 owns the typed `LINEX_` configuration schema and will replace this documentation-only baseline with validated, secret-safe examples.
+No environment variable is consumed in M1.2. `.env.example` documents that boundary and contains no active assignments. Do not create or commit `.env` merely to run repository checks. M1.3 owns the typed `LINEX_` configuration schema and will replace this documentation-only baseline with validated, secret-safe examples.
 
 ## Troubleshooting
 
