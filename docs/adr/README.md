@@ -1,0 +1,12 @@
+# Architecture decision records
+
+ADRs capture technical choices that affect security boundaries, persisted compatibility, provider permissions, public protocols, worker isolation, or prescribed technologies. `spec.md` remains authoritative; an ADR may clarify implementation semantics but may not weaken or silently reinterpret a normative requirement.
+
+## Decision index
+
+| ADR | Status | Decision | Owning packages |
+|---|---|---|---|
+| [ADR-0001](0001-execution-persistence.md) | Accepted | Immutable execution definition and facts with a fenced mutable runtime projection | M4.1, M4.3–M4.4, M7.1, M7.6 |
+| [ADR-0002](0002-worker-identity-and-execution-capabilities.md) | Accepted | Separate generation transport identity from short-lived execution authorization | M5.3, M6.2, M6.4–M6.6, M7.4–M7.5 |
+
+Use [the template](template.md) for new decisions. Create an ADR before implementation when the gate in `AGENTS.md` or `docs/implementation-plan.md` applies. Accepted ADRs are append-only decisions: supersede them with a new ADR rather than rewriting their historical rationale. Minor typo or link fixes that do not change meaning are allowed.
