@@ -5,18 +5,25 @@ import { join, relative } from 'node:path';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const pins = JSON.parse(readFileSync(`${root}/tooling/pins.json`, 'utf8'));
-const expectedWorkspace = new Set(['linex-application', 'linex-domain']);
-const expectedCrateDirectories = ['application', 'domain'];
+const expectedWorkspace = new Set(['linex-application', 'linex-domain', 'linex-manager']);
+const expectedCrateDirectories = ['application', 'domain', 'manager'];
 const cratesIoSource = 'registry+https://github.com/rust-lang/crates.io-index';
 const forbiddenDependencyNames = new Set([
   'axum',
   'aws-sdk-s3',
+  'ipnet',
   'octocrab',
   'reqwest',
   's3',
   'sqlx',
   'tokio',
+  'tower',
+  'tower-http',
   'tracing',
+  'tracing-subscriber',
+  'url',
+  'utoipa',
+  'zeroize',
 ]);
 
 function assert(condition, message) {
@@ -31,7 +38,7 @@ function sorted(values) {
   return [...values].sort();
 }
 
-const forbiddenDomainSourcePatterns = [
+const forbiddenInnerSourcePatterns = [
   {
     name: 'environment access',
     pattern: /\bstd\s*::\s*env\b/,
@@ -58,7 +65,8 @@ const forbiddenDomainSourcePatterns = [
   },
   {
     name: 'transport, persistence, provider, runtime, or framework import',
-    pattern: /\b(?:axum|aws_sdk_s3|octocrab|reqwest|s3|sqlx|tokio|tracing)\s*(?:::|;|\s+as\b)/,
+    pattern:
+      /\b(?:axum|aws_sdk_s3|ipnet|octocrab|reqwest|s3|sqlx|tokio|tower(?:_http)?|tracing(?:_subscriber)?|url|utoipa|zeroize)\s*(?:::|;|\s+as\b)/,
   },
 ];
 
@@ -71,19 +79,25 @@ export function validateCrateDirectoryNames(names) {
 }
 
 export function validateDomainSource(source, sourcePath = '<domain source>') {
-  for (const forbidden of forbiddenDomainSourcePatterns) {
+  for (const forbidden of forbiddenInnerSourcePatterns) {
     assert(!forbidden.pattern.test(source), `${sourcePath} contains forbidden ${forbidden.name}`);
   }
 }
 
-function validateDomainSources(directory) {
+export function validateApplicationSource(source, sourcePath = '<application source>') {
+  for (const forbidden of forbiddenInnerSourcePatterns) {
+    assert(!forbidden.pattern.test(source), `${sourcePath} contains forbidden ${forbidden.name}`);
+  }
+}
+
+function validateSources(directory, validator) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
     assert(!entry.isSymbolicLink(), `${relative(root, path)} must not be a symbolic link`);
     if (entry.isDirectory()) {
-      validateDomainSources(path);
+      validateSources(path, validator);
     } else if (entry.isFile() && entry.name.endsWith('.rs')) {
-      validateDomainSource(readFileSync(path, 'utf8'), relative(root, path));
+      validator(readFileSync(path, 'utf8'), relative(root, path));
     }
   }
 }
@@ -140,8 +154,27 @@ function expectedDependenciesFor(crateName) {
       path: true,
     });
   }
+  if (crateName === 'linex-manager') {
+    for (const name of ['linex-application', 'linex-domain']) {
+      expected.push({
+        name,
+        kind: 'normal',
+        version: '0.1.0',
+        defaultFeatures: true,
+        features: [],
+        path: true,
+      });
+    }
+  }
   for (const [name, pin] of Object.entries(pins.rustDependencies)) {
-    if (pin.crates.includes(crateName)) expected.push({ name, ...pin, path: false });
+    if (pin.crates.includes(crateName)) {
+      expected.push({
+        name,
+        ...pin,
+        kind: pin.kinds?.[crateName] ?? pin.kind,
+        path: false,
+      });
+    }
   }
   return expected;
 }
@@ -158,9 +191,22 @@ export function validateMetadata(metadata) {
   );
 
   const domain = packages.find((pkg) => pkg.name === 'linex-domain');
+  const application = packages.find((pkg) => pkg.name === 'linex-application');
+  const manager = packages.find((pkg) => pkg.name === 'linex-manager');
   assert(
-    !domain.dependencies.some((dependency) => dependency.name === 'linex-application'),
-    'linex-domain must not depend on linex-application',
+    !domain.dependencies.some((dependency) =>
+      ['linex-application', 'linex-manager'].includes(dependency.name),
+    ),
+    'linex-domain must not depend on linex-application or linex-manager',
+  );
+  assert(
+    !application.dependencies.some((dependency) => dependency.name === 'linex-manager'),
+    'linex-application must not depend on linex-manager',
+  );
+  assert(
+    manager.dependencies.some((dependency) => dependency.name === 'linex-application') &&
+      manager.dependencies.some((dependency) => dependency.name === 'linex-domain'),
+    'linex-manager must depend on both approved inner libraries',
   );
 
   const cycle = findWorkspaceCycle(packages);
@@ -173,10 +219,12 @@ export function validateMetadata(metadata) {
     assert(pkg.source === null, `${pkg.name} must be a local workspace package`);
     const libraryTargets = pkg.targets.filter((target) => target.kind.includes('lib'));
     assert(libraryTargets.length === 1, `${pkg.name} must expose exactly one library target`);
-    assert(
-      !pkg.targets.some((target) => target.kind.includes('bin')),
-      `${pkg.name} must not expose a binary target`,
-    );
+    const binaryTargets = pkg.targets.filter((target) => target.kind.includes('bin'));
+    if (pkg.name === 'linex-manager') {
+      assert(binaryTargets.length === 1, 'linex-manager must expose exactly one binary target');
+    } else {
+      assert(binaryTargets.length === 0, `${pkg.name} must not expose a binary target`);
+    }
     assert(
       libraryTargets[0].crate_types.length === 1 && libraryTargets[0].crate_types[0] === 'lib',
       `${pkg.name} must be a library crate`,
@@ -184,10 +232,12 @@ export function validateMetadata(metadata) {
 
     const expected = expectedDependenciesFor(pkg.name);
     for (const dependency of pkg.dependencies) {
-      assert(
-        !forbiddenDependencyNames.has(dependency.name),
-        `${pkg.name} has forbidden dependency ${dependency.name}`,
-      );
+      if (pkg.name !== 'linex-manager') {
+        assert(
+          !forbiddenDependencyNames.has(dependency.name),
+          `${pkg.name} has forbidden dependency ${dependency.name}`,
+        );
+      }
       assert(
         dependency.kind !== 'build',
         `${pkg.name} must not use build dependency ${dependency.name}`,
@@ -242,7 +292,8 @@ export function validateMetadata(metadata) {
 
 export function checkRepository() {
   validateCrateDirectoryNames(readdirSync(`${root}/crates`));
-  validateDomainSources(`${root}/crates/domain/src`);
+  validateSources(`${root}/crates/domain/src`, validateDomainSource);
+  validateSources(`${root}/crates/application/src`, validateApplicationSource);
   const metadata = JSON.parse(
     execFileSync('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], {
       cwd: root,

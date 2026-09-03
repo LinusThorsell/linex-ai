@@ -17,6 +17,11 @@ async function undefinedNames(source, filePath) {
     .sort();
 }
 
+async function ruleMessages(source, filePath, ruleId) {
+  const [result] = await eslint.lintText(source, { filePath });
+  return result.messages.filter((message) => message.ruleId === ruleId);
+}
+
 test('ESLint globals follow SvelteKit browser and server boundaries', async () => {
   const browserUndefined = await undefinedNames(
     '<script>window.addEventListener("load", () => {}); process.cwd();</script>',
@@ -29,4 +34,18 @@ test('ESLint globals follow SvelteKit browser and server boundaries', async () =
     'manager-ui/src/lib/server/environment-check.js',
   );
   assert.deepEqual(serverUndefined, ['window']);
+});
+
+test('generated client keeps all lint rules except its generator-owned explicit-any output', async () => {
+  const source = 'export const generatedValue: any = 1;';
+  const rule = '@typescript-eslint/no-explicit-any';
+
+  assert.equal(
+    (await ruleMessages(source, 'manager-ui/src/lib/api/generated/lint-check.ts', rule)).length,
+    0,
+  );
+  assert.equal(
+    (await ruleMessages(source, 'manager-ui/src/lib/api/handwritten-lint-check.ts', rule)).length,
+    1,
+  );
 });

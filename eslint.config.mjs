@@ -18,6 +18,12 @@ export default [
   ...tseslint.configs.recommended,
   ...eslintPluginSvelte.configs.recommended,
   {
+    files: ['manager-ui/src/lib/api/generated/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
+    },
+  },
+  {
     files: ['manager-ui/src/**/*.{js,ts,svelte}'],
     ignores: [
       'manager-ui/src/**/*.server.{js,ts}',

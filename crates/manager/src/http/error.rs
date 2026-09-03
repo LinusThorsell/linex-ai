@@ -1,0 +1,145 @@
+//! Stable public HTTP error projection.
+
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use linex_application::DiagnosticError;
+use linex_domain::{CorrelationId, ErrorCode, PublicError};
+use serde::Serialize;
+use utoipa::ToSchema;
+
+/// Compatibility-stable public error codes known to this Manager version.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCodeDto {
+    InvalidRequest,
+    AuthenticationRequired,
+    Forbidden,
+    TenantContextRequired,
+    NotFound,
+    RevisionConflict,
+    InvalidTransition,
+    ProjectNotReady,
+    ProviderPermissionMissing,
+    ProviderRateLimited,
+    CredentialUnhealthy,
+    SecretUnavailable,
+    CapacityUnavailable,
+    WorkerLost,
+    ExecutionTimeout,
+    ValidationFailed,
+    PolicyViolation,
+    SyncFailed,
+    MethodNotAllowed,
+    InternalError,
+}
+
+impl From<ErrorCode> for ErrorCodeDto {
+    fn from(value: ErrorCode) -> Self {
+        match value {
+            ErrorCode::InvalidRequest => Self::InvalidRequest,
+            ErrorCode::AuthenticationRequired => Self::AuthenticationRequired,
+            ErrorCode::Forbidden => Self::Forbidden,
+            ErrorCode::TenantContextRequired => Self::TenantContextRequired,
+            ErrorCode::NotFound => Self::NotFound,
+            ErrorCode::RevisionConflict => Self::RevisionConflict,
+            ErrorCode::InvalidTransition => Self::InvalidTransition,
+            ErrorCode::ProjectNotReady => Self::ProjectNotReady,
+            ErrorCode::ProviderPermissionMissing => Self::ProviderPermissionMissing,
+            ErrorCode::ProviderRateLimited => Self::ProviderRateLimited,
+            ErrorCode::CredentialUnhealthy => Self::CredentialUnhealthy,
+            ErrorCode::SecretUnavailable => Self::SecretUnavailable,
+            ErrorCode::CapacityUnavailable => Self::CapacityUnavailable,
+            ErrorCode::WorkerLost => Self::WorkerLost,
+            ErrorCode::ExecutionTimeout => Self::ExecutionTimeout,
+            ErrorCode::ValidationFailed => Self::ValidationFailed,
+            ErrorCode::PolicyViolation => Self::PolicyViolation,
+            ErrorCode::SyncFailed => Self::SyncFailed,
+            ErrorCode::MethodNotAllowed => Self::MethodNotAllowed,
+            ErrorCode::InternalError => Self::InternalError,
+        }
+    }
+}
+
+/// Safe inner public error payload.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+pub struct ApiErrorBody {
+    #[schema(value_type = String, example = "not_found")]
+    pub code: ErrorCodeDto,
+    pub message: &'static str,
+    #[schema(value_type = String, format = "uuid", example = "01890e02-6c9b-7cc6-b5c6-11c0e09ea9a9")]
+    pub request_id: CorrelationId,
+}
+
+/// Stable nested public error envelope.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+pub struct ApiErrorEnvelope {
+    pub error: ApiErrorBody,
+}
+
+/// Transport-owned error carrying only a safe public projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ApiError {
+    public: PublicError,
+}
+
+impl ApiError {
+    #[must_use]
+    pub const fn new(code: ErrorCode, request_id: CorrelationId) -> Self {
+        Self {
+            public: PublicError::new(code, request_id),
+        }
+    }
+
+    #[must_use]
+    pub const fn status(&self) -> StatusCode {
+        match self.public.code() {
+            ErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
+            ErrorCode::AuthenticationRequired => StatusCode::UNAUTHORIZED,
+            ErrorCode::Forbidden | ErrorCode::TenantContextRequired => StatusCode::FORBIDDEN,
+            ErrorCode::NotFound => StatusCode::NOT_FOUND,
+            ErrorCode::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            ErrorCode::RevisionConflict => StatusCode::PRECONDITION_FAILED,
+            ErrorCode::InvalidTransition | ErrorCode::ProjectNotReady => StatusCode::CONFLICT,
+            ErrorCode::ProviderPermissionMissing
+            | ErrorCode::ValidationFailed
+            | ErrorCode::PolicyViolation => StatusCode::UNPROCESSABLE_ENTITY,
+            ErrorCode::ProviderRateLimited => StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::CredentialUnhealthy
+            | ErrorCode::SecretUnavailable
+            | ErrorCode::CapacityUnavailable
+            | ErrorCode::WorkerLost => StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::ExecutionTimeout => StatusCode::GATEWAY_TIMEOUT,
+            ErrorCode::SyncFailed => StatusCode::BAD_GATEWAY,
+            ErrorCode::InternalError => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    #[must_use]
+    pub fn envelope(self) -> ApiErrorEnvelope {
+        ApiErrorEnvelope {
+            error: ApiErrorBody {
+                code: self.public.code().into(),
+                message: self.public.message(),
+                request_id: self.public.correlation_id(),
+            },
+        }
+    }
+}
+
+impl From<DiagnosticError> for ApiError {
+    fn from(value: DiagnosticError) -> Self {
+        Self {
+            public: value.into_public(),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        (status, Json(self.envelope())).into_response()
+    }
+}
