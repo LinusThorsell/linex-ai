@@ -18,15 +18,17 @@ Versions are implementation artifacts, not timeless product policy. Resolve them
 
 | Item | Required by | Authoritative record | Readiness rule |
 |---|---|---|---|
-| Rust toolchain and Edition 2024-compatible components | M1.1 | `rust-toolchain.toml`, `Cargo.lock` | Exact supported stable version; clean build and checks pass |
-| Node.js and pnpm | M1.1 | version-manager/Corepack metadata and UI lockfile | Exact versions; frozen install and UI checks pass |
-| PostgreSQL and local MinIO container images | M1.5 | Compose image digests or immutable tags | Compatible version documented; images pinned, not floating `latest` |
+| Rust toolchain and Edition 2024-compatible components | M1.1 | `rust-toolchain.toml`, `Cargo.lock`, `tooling/pins.json` | Exact supported stable version; clean metadata and checks pass |
+| Node.js and pnpm | M1.1 | `.node-version`, `shell.nix`, Corepack metadata, `tooling/pins.json`, and `pnpm-lock.yaml` | Exact versions; frozen install and UI checks pass |
+| PostgreSQL and local MinIO container images | M1.5 | Compose image digests or immutable tags | Compatible version documented; images pinned, not floating `latest`; resolve the archived MinIO OSS distribution and security posture before selection |
 | Base OS and worker build dependencies | M6.3 | worker-image sources/lock data and provenance | Reproducible build from reviewed source with immutable output identity |
 | Worker protocol and Supervisor version | M6.3–M6.4 | shared protocol crate and image manifest | Manager rejects incompatible versions before commands |
 | Codex CLI | M6.3/M7.4 | platform setting plus worker image/runtime manifest | Exact version and integrity source recorded; locally tested by the Platform Administrator |
 | GitHub REST API version and App manifest | M3.3/M8.1 | adapter configuration, contract fixtures, ADR/changelog | Supported explicit API version; exact permissions/events contract-tested |
 | Plane API/webhook contract version observations | M3.2/M4.2 | adapter contract fixtures and changelog | Current `/work-items/` and webhook behavior verified without leaking payloads |
 | Application/container dependencies | Owning package | lockfiles and image digests | Frozen/reproducible resolution plus vulnerability/license review |
+
+M1.1 resolves Rust 1.98.1, Node.js 24.20.0 LTS, pnpm 11.25.0, an immutable Nixpkgs revision, exact UI dependencies, and Gitleaks 8.30.1 by OCI digest. `docs/development/version-policy.md` records primary sources and the reviewed update procedure. These are repository-local development inputs and contain no provider or production identifiers.
 
 ## Non-production live-provider resources
 
@@ -79,6 +81,8 @@ Backup configuration is not complete merely because a scheduled command exits su
 - [ ] Obtain qualified legal review before a public or commercial launch, including confirmation that the intended hosted-service use and restriction on reselling the software itself are represented correctly.
 - [ ] Record counsel/date/outcome in private operational records. This repository should contain only a safe approval status and any approved public notices.
 - [ ] Do not represent automated license scans as legal advice.
+
+The M1.1 worktree contains checksum-verified official license text and the required notice. The first item remains unchecked until those files are committed by the product owner or normal repository workflow; this implementation does not commit or push.
 
 ## Live-test handling rules
 

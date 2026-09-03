@@ -1,0 +1,14 @@
+.cache
+.git
+.svelte-kit
+build
+coverage
+node_modules
+pnpm-lock.yaml
+result
+result-*
+target
+LICENSE
+spec.md
+docs/adr/0001-execution-persistence.md
+docs/adr/0002-worker-identity-and-execution-capabilities.md

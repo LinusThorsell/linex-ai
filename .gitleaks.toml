@@ -1,0 +1,15 @@
+title = "Linex secret scanning"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Ignore dependency, build, VCS, and local tool-cache directories in working-tree scans"
+paths = [
+  '''(^|/)\.cache/''',
+  '''(^|/)\.git/''',
+  '''(^|/)\.svelte-kit/''',
+  '''(^|/)build/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)target/''',
+]
