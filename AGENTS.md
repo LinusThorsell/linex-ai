@@ -25,6 +25,7 @@
 - Do not commit real credentials, tokens, raw secret values, private keys, or production data. Logs, fixtures, errors, and audits must use safe synthetic data and avoid secret/source leakage.
 - Use UUIDv7 for internal IDs and timezone-aware UTC for persisted timestamps.
 - Use pinned toolchains/dependencies, Rust Edition 2024, strict TypeScript, Svelte 5 runes, `pnpm`, explicit SQL migrations, and reproducible generated files.
+- This repository is developed on NixOS. Declare every host-level package required by repository workflows in the root `shell.nix`; do not rely on ad hoc global installation.
 - When editing Svelte, follow the repository-required Svelte code-writer and best-practices guidance; use the shadcn workflow for shadcn-svelte components.
 
 ## Verification
