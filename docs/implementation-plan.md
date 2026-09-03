@@ -159,9 +159,9 @@ No product-policy question blocks fake-backed implementation. Before the named l
 
 Track these without secrets in [`docs/operations/external-prerequisites.md`](operations/external-prerequisites.md). Real identifiers and credentials belong only in the approved deployment secret/configuration system.
 
-Two specification wordings need an explicit technical interpretation, but neither changes product behavior:
+Two formerly ambiguous implementation semantics are now explicit in the authoritative specification and their accepted ADRs:
 
-- Section 14.4 scopes an enrolled worker identity to an execution while section 14.5 permits a clean `ready` worker before assignment. [ADR-0002](adr/0002-worker-identity-and-execution-capabilities.md) resolves this with a generation-scoped transport identity that has no tenant/task data capability while unassigned and a separate short-lived execution capability issued atomically with assignment.
-- Section 11 calls an Execution immutable while also requiring start/end state and outcome. [ADR-0001](adr/0001-execution-persistence.md) resolves this by keeping the attempt definition and input references immutable, recording lifecycle facts/results append-only, and maintaining a guarded/fenced mutable projection that is never the sole historical authority.
+- Section 14.4 plus [ADR-0002](adr/0002-worker-identity-and-execution-capabilities.md) define a generation-scoped transport identity that has no tenant/task data capability while unassigned and a separate short-lived execution capability issued atomically with assignment.
+- Section 11.2 plus [ADR-0001](adr/0001-execution-persistence.md) keep the attempt definition and input references immutable, record lifecycle facts/results append-only, and permit only a guarded/fenced mutable projection that is never the sole historical authority.
 
 No direct contradiction among externally observable v1 requirements was found during planning.

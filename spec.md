@@ -604,7 +604,9 @@ State completion guards:
 
 ### 11.2 Immutable executions and inputs
 
-Every attempt creates an immutable Execution containing:
+Every attempt creates an Execution logical aggregate whose durable historical meaning is immutable. Its definition is inserted once before work begins and contains the facts known at creation: organization/project/task, attempt number and type, initiating command/origin, immutable input-snapshot reference, settings revision, requested CLI/model/reasoning values, credential-version reference, and creation time. Runtime application code MUST NOT update this definition. Attempt type records why the execution began rather than restricting the phases it may traverse: an initial `readiness` execution may continue through implementation on the same worker after the verified-ready gate; if it ends for feedback, an authorized continuation creates a new `implementation` execution.
+
+Across its immutable definition, append-only lifecycle/assignment/stage-result records, and insert-once terminal result, the Execution aggregate contains:
 
 - Attempt number/type: readiness, implementation, revision, retry, restart, check repair, or conflict repair.
 - State/outcome/reason and start/end times.
@@ -616,6 +618,8 @@ Every attempt creates an immutable Execution containing:
 - Script/validation exit records.
 - Structured Codex result.
 - Log/evidence references and retention deadlines.
+
+Fields learned after creation MUST NOT be written back into the immutable definition. Record lifecycle facts, intermediate readiness/implementation/validation results, and worker assignment epochs append-only. Record the terminal outcome/result exactly once. A small mutable runtime projection MAY store the current phase, assignment epoch, revision, deadlines, and convenience timestamps for scheduling and queries, but it MUST be reconstructable from durable facts, MUST NOT be the sole audit authority, and may change only through typed transitions guarded by compare-and-swap revision and the current fencing token. Corrections append a reasoned superseding record rather than modifying original meaning. Authorized retention purge may delete due scoped records under section 8.5/16; it may not rewrite them first. The binding persistence contract is recorded in `docs/adr/0001-execution-persistence.md`.
 
 The immutable input snapshot includes current Plane title/description/comments/attachments; relevant GitHub PR, diff, reviews, comments, and checks; repo/base/branch SHAs; prior execution summaries and deterministic results; and settings revision.
 
@@ -771,9 +775,11 @@ No public SSH; admins use Hetzner emergency console. Quarantine isolates at most
 
 ### 14.4 Enrollment and connection
 
-Initial/rebuild cloud-init holds bootstrap material and a random 256-bit, 15-minute, single-use enrollment token. Store only its hash in PostgreSQL. Bind enrollment to expected Hetzner server ID, source network expectation, and boot generation; reject replay/wrong/expired/unexpected attempts. The Supervisor generates its local key/nonce and exchanges the token over TLS. Successful enrollment returns a root-only bearer identity scoped to worker/server/generation/execution and protocol version, valid 30 minutes and renewed/rotated after at most 15 minutes. Manager can fence the generation immediately; never accept an old generation after reassignment. Reject incompatible protocol versions before command delivery.
+Initial/rebuild cloud-init holds bootstrap material and a random 256-bit, 15-minute, single-use enrollment token. Store only its hash in PostgreSQL. Bind enrollment to expected Hetzner server ID, source network expectation, and boot generation; reject replay/wrong/expired/unexpected attempts. The Supervisor generates its local key/nonce and exchanges the token over TLS. Successful enrollment returns a random opaque root-only generation identity scoped to worker/server/boot generation and protocol version, valid at most 30 minutes and renewed/rotated after at most 15 minutes. Store only a verifier hash where recovery is unnecessary. This identity authorizes connection, heartbeat, self-check, renewal, command acknowledgement, and safe lifecycle diagnostics; while unassigned it MUST NOT authorize tenant/task inputs, tenant credentials, Git/OCI brokers, results, logs, evidence, artifacts, or other execution data. Manager can fence the generation immediately; never accept an old generation after reassignment. Reject incompatible protocol versions before command delivery.
 
-Supervisor stores worker identity outside agent-readable paths with mode `0600`, sends it only in TLS `Authorization` headers, and never includes it in child environments. The 256-bit enrollment token itself is the initial possession proof; source IP/server ID checks are defense in depth, not standalone authentication.
+In the same database transaction that establishes an active assignment epoch and advances its monotonic fence, Manager issues a separate random opaque execution capability valid at most 15 minutes. Bind it to organization/project/task/execution, worker/server/boot generation, assignment epoch/fence, protocol version, allowed operation audiences, and expiry; store only its verifier hash. It may rotate only while every binding remains current and authorized. Execution data endpoints MUST validate both the current generation identity and this capability against the authoritative database assignment; an execution ID alone is never authority. Completion, cancellation, project/organization suspension, worker loss, assignment replacement, quarantine, rebuild, or generation fencing stops renewal and makes every older capability/result/upload invalid before local cleanup is trusted.
+
+Supervisor stores both credentials outside agent-readable paths with mode `0600`, sends them only in TLS authorization headers, and never includes them in child environments, arguments, logs, repository files, or broad IPC. The assignment envelope sent over the generation-authenticated channel contains only the execution capability and minimum routing metadata; source content and secrets are fetched only afterward through execution-authorized operations. The 256-bit enrollment token itself is the initial possession proof; source IP/server ID checks are defense in depth, not standalone authentication. The binding protocol decision is recorded in `docs/adr/0002-worker-identity-and-execution-capabilities.md`.
 
 Cloud-init MUST avoid echoing the token, complete enrollment before starting any agent-controlled process, then remove/permission-restrict cached user-data and bootstrap logs that contain it. Host firewall blocks later metadata-service access. The used token remains invalid even if recovered.
 
@@ -794,7 +800,7 @@ No permanently warm workers.
 - Any unverifiable cleanup means delete.
 - Never reassign an occupied server across organizations; cross-org requires deletion/new server.
 - Never snapshot occupied workers. Prefer reproducible clean image, official Ubuntu/cloud-init fallback.
-- A never-occupied clean server may be globally assigned.
+- A never-occupied clean server may be globally assigned. Its first assignment transaction MUST bind the server and current generation metadata permanently to that organization before issuing the execution capability. A rebuilt ready server retains that organization affinity. Affinity alone never grants the generation identity access to tenant data.
 
 Use original server creation/billing metadata; a rebuild does not reset Linex's calculated boundary. Hetzner rounds partial server usage up to full hours and bills powered-off servers while they exist. Reuse compatible work when beneficial, but delete idle 15 minutes before the next hourly boundary. If it becomes idle inside the final 15 minutes, delete immediately unless compatible queued work is ready. Never cross a boundary just to stay warm.
 
