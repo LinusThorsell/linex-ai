@@ -1,0 +1,679 @@
+//! Independent PostgreSQL server, identity, schema, privilege, and history checks.
+
+use sqlx::{Connection, PgConnection, Postgres, Row, Transaction, migrate::Migrator};
+
+use crate::{
+    PersistenceError, PersistenceErrorKind,
+    migrations::{MAX_SCHEMA_VERSION, MIN_SCHEMA_VERSION, embedded_migrator},
+};
+
+const MIN_POSTGRES_VERSION_NUM: i32 = 180_006;
+const MAX_POSTGRES_VERSION_NUM_EXCLUSIVE: i32 = 190_000;
+
+pub(crate) struct VerifiedIdentity {
+    pub(crate) role: String,
+}
+
+pub(crate) enum ExpectedIdentity<'a> {
+    Exact(&'a str),
+    DifferentFromCurrent,
+}
+
+pub(crate) async fn verify_server_and_session(
+    connection: &mut PgConnection,
+) -> Result<VerifiedIdentity, PersistenceError> {
+    let row = sqlx::query(
+        "SELECT current_setting('server_version_num'), current_setting('TimeZone'), \
+         current_setting('search_path'), current_setting('row_security'), \
+         current_user::text, session_user::text",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InvalidSession))?;
+    let version = row
+        .try_get::<String, _>(0)
+        .ok()
+        .and_then(|value| value.parse::<i32>().ok())
+        .ok_or_else(|| PersistenceError::new(PersistenceErrorKind::UnsupportedServer))?;
+    if !(MIN_POSTGRES_VERSION_NUM..MAX_POSTGRES_VERSION_NUM_EXCLUSIVE).contains(&version) {
+        return Err(PersistenceError::new(
+            PersistenceErrorKind::UnsupportedServer,
+        ));
+    }
+
+    let timezone: String = row
+        .try_get(1)
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::InvalidSession))?;
+    let search_path: String = row
+        .try_get(2)
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::InvalidSession))?;
+    let row_security: String = row
+        .try_get(3)
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::InvalidSession))?;
+    let role: String = row
+        .try_get(4)
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::InvalidSession))?;
+    let session_role: String = row
+        .try_get(5)
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::InvalidSession))?;
+    if timezone != "UTC"
+        || search_path.replace(' ', "") != "pg_catalog,linex"
+        || row_security != "on"
+        || role != session_role
+    {
+        return Err(PersistenceError::new(PersistenceErrorKind::InvalidSession));
+    }
+    Ok(VerifiedIdentity { role })
+}
+
+async fn verify_login_attributes(
+    connection: &mut PgConnection,
+    require_inherit: bool,
+) -> Result<VerifiedIdentity, PersistenceError> {
+    let identity = verify_server_and_session(connection).await?;
+    let attributes = sqlx::query_as::<_, (bool, bool, bool, bool, bool, bool, bool)>(
+        "SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, \
+         rolbypassrls, rolinherit FROM pg_catalog.pg_roles WHERE rolname = current_user",
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRole))?
+    .ok_or_else(|| PersistenceError::new(PersistenceErrorKind::InsecureRole))?;
+    let (can_login, superuser, create_db, create_role, replication, bypass_rls, inherit) =
+        attributes;
+    if !can_login
+        || superuser
+        || create_db
+        || create_role
+        || replication
+        || bypass_rls
+        || (require_inherit && !inherit)
+    {
+        return Err(PersistenceError::new(PersistenceErrorKind::InsecureRole));
+    }
+    Ok(identity)
+}
+
+pub(crate) async fn verify_migration_role(
+    connection: &mut PgConnection,
+) -> Result<VerifiedIdentity, PersistenceError> {
+    let identity = verify_login_attributes(connection, false).await?;
+    let memberships: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_catalog.pg_auth_members \
+         WHERE member = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user) \
+            OR roleid = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user)",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRole))?;
+    if memberships != 0 {
+        return Err(PersistenceError::new(PersistenceErrorKind::InsecureRole));
+    }
+    let database_safe: bool = sqlx::query_scalar(
+        "SELECT pg_catalog.pg_get_userbyid(database.datdba) <> current_user \
+         AND pg_catalog.pg_get_userbyid(database.datdba) <> 'linex_runtime' \
+         AND pg_catalog.has_database_privilege(current_user, current_database(), 'CONNECT') \
+         AND pg_catalog.has_database_privilege(current_user, current_database(), 'CREATE') \
+         AND NOT pg_catalog.has_database_privilege(current_user, current_database(), 'TEMPORARY') \
+         AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(COALESCE( \
+             database.datacl, pg_catalog.acldefault('d', database.datdba))) acl \
+             WHERE acl.grantee = 0) \
+         AND (SELECT count(*) = 2 AND bool_and(acl.privilege_type IN ('CONNECT', 'CREATE') \
+                 AND NOT acl.is_grantable) \
+             FROM pg_catalog.aclexplode(COALESCE( \
+                 database.datacl, pg_catalog.acldefault('d', database.datdba))) acl \
+             WHERE acl.grantee = (SELECT oid FROM pg_catalog.pg_roles \
+                 WHERE rolname = current_user)) \
+         FROM pg_catalog.pg_database database WHERE database.datname = current_database()",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRole))?;
+    if !database_safe {
+        return Err(PersistenceError::new(PersistenceErrorKind::InsecureRole));
+    }
+    Ok(identity)
+}
+
+pub(crate) async fn verify_runtime_role(
+    connection: &mut PgConnection,
+) -> Result<VerifiedIdentity, PersistenceError> {
+    let identity = verify_login_attributes(connection, true).await?;
+    let membership = sqlx::query_as::<_, (i64, bool, i64)>(
+        "SELECT count(*), COALESCE(bool_and(parent.rolname = 'linex_runtime' \
+             AND membership.inherit_option \
+             AND NOT membership.set_option \
+             AND NOT membership.admin_option), false), \
+         (SELECT count(*) FROM pg_catalog.pg_auth_members incoming \
+             WHERE incoming.roleid = (SELECT oid FROM pg_catalog.pg_roles \
+                 WHERE rolname = current_user)) \
+         FROM pg_catalog.pg_auth_members membership \
+         JOIN pg_catalog.pg_roles parent ON parent.oid = membership.roleid \
+         WHERE membership.member = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user)",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRole))?;
+    if membership != (1, true, 0) {
+        return Err(PersistenceError::new(PersistenceErrorKind::InsecureRole));
+    }
+
+    let capability = sqlx::query_as::<_, (bool, bool, bool, bool, bool, bool, bool, i64)>(
+        "SELECT role.rolcanlogin, role.rolsuper, role.rolcreatedb, role.rolcreaterole, \
+         role.rolreplication, role.rolbypassrls, role.rolinherit, \
+         (SELECT count(*) FROM pg_catalog.pg_auth_members nested WHERE nested.member = role.oid) \
+         FROM pg_catalog.pg_roles role WHERE role.rolname = 'linex_runtime'",
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRole))?
+    .ok_or_else(|| PersistenceError::new(PersistenceErrorKind::InsecureRole))?;
+    let (login, superuser, create_db, create_role, replication, bypass, inherit, memberships) =
+        capability;
+    if login
+        || superuser
+        || create_db
+        || create_role
+        || replication
+        || bypass
+        || !inherit
+        || memberships != 0
+    {
+        return Err(PersistenceError::new(PersistenceErrorKind::InsecureRole));
+    }
+
+    let database_safe: bool = sqlx::query_scalar(
+        "SELECT pg_catalog.pg_get_userbyid(database.datdba) <> current_user \
+         AND pg_catalog.pg_get_userbyid(database.datdba) <> 'linex_runtime' \
+         AND pg_catalog.has_database_privilege(current_user, current_database(), 'CONNECT') \
+         AND NOT pg_catalog.has_database_privilege(current_user, current_database(), 'CREATE') \
+         AND NOT pg_catalog.has_database_privilege(current_user, current_database(), 'TEMPORARY') \
+         AND NOT EXISTS ( \
+             SELECT 1 FROM pg_catalog.aclexplode(COALESCE( \
+                 database.datacl, pg_catalog.acldefault('d', database.datdba))) \
+             WHERE grantee = 0 \
+         ) \
+         FROM pg_catalog.pg_database database WHERE database.datname = current_database()",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRole))?;
+    if !database_safe {
+        return Err(PersistenceError::new(PersistenceErrorKind::InsecureRole));
+    }
+    Ok(identity)
+}
+
+pub(crate) async fn verify_owned_schema(
+    connection: &mut PgConnection,
+    expected: ExpectedIdentity<'_>,
+) -> Result<VerifiedIdentity, PersistenceError> {
+    let row = sqlx::query_as::<_, (String, bool, bool, bool)>(
+        "SELECT pg_catalog.pg_get_userbyid(namespace.nspowner), \
+         COALESCE(bool_and(class.relowner = namespace.nspowner), false), \
+         COALESCE(bool_and(proc.proowner = namespace.nspowner), false), \
+         count(DISTINCT class.relowner) = 1 \
+         FROM pg_catalog.pg_namespace namespace \
+         LEFT JOIN pg_catalog.pg_class class ON class.relnamespace = namespace.oid \
+             AND class.relkind IN ('r', 'i', 'S', 'v', 'm', 'p') \
+         LEFT JOIN pg_catalog.pg_proc proc ON proc.pronamespace = namespace.oid \
+         WHERE namespace.nspname = 'linex' \
+         GROUP BY namespace.nspowner",
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureSchema))?
+    .ok_or_else(|| PersistenceError::new(PersistenceErrorKind::InsecureSchema))?;
+    let (owner, relations_owned, functions_owned, one_relation_owner) = row;
+    let owner_expected = match expected {
+        ExpectedIdentity::Exact(expected) => owner == expected,
+        ExpectedIdentity::DifferentFromCurrent => {
+            let current: String = sqlx::query_scalar("SELECT current_user::text")
+                .fetch_one(&mut *connection)
+                .await
+                .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureSchema))?;
+            owner != current
+        }
+    };
+    if !owner_expected || !relations_owned || !functions_owned || !one_relation_owner {
+        return Err(PersistenceError::new(PersistenceErrorKind::InsecureSchema));
+    }
+    Ok(VerifiedIdentity { role: owner })
+}
+
+async fn verify_migration_owner_role(
+    connection: &mut PgConnection,
+    owner: &str,
+) -> Result<(), PersistenceError> {
+    let safe: Option<bool> = sqlx::query_scalar(
+        "SELECT role.rolcanlogin \
+         AND NOT role.rolsuper \
+         AND NOT role.rolcreatedb \
+         AND NOT role.rolcreaterole \
+         AND NOT role.rolreplication \
+         AND NOT role.rolbypassrls \
+         AND role.oid <> database.datdba \
+         AND role.oid <> (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user) \
+         AND role.rolname <> 'linex_runtime' \
+         AND pg_catalog.has_database_privilege(role.oid, database.oid, 'CONNECT') \
+         AND pg_catalog.has_database_privilege(role.oid, database.oid, 'CREATE') \
+         AND NOT pg_catalog.has_database_privilege(role.oid, database.oid, 'TEMPORARY') \
+         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members membership \
+             WHERE membership.member = role.oid OR membership.roleid = role.oid) \
+         FROM pg_catalog.pg_roles role \
+         CROSS JOIN pg_catalog.pg_database database \
+         WHERE role.rolname = $1 AND database.datname = current_database()",
+    )
+    .bind(owner)
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureSchema))?;
+    if safe != Some(true) {
+        return Err(PersistenceError::new(PersistenceErrorKind::InsecureSchema));
+    }
+    Ok(())
+}
+
+pub(crate) async fn verify_runtime_installation(
+    connection: &mut PgConnection,
+) -> Result<(), PersistenceError> {
+    verify_runtime_role(connection).await?;
+    let owner = verify_owned_schema(connection, ExpectedIdentity::DifferentFromCurrent).await?;
+    verify_migration_owner_role(connection, &owner.role).await?;
+    verify_effective_privileges(connection).await?;
+    verify_acl_contract(connection, &owner.role).await?;
+    verify_structure(connection).await?;
+    verify_rls(connection).await?;
+    verify_context_functions(connection).await?;
+    Ok(())
+}
+
+async fn verify_effective_privileges(
+    connection: &mut PgConnection,
+) -> Result<(), PersistenceError> {
+    let privileges: bool = sqlx::query_scalar(
+        "SELECT \
+         pg_catalog.has_schema_privilege(current_user, 'linex', 'USAGE') \
+         AND NOT pg_catalog.has_schema_privilege(current_user, 'linex', 'CREATE') \
+         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace namespace \
+             WHERE namespace.nspname <> 'linex' \
+                 AND namespace.nspname NOT LIKE 'pg_temp_%' \
+                 AND namespace.nspname NOT LIKE 'pg_toast_temp_%' \
+                 AND pg_catalog.has_schema_privilege( \
+                     current_user, namespace.oid, 'CREATE')) \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.organizations', 'SELECT') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.organizations', 'INSERT') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.organizations', 'UPDATE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.organizations', 'DELETE') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.organizations', 'TRUNCATE') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.organizations', 'REFERENCES') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.organizations', 'TRIGGER') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.organizations', 'MAINTAIN') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex._sqlx_migrations', 'SELECT') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex._sqlx_migrations', 'INSERT') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex._sqlx_migrations', 'UPDATE') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex._sqlx_migrations', 'DELETE') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.users', 'SELECT') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.users', 'INSERT') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.users', 'UPDATE') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.users', 'DELETE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.try_uuid_v7(text)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.context_organization_id()', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.context_is_valid()', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.can_access_organization(uuid)', 'EXECUTE')",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecurePrivileges))?;
+    if !privileges {
+        return Err(PersistenceError::new(
+            PersistenceErrorKind::InsecurePrivileges,
+        ));
+    }
+    Ok(())
+}
+
+async fn verify_acl_contract(
+    connection: &mut PgConnection,
+    migration_owner: &str,
+) -> Result<(), PersistenceError> {
+    let acl_contract: bool = sqlx::query_scalar(
+        "SELECT \
+         (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 1 \
+                 AND bool_and(acl.grantee = namespace.nspowner \
+                     OR (acl.grantee = capability.oid \
+                         AND acl.privilege_type = 'USAGE' AND NOT acl.is_grantable)) \
+             FROM pg_catalog.pg_namespace namespace \
+             CROSS JOIN pg_catalog.pg_roles capability \
+             CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE( \
+                 namespace.nspacl, pg_catalog.acldefault('n', namespace.nspowner))) acl \
+             WHERE namespace.nspname = 'linex' AND capability.rolname = 'linex_runtime') \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 5 \
+                 AND bool_and(acl.grantee = class.relowner \
+                     OR (acl.grantee = capability.oid AND NOT acl.is_grantable AND ( \
+                         (class.relname = 'organizations' AND acl.privilege_type IN \
+                             ('SELECT', 'INSERT', 'UPDATE', 'DELETE')) \
+                         OR (class.relname = '_sqlx_migrations' \
+                             AND acl.privilege_type = 'SELECT')))) \
+             FROM pg_catalog.pg_class class \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+             CROSS JOIN pg_catalog.pg_roles capability \
+             CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE( \
+                 class.relacl, pg_catalog.acldefault('r', class.relowner))) acl \
+             WHERE namespace.nspname = 'linex' \
+                 AND class.relkind IN ('r', 'v', 'm', 'p', 'f') \
+                 AND capability.rolname = 'linex_runtime') \
+         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute attribute \
+             JOIN pg_catalog.pg_class class ON class.oid = attribute.attrelid \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+             WHERE namespace.nspname = 'linex' AND attribute.attnum > 0 \
+                 AND NOT attribute.attisdropped AND attribute.attacl IS NOT NULL) \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 4 \
+                 AND bool_and(acl.grantee = proc.proowner \
+                     OR (acl.grantee = capability.oid \
+                         AND acl.privilege_type = 'EXECUTE' AND NOT acl.is_grantable)) \
+             FROM pg_catalog.pg_proc proc \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = proc.pronamespace \
+             CROSS JOIN pg_catalog.pg_roles capability \
+             CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE( \
+                 proc.proacl, pg_catalog.acldefault('f', proc.proowner))) acl \
+             WHERE namespace.nspname = 'linex' AND capability.rolname = 'linex_runtime') \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = runtime.oid) = 1 \
+                 AND count(*) FILTER (WHERE acl.grantee = owner.oid) = 2 \
+                 AND count(*) FILTER (WHERE acl.grantee = capability.oid) = 0 \
+                 AND bool_and(acl.grantee = database.datdba \
+                     OR (acl.grantee = runtime.oid \
+                         AND acl.privilege_type = 'CONNECT' AND NOT acl.is_grantable) \
+                     OR (acl.grantee = owner.oid \
+                         AND acl.privilege_type IN ('CONNECT', 'CREATE') \
+                         AND NOT acl.is_grantable)) \
+             FROM pg_catalog.pg_database database \
+             CROSS JOIN pg_catalog.pg_roles runtime \
+             CROSS JOIN pg_catalog.pg_roles capability \
+             CROSS JOIN pg_catalog.pg_roles owner \
+             CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE( \
+                 database.datacl, pg_catalog.acldefault('d', database.datdba))) acl \
+             WHERE database.datname = current_database() AND runtime.rolname = current_user \
+                 AND capability.rolname = 'linex_runtime' AND owner.rolname = $1)",
+    )
+    .bind(migration_owner)
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecurePrivileges))?;
+    if !acl_contract {
+        return Err(PersistenceError::new(
+            PersistenceErrorKind::InsecurePrivileges,
+        ));
+    }
+    Ok(())
+}
+
+async fn verify_structure(connection: &mut PgConnection) -> Result<(), PersistenceError> {
+    let structure: bool = sqlx::query_scalar(
+        "SELECT \
+         (SELECT count(*) = 6 AND bool_and( \
+                 (class.relkind = 'r' AND class.relname IN \
+                     ('_sqlx_migrations', 'users', 'organizations')) \
+                 OR (class.relkind = 'i' AND class.relname IN \
+                     ('_sqlx_migrations_pkey', 'users_pkey', 'organizations_pkey'))) \
+             FROM pg_catalog.pg_class class \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+             WHERE namespace.nspname = 'linex') \
+         AND (SELECT count(*) = 4 AND bool_and(attribute.attnotnull AND NOT attribute.atthasdef \
+                 AND ((attribute.attname = 'id' AND attribute.atttypid = 'uuid'::regtype) \
+                     OR (attribute.attname = 'created_at' \
+                         AND attribute.atttypid = 'timestamptz'::regtype))) \
+             FROM pg_catalog.pg_attribute attribute \
+             WHERE attribute.attrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass) \
+             AND attribute.attnum > 0 AND NOT attribute.attisdropped) \
+         AND (SELECT count(*) = 2 AND bool_and(cst.convalidated \
+                 AND pg_catalog.pg_get_constraintdef(cst.oid) = 'PRIMARY KEY (id)') \
+             FROM pg_catalog.pg_constraint cst \
+             WHERE cst.conrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass) \
+             AND cst.contype = 'p') \
+         AND (SELECT count(*) = 2 AND bool_and(cst.convalidated \
+                 AND pg_catalog.pg_get_constraintdef(cst.oid) = \
+                     'CHECK ((NOT (uuid_extract_version(id) IS DISTINCT FROM (7)::smallint)))' \
+                 AND ((cst.conrelid = 'linex.users'::regclass \
+                         AND cst.conname = 'users_id_uuid_v7') \
+                     OR (cst.conrelid = 'linex.organizations'::regclass \
+                         AND cst.conname = 'organizations_id_uuid_v7'))) \
+             FROM pg_catalog.pg_constraint cst \
+             WHERE cst.conrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass) \
+             AND cst.contype = 'c') \
+         AND (SELECT count(*) = 0 FROM pg_catalog.pg_constraint cst \
+             WHERE cst.conrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass) \
+                 AND cst.contype = 'f') \
+         AND (SELECT count(*) = 2 AND bool_and(index.indisprimary AND index.indisunique \
+                 AND index.indisvalid AND index.indisready) \
+             FROM pg_catalog.pg_index index \
+             WHERE index.indrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass)) \
+         AND (SELECT count(*) = 4 AND bool_and(NOT proc.prosecdef AND NOT proc.proleakproof \
+                 AND proc.proconfig = ARRAY['search_path=pg_catalog']::text[]) \
+             FROM pg_catalog.pg_proc proc \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = proc.pronamespace \
+             WHERE namespace.nspname = 'linex')",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureStructure))?;
+    if !structure {
+        return Err(PersistenceError::new(
+            PersistenceErrorKind::InsecureStructure,
+        ));
+    }
+    Ok(())
+}
+
+async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceError> {
+    let rls: bool = sqlx::query_scalar(
+        "SELECT class.relrowsecurity AND class.relforcerowsecurity \
+         AND (SELECT count(*) = 1 AND bool_and( \
+                 policy.polname = 'organizations_context_policy' \
+                 AND policy.polpermissive AND policy.polcmd = '*' \
+                 AND policy.polroles = ARRAY[(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'linex_runtime')] \
+                 AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) \
+                     IN ('linex.can_access_organization(id)', 'can_access_organization(id)') \
+                 AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) \
+                     IN ('linex.can_access_organization(id)', 'can_access_organization(id)')) \
+             FROM pg_catalog.pg_policy policy WHERE policy.polrelid = class.oid) \
+         FROM pg_catalog.pg_class class WHERE class.oid = 'linex.organizations'::regclass",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRls))?;
+    if !rls {
+        return Err(PersistenceError::new(PersistenceErrorKind::InsecureRls));
+    }
+    Ok(())
+}
+
+async fn verify_context_functions(connection: &mut PgConnection) -> Result<(), PersistenceError> {
+    const ORGANIZATION_A: &str = "01991e31-6b31-7000-8000-000000000001";
+    const ORGANIZATION_B: &str = "01991e31-6b31-7000-8000-000000000002";
+    const ACTOR: &str = "01991e31-6b31-7000-8000-000000000003";
+    const CORRELATION: &str = "01991e31-6b31-7000-8000-000000000004";
+
+    let mut transaction = connection
+        .begin()
+        .await
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRls))?;
+    let baseline = context_result(&mut transaction, ORGANIZATION_A, ORGANIZATION_B).await?;
+    if baseline != (false, false, false) {
+        return Err(PersistenceError::new(PersistenceErrorKind::InsecureRls));
+    }
+
+    for (values, expected) in [
+        (
+            ("tenant", ORGANIZATION_A, ACTOR, "", "", CORRELATION),
+            (true, true, false),
+        ),
+        (
+            (
+                "platform_organization",
+                ORGANIZATION_A,
+                "",
+                "",
+                ACTOR,
+                CORRELATION,
+            ),
+            (true, true, false),
+        ),
+        (
+            ("platform_global", "", "", "", ACTOR, CORRELATION),
+            (true, true, true),
+        ),
+        (
+            (
+                "platform_global",
+                ORGANIZATION_A,
+                "",
+                "",
+                ACTOR,
+                CORRELATION,
+            ),
+            (false, false, false),
+        ),
+    ] {
+        install_context(&mut transaction, values).await?;
+        if context_result(&mut transaction, ORGANIZATION_A, ORGANIZATION_B).await? != expected {
+            return Err(PersistenceError::new(PersistenceErrorKind::InsecureRls));
+        }
+    }
+    transaction
+        .rollback()
+        .await
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRls))?;
+    Ok(())
+}
+
+async fn install_context(
+    transaction: &mut Transaction<'_, Postgres>,
+    values: (&str, &str, &str, &str, &str, &str),
+) -> Result<(), PersistenceError> {
+    sqlx::query(
+        "SELECT pg_catalog.set_config('linex.context_mode', $1, true), \
+         pg_catalog.set_config('linex.organization_id', $2, true), \
+         pg_catalog.set_config('linex.user_id', $3, true), \
+         pg_catalog.set_config('linex.system_actor', $4, true), \
+         pg_catalog.set_config('linex.platform_admin_id', $5, true), \
+         pg_catalog.set_config('linex.correlation_id', $6, true)",
+    )
+    .bind(values.0)
+    .bind(values.1)
+    .bind(values.2)
+    .bind(values.3)
+    .bind(values.4)
+    .bind(values.5)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRls))?;
+    Ok(())
+}
+
+async fn context_result(
+    transaction: &mut Transaction<'_, Postgres>,
+    organization_a: &str,
+    organization_b: &str,
+) -> Result<(bool, bool, bool), PersistenceError> {
+    sqlx::query_as(
+        "SELECT linex.context_is_valid(), \
+         linex.can_access_organization($1::uuid), \
+         linex.can_access_organization($2::uuid)",
+    )
+    .bind(organization_a)
+    .bind(organization_b)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRls))
+}
+
+pub(crate) async fn verify_history(connection: &mut PgConnection) -> Result<(), PersistenceError> {
+    let rows = sqlx::query_as::<_, (i64, bool, Vec<u8>)>(
+        "SELECT version, success, checksum FROM linex._sqlx_migrations ORDER BY version",
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::SchemaIncompatible))?;
+    history_is_compatible(&embedded_migrator(), &rows)
+}
+
+fn history_is_compatible(
+    migrator: &Migrator,
+    rows: &[(i64, bool, Vec<u8>)],
+) -> Result<(), PersistenceError> {
+    if rows.iter().any(|(_, success, _)| !success) {
+        return Err(PersistenceError::new(PersistenceErrorKind::MigrationFailed));
+    }
+    if rows
+        .iter()
+        .any(|(version, _, _)| *version > MAX_SCHEMA_VERSION)
+    {
+        return Err(PersistenceError::new(
+            PersistenceErrorKind::SchemaIncompatible,
+        ));
+    }
+
+    let expected = migrator.iter().collect::<Vec<_>>();
+    for (index, (version, _, checksum)) in rows.iter().enumerate() {
+        let Some(migration) = expected.get(index) else {
+            return Err(PersistenceError::new(
+                PersistenceErrorKind::SchemaIncompatible,
+            ));
+        };
+        if *version != migration.version || checksum.as_slice() != migration.checksum.as_ref() {
+            return Err(PersistenceError::new(
+                PersistenceErrorKind::SchemaIncompatible,
+            ));
+        }
+    }
+    let current = rows.last().map(|row| row.0).unwrap_or_default();
+    let expected_through_current = expected
+        .iter()
+        .take_while(|migration| migration.version <= current)
+        .count();
+    if !(MIN_SCHEMA_VERSION..=MAX_SCHEMA_VERSION).contains(&current)
+        || rows.len() != expected_through_current
+    {
+        return Err(PersistenceError::new(
+            PersistenceErrorKind::SchemaIncompatible,
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    fn checksums() -> Vec<Vec<u8>> {
+        embedded_migrator()
+            .iter()
+            .map(|migration| migration.checksum.to_vec())
+            .collect()
+    }
+
+    #[test]
+    fn compatibility_requires_the_exact_complete_history() {
+        let migrator = embedded_migrator();
+        let sums = checksums();
+        assert!(
+            history_is_compatible(
+                &migrator,
+                &[(1, true, sums[0].clone()), (2, true, sums[1].clone())]
+            )
+            .is_ok()
+        );
+
+        for history in [
+            vec![],
+            vec![(1, true, sums[0].clone())],
+            vec![(2, true, sums[1].clone())],
+            vec![(1, false, sums[0].clone())],
+            vec![(1, true, vec![0; 48]), (2, true, sums[1].clone())],
+            vec![(1, true, sums[0].clone()), (3, true, vec![0; 48])],
+        ] {
+            assert!(history_is_compatible(&migrator, &history).is_err());
+        }
+    }
+}

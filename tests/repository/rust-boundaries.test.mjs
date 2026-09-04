@@ -9,7 +9,11 @@ import {
   validateApplicationSource,
   validateCrateDirectoryNames,
   validateDomainSource,
+  validateManagerEntrypoint,
+  validateManagerSource,
   validateMetadata,
+  validatePersistenceContextSource,
+  validatePersistenceSource,
 } from '../../tooling/checks/rust-boundaries.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -50,7 +54,7 @@ test('actual Rust dependency boundaries pass', () => {
 test('later-package and untracked crate directories are rejected', () => {
   assert.throws(
     () => validateCrateDirectoryNames(['application', 'domain', 'provider-plane']),
-    /crate directories must be exactly application, domain, manager/,
+    /crate directories must be exactly application, domain, manager, persistence-postgres/,
   );
 });
 
@@ -111,7 +115,7 @@ test('domain-to-application reverse dependency is rejected', () => {
 
   assert.throws(
     () => validateMetadata(value),
-    /must not depend on linex-application or linex-manager/,
+    /must not depend on linex-application, linex-manager, or linex-persistence-postgres/,
   );
 });
 
@@ -127,7 +131,7 @@ test('application-to-manager reverse dependency is rejected', () => {
 
   assert.throws(
     () => validateMetadata(value),
-    /linex-application must not depend on linex-manager/,
+    /linex-application must not depend on linex-manager or linex-persistence-postgres/,
   );
 });
 
@@ -147,14 +151,66 @@ for (const dependency of ['axum', 'octocrab', 'sqlx', 'aws-sdk-s3']) {
   });
 }
 
-test('manager must retain both exact intentional inner-library edges', () => {
+test('manager must retain every exact intentional inner-adapter edge', () => {
   const value = metadata();
   const manager = workspacePackage(value, 'linex-manager');
   manager.dependencies = manager.dependencies.filter(
     (dependency) => dependency.name !== 'linex-domain',
   );
 
-  assert.throws(() => validateMetadata(value), /must depend on both approved inner libraries/);
+  assert.throws(
+    () => validateMetadata(value),
+    /must depend on the approved application, domain, and persistence crates/,
+  );
+});
+
+test('Manager source cannot import SQLx or raw PostgreSQL types', () => {
+  for (const source of ['use sqlx::PgPool;', 'fn leak(_: PgConnection) {}']) {
+    assert.throws(() => validateManagerSource(source, 'fixture.rs'), /PostgreSQL adapter/);
+  }
+});
+
+test('Manager serve cannot load migration credentials or run migrations', () => {
+  const prefix = 'async fn serve() -> Result<(), Error> {';
+  const suffix = '}\nasync fn migrate() -> Result<(), Error> { Ok(()) }';
+  assert.throws(
+    () =>
+      validateManagerEntrypoint(
+        `${prefix} PostgresMigrator::new().migrate().await?; Ok(()) ${suffix}`,
+        'fixture.rs',
+      ),
+    /serve path must never/,
+  );
+  assert.doesNotThrow(() =>
+    validateManagerEntrypoint(`${prefix} start_server().await ${suffix}`, 'fixture.rs'),
+  );
+});
+
+test('persistence API cannot expose a raw pool or transaction', () => {
+  for (const source of [
+    'pub fn pool(&self) -> &PgPool { todo!() }',
+    "pub async fn transaction(&self) -> Transaction<'_ , Postgres> { todo!() }",
+    'pub use sqlx::PgConnection;',
+  ]) {
+    assert.throws(() => validatePersistenceSource(source, 'fixture.rs'), /outside the adapter/);
+  }
+});
+
+test('database transaction entry points require typed authorization contexts', () => {
+  const safe = `
+    pub(crate) async fn begin_tenant(pool: &Pool, context: TenantContext) {}
+    pub(crate) async fn begin_platform(pool: &Pool, context: PlatformAdminContext) {}
+  `;
+  assert.doesNotThrow(() => validatePersistenceContextSource(safe, 'fixture.rs'));
+  for (const unsafe of [
+    `${safe}\nfn query(organization_id: Option<OrganizationId>) {}`,
+    `${safe}\nfn query(is_admin: bool) {}`,
+  ]) {
+    assert.throws(
+      () => validatePersistenceContextSource(unsafe, 'fixture.rs'),
+      /nullable tenant ownership or boolean administrator/,
+    );
+  }
 });
 
 test('build dependencies are rejected', () => {

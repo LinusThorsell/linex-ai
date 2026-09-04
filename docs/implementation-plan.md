@@ -28,6 +28,14 @@ M1.3 is represented by the outer `linex-manager` crate, ADR-0004, ADR-0005, the 
 
 The readiness probe deliberately remains unavailable in this package: M1.4 must supply the real PostgreSQL access/schema probe before readiness can return 200 in a deployed composition. M1.4 also owns SQLx, migrations, roles, and `manager migrate`. M1.5 owns Compose, provider fakes, hot reload, and external service wiring. M1.3 adds no business endpoint, persistence, provider SDK, session behavior, SSE, worker, or Svelte component.
 
+### M1.4 implementation record
+
+M1.4 is represented by accepted ADR-0006, `linex-persistence-postgres`, forward-only schema versions 1–2, the explicit `linex-manager migrate` workflow, and the PostgreSQL-backed readiness adapter. The crate graph is Manager → persistence adapter → application/domain, with application → domain; SQLx, pools, connections, migrations, transactions, and driver errors remain private to the adapter. The production service configuration retains only the runtime credential, while the explicit migration command loads both identities long enough to construct redacted adapter-owned connection options and verify that they are distinct.
+
+The database foundation contains only `linex.users` and the RLS-protected `linex.organizations`. It uses application-generated UUIDv7 identifiers, database UUID-version checks, `timestamptz`, no JSON or synthetic RLS table, forced fail-closed RLS, a fixed `NOLOGIN` `linex_runtime` capability role, and transaction-local typed tenant/platform contexts. Runtime readiness checks PostgreSQL 18 compatibility, UTC/session settings, role membership and attributes, ownership, grants, schema/RLS shape, and the exact version/checksum history; it never changes schema. The digest-pinned disposable PostgreSQL harness proves clean, repeated, upgrade, concurrent, failed/interrupted, corrupted-history, least-privilege, RLS/context-reuse, readiness, TLS hostname/chain, and canary-redaction behavior and removes only its own resources.
+
+M1.5 still owns the development Compose stack, hot reload, fake services, and Compose smoke. M2.1 owns OAuth identity fields and behavior; M2.3 owns organization attributes/membership/administration; M2.4 owns RBAC; M2.5 owns business repositories and expands RLS to later tenant tables. M9.6b widens schema compatibility for rolling deployment when needed, and M9.6c owns backup/restore automation and recovery proof.
+
 ## Milestone 2 — Identity and tenancy
 
 | Package | Relevant spec | Dependencies | Concrete deliverables | Required tests | Completion criteria | Security implications |

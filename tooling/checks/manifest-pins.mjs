@@ -92,6 +92,12 @@ assert(
 const makefile = read('Makefile');
 assert(makefile.includes(pins.containers.gitleaks), 'Makefile Gitleaks image does not match pins');
 assert(/@sha256:[0-9a-f]{64}/.test(pins.containers.gitleaks), 'container image lacks a digest');
+const postgresHarness = read('tests/integration/postgres.mjs');
+assert(
+  postgresHarness.includes('pins.containers.postgres'),
+  'PostgreSQL harness must consume the manifest image pin',
+);
+assert(/@sha256:[0-9a-f]{64}/.test(pins.containers.postgres), 'PostgreSQL image lacks a digest');
 
 const workspace = read('pnpm-workspace.yaml');
 assert(workspace.includes('minimumReleaseAge: 10080'), 'pnpm seven-day release quarantine missing');

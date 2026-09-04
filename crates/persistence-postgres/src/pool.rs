@@ -1,0 +1,158 @@
+//! Bounded runtime pool and fresh readiness verification.
+
+use std::{fmt, time::Duration};
+
+use sqlx::{PgPool, postgres::PgPoolOptions};
+
+use crate::{
+    PersistenceError, PersistenceErrorKind, RuntimeDatabaseOptions,
+    compatibility::{verify_history, verify_runtime_installation, verify_server_and_session},
+};
+
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+const IDLE_TIMEOUT: Duration = Duration::from_mins(10);
+const MAX_LIFETIME: Duration = Duration::from_mins(30);
+const READINESS_TIMEOUT: Duration = Duration::from_secs(3);
+const INITIALIZE_CONTEXT: &str = "SELECT \
+    pg_catalog.set_config('linex.context_mode', '', false), \
+    pg_catalog.set_config('linex.organization_id', '', false), \
+    pg_catalog.set_config('linex.user_id', '', false), \
+    pg_catalog.set_config('linex.system_actor', '', false), \
+    pg_catalog.set_config('linex.platform_admin_id', '', false), \
+    pg_catalog.set_config('linex.correlation_id', '', false)";
+
+/// Deliberately small runtime pool configuration surface.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RuntimePoolConfig {
+    max_connections: u32,
+}
+
+impl RuntimePoolConfig {
+    pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
+    pub const MAX_CONNECTIONS: u32 = 100;
+
+    /// # Errors
+    ///
+    /// Returns an invalid-configuration category outside the supported range.
+    pub fn new(max_connections: u32) -> Result<Self, PersistenceError> {
+        if !(1..=Self::MAX_CONNECTIONS).contains(&max_connections) {
+            return Err(PersistenceError::new(
+                PersistenceErrorKind::InvalidConfiguration,
+            ));
+        }
+        Ok(Self { max_connections })
+    }
+
+    #[must_use]
+    pub const fn max_connections(self) -> u32 {
+        self.max_connections
+    }
+}
+
+impl Default for RuntimePoolConfig {
+    fn default() -> Self {
+        Self {
+            max_connections: Self::DEFAULT_MAX_CONNECTIONS,
+        }
+    }
+}
+
+/// Safe readiness outcome. The failure category contains no database detail.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReadinessState {
+    Ready,
+    Unavailable,
+    NotReady(PersistenceErrorKind),
+}
+
+/// PostgreSQL persistence adapter. Its raw pool is intentionally private.
+pub struct PostgresPersistence {
+    pool: PgPool,
+}
+
+impl fmt::Debug for PostgresPersistence {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PostgresPersistence")
+            .field("pool", &"<redacted PostgreSQL pool>")
+            .finish()
+    }
+}
+
+impl PostgresPersistence {
+    /// Build a lazy runtime pool. No connection or migration occurs here.
+    ///
+    /// # Errors
+    ///
+    /// Returns a value-free persistence category if the pool configuration
+    /// cannot be constructed.
+    pub fn connect_lazy(
+        options: RuntimeDatabaseOptions,
+        config: RuntimePoolConfig,
+    ) -> Result<Self, PersistenceError> {
+        let pool = PgPoolOptions::new()
+            .min_connections(0)
+            .max_connections(config.max_connections())
+            .acquire_timeout(ACQUIRE_TIMEOUT)
+            .idle_timeout(Some(IDLE_TIMEOUT))
+            .max_lifetime(Some(MAX_LIFETIME))
+            .test_before_acquire(true)
+            .after_connect(|connection, _metadata| {
+                Box::pin(async move {
+                    sqlx::query(INITIALIZE_CONTEXT).execute(connection).await?;
+                    Ok(())
+                })
+            })
+            .connect_lazy_with(options.into_connect());
+        Ok(Self { pool })
+    }
+
+    /// Execute a new bounded compatibility check for this request.
+    pub async fn readiness(&self) -> ReadinessState {
+        let result = tokio::time::timeout(READINESS_TIMEOUT, async {
+            let mut connection = self
+                .pool
+                .acquire()
+                .await
+                .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+            verify_server_and_session(&mut connection).await?;
+            verify_runtime_installation(&mut connection).await?;
+            verify_history(&mut connection).await?;
+            Ok::<_, PersistenceError>(())
+        })
+        .await;
+
+        match result {
+            Err(_) => ReadinessState::Unavailable,
+            Ok(Err(error)) if error.kind() == PersistenceErrorKind::Unavailable => {
+                ReadinessState::Unavailable
+            }
+            Ok(Err(error)) => ReadinessState::NotReady(error.kind()),
+            Ok(Ok(())) => ReadinessState::Ready,
+        }
+    }
+
+    /// Close all pooled connections during orderly shutdown or tests.
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_pool(&self) -> &PgPool {
+        &self.pool
+    }
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    #[test]
+    fn pool_bounds_are_explicit() {
+        assert_eq!(RuntimePoolConfig::default().max_connections(), 10);
+        assert!(RuntimePoolConfig::new(1).is_ok());
+        assert!(RuntimePoolConfig::new(100).is_ok());
+        assert!(RuntimePoolConfig::new(0).is_err());
+        assert!(RuntimePoolConfig::new(101).is_err());
+    }
+}

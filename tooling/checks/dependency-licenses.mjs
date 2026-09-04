@@ -5,12 +5,14 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const pins = JSON.parse(readFileSync(`${root}/tooling/pins.json`, 'utf8'));
 const allowed = new Set(pins.license.allowedDependencyLicenses);
+const metadataBufferBytes = 32 * 1024 * 1024;
 
 const pnpmReport = JSON.parse(
   execFileSync('corepack', ['pnpm', 'licenses', 'list', '--json'], {
     cwd: root,
     encoding: 'utf8',
     env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: '0' },
+    maxBuffer: metadataBufferBytes,
   }),
 );
 
@@ -20,7 +22,10 @@ if (pnpmLicenseExpressions.length === 0) {
 }
 
 function hasApprovedLicenseChoice(expression) {
-  const tokens = expression.match(/\(|\)|AND|OR|WITH|[^\s()]+/g) ?? [];
+  // Cargo permits the historical `MIT/Apache-2.0` dual-license spelling in
+  // published metadata; it has the same alternative-license meaning as OR.
+  const canonical = expression.replaceAll('/', ' OR ');
+  const tokens = canonical.match(/\(|\)|AND|OR|WITH|[^\s()]+/g) ?? [];
   let index = 0;
 
   function primary() {
@@ -86,6 +91,7 @@ const cargoMetadata = JSON.parse(
   execFileSync('cargo', ['metadata', '--locked', '--format-version', '1'], {
     cwd: root,
     encoding: 'utf8',
+    maxBuffer: metadataBufferBytes,
   }),
 );
 const workspaceIds = new Set(cargoMetadata.workspace_members);

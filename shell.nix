@@ -54,6 +54,7 @@ pkgs.mkShell {
     pkgs.git
     pkgs.gnumake
     pkgs.nixfmt
+    pkgs.openssl
     pkgs.rustup
   ];
 

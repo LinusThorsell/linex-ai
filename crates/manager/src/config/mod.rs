@@ -22,11 +22,13 @@ const PUBLIC_URL: &str = "LINEX_PUBLIC_URL";
 const UI_URL: &str = "LINEX_UI_URL";
 const DATABASE_URL: &str = "LINEX_DATABASE_URL";
 const DATABASE_URL_FILE: &str = "LINEX_DATABASE_URL_FILE";
+const DATABASE_MIGRATION_URL: &str = "LINEX_DATABASE_MIGRATION_URL";
+const DATABASE_MIGRATION_URL_FILE: &str = "LINEX_DATABASE_MIGRATION_URL_FILE";
 const ENCRYPTION_ACTIVE_KEY_FILE: &str = "LINEX_ENCRYPTION_ACTIVE_KEY_FILE";
 const MAX_PREVIOUS_ENCRYPTION_KEYS: usize = 32;
 const MAX_PREVIOUS_ENCRYPTION_KEY_BYTES: usize = MAX_SECRET_FILE_BYTES;
 
-/// Every environment variable recognized by M1.3.
+/// Every environment variable recognized through M1.4.
 pub const SETTING_NAMES: &[&str] = &[
     "LINEX_ENVIRONMENT",
     PUBLIC_URL,
@@ -36,8 +38,9 @@ pub const SETTING_NAMES: &[&str] = &[
     "LINEX_LOG_FILTER",
     DATABASE_URL,
     DATABASE_URL_FILE,
-    "LINEX_DATABASE_MIGRATION_URL",
-    "LINEX_DATABASE_MIGRATION_URL_FILE",
+    DATABASE_MIGRATION_URL,
+    DATABASE_MIGRATION_URL_FILE,
+    "LINEX_DATABASE_MAX_CONNECTIONS",
     "LINEX_S3_ENDPOINT",
     "LINEX_S3_REGION",
     "LINEX_S3_BUCKET",
@@ -218,7 +221,15 @@ pub struct RuntimeConfig {
 #[derive(Debug)]
 pub struct DatabaseConfig {
     pub runtime_url: Option<SecretText>,
-    pub migration_url: Option<SecretText>,
+    pub max_connections: u32,
+}
+
+/// Narrow configuration for the explicit offline migration command.
+#[derive(Debug)]
+pub struct MigrationConfig {
+    pub environment: Environment,
+    pub runtime_url: SecretText,
+    pub migration_url: SecretText,
 }
 
 /// Deferred S3 adapter settings.
@@ -397,6 +408,53 @@ impl ManagerConfig {
     }
 }
 
+impl MigrationConfig {
+    /// Load only the environment identity and two database credentials needed
+    /// by the explicit migration command.
+    ///
+    /// # Errors
+    ///
+    /// Returns a safe configuration category when either identity is absent,
+    /// malformed, conflicting, unreadable, or insecure for production.
+    pub fn from_process_environment() -> Result<Self, ConfigError> {
+        Self::load(&ProcessEnvironment, &FileSecretReader)
+    }
+
+    /// Load the explicit migration inputs through injectable test boundaries.
+    ///
+    /// # Errors
+    ///
+    /// Returns a safe configuration category when either identity is absent,
+    /// malformed, conflicting, unreadable, or insecure for production.
+    pub fn load(
+        environment_source: &impl EnvironmentSource,
+        secret_reader: &impl SecretReader,
+    ) -> Result<Self, ConfigError> {
+        let ParsedEnvironment {
+            values,
+            environment,
+            warnings: _,
+        } = load_environment(environment_source)?;
+        let runtime_url =
+            secret_text_pair(&values, DATABASE_URL, DATABASE_URL_FILE, secret_reader)?
+                .ok_or_else(|| ConfigError::new(DATABASE_URL, ConfigErrorKind::Missing))?;
+        let migration_url = secret_text_pair(
+            &values,
+            DATABASE_MIGRATION_URL,
+            DATABASE_MIGRATION_URL_FILE,
+            secret_reader,
+        )?
+        .ok_or_else(|| ConfigError::new(DATABASE_MIGRATION_URL, ConfigErrorKind::Missing))?;
+        validate_database_url(&runtime_url, DATABASE_URL, environment)?;
+        validate_database_url(&migration_url, DATABASE_MIGRATION_URL, environment)?;
+        Ok(Self {
+            environment,
+            runtime_url,
+            migration_url,
+        })
+    }
+}
+
 struct ParsedEnvironment {
     values: BTreeMap<String, String>,
     environment: Environment,
@@ -507,6 +565,15 @@ fn load_database(
     reader: &impl SecretReader,
     environment: Environment,
 ) -> Result<DatabaseConfig, ConfigError> {
+    if environment.is_production()
+        && (optional(values, DATABASE_MIGRATION_URL).is_some()
+            || optional(values, DATABASE_MIGRATION_URL_FILE).is_some())
+    {
+        return Err(ConfigError::new(
+            DATABASE_MIGRATION_URL,
+            ConfigErrorKind::InsecureProductionValue,
+        ));
+    }
     let runtime_url = secret_text_pair(values, DATABASE_URL, DATABASE_URL_FILE, reader)?;
     if environment.is_production() && runtime_url.is_none() {
         return Err(ConfigError::new(DATABASE_URL, ConfigErrorKind::Missing));
@@ -514,18 +581,15 @@ fn load_database(
     if let Some(value) = &runtime_url {
         validate_database_url(value, DATABASE_URL, environment)?;
     }
-    let migration_url = secret_text_pair(
-        values,
-        "LINEX_DATABASE_MIGRATION_URL",
-        "LINEX_DATABASE_MIGRATION_URL_FILE",
-        reader,
+    let max_connections = parse_bounded(
+        optional(values, "LINEX_DATABASE_MAX_CONNECTIONS").unwrap_or("10"),
+        "LINEX_DATABASE_MAX_CONNECTIONS",
+        1_u32,
+        100_u32,
     )?;
-    if let Some(value) = &migration_url {
-        validate_database_url(value, "LINEX_DATABASE_MIGRATION_URL", environment)?;
-    }
     Ok(DatabaseConfig {
         runtime_url,
-        migration_url,
+        max_connections,
     })
 }
 

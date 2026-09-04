@@ -5,8 +5,13 @@ import { join, relative } from 'node:path';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const pins = JSON.parse(readFileSync(`${root}/tooling/pins.json`, 'utf8'));
-const expectedWorkspace = new Set(['linex-application', 'linex-domain', 'linex-manager']);
-const expectedCrateDirectories = ['application', 'domain', 'manager'];
+const expectedWorkspace = new Set([
+  'linex-application',
+  'linex-domain',
+  'linex-manager',
+  'linex-persistence-postgres',
+]);
+const expectedCrateDirectories = ['application', 'domain', 'manager', 'persistence-postgres'];
 const cratesIoSource = 'registry+https://github.com/rust-lang/crates.io-index';
 const forbiddenDependencyNames = new Set([
   'axum',
@@ -90,6 +95,70 @@ export function validateApplicationSource(source, sourcePath = '<application sou
   }
 }
 
+export function validateManagerSource(source, sourcePath = '<manager source>') {
+  assert(
+    !/\b(?:sqlx|PgPool|PgConnection|PgConnectOptions|Transaction\s*<\s*['"]?_,?\s*Postgres)\b/.test(
+      source,
+    ),
+    `${sourcePath} contains PostgreSQL adapter implementation type`,
+  );
+}
+
+function functionBody(source, name, sourcePath) {
+  const start = source.indexOf(`async fn ${name}(`);
+  assert(start >= 0, `${sourcePath} must define async fn ${name}`);
+  const opening = source.indexOf('{', start);
+  assert(opening >= 0, `${sourcePath} has no body for async fn ${name}`);
+  let depth = 0;
+  for (let offset = opening; offset < source.length; offset += 1) {
+    if (source[offset] === '{') depth += 1;
+    if (source[offset] === '}') depth -= 1;
+    if (depth === 0) return source.slice(opening, offset + 1);
+  }
+  throw new Error(`${sourcePath} has an unterminated body for async fn ${name}`);
+}
+
+export function validateManagerEntrypoint(source, sourcePath = '<manager entrypoint>') {
+  const serve = functionBody(source, 'serve', sourcePath);
+  assert(
+    !/\b(?:MigrationConfig|MigrationDatabaseOptions|PostgresMigrator)\b|\.migrate\s*\(/.test(serve),
+    `${sourcePath} serve path must never load migration credentials or invoke migrations`,
+  );
+}
+
+export function validatePersistenceSource(source, sourcePath = '<persistence source>') {
+  assert(
+    !/\blinex_manager\s*(?:::|;|\s+as\b)/.test(source),
+    `${sourcePath} contains forbidden Manager reverse dependency`,
+  );
+  assert(
+    !/\bpub\s+(?!\()[^{;]*(?:PgPool|PgConnection|PgConnectOptions|Transaction\s*<)[^{;]*[{;]/s.test(
+      source,
+    ) && !/\bpub\s+use\s+sqlx\b/.test(source),
+    `${sourcePath} exposes a raw SQLx/PostgreSQL type outside the adapter`,
+  );
+}
+
+export function validatePersistenceContextSource(
+  source,
+  sourcePath = '<persistence context source>',
+) {
+  assert(
+    /pub\(crate\)\s+async\s+fn\s+begin_tenant[\s\S]*?context:\s*TenantContext/.test(source),
+    `${sourcePath} must require TenantContext for tenant transactions`,
+  );
+  assert(
+    /pub\(crate\)\s+async\s+fn\s+begin_platform[\s\S]*?context:\s*PlatformAdminContext/.test(
+      source,
+    ),
+    `${sourcePath} must require PlatformAdminContext for platform transactions`,
+  );
+  assert(
+    !/Option\s*<\s*OrganizationId\s*>|\bis_admin\b|\badmin\s*:\s*bool\b/.test(source),
+    `${sourcePath} must not use nullable tenant ownership or boolean administrator bypasses`,
+  );
+}
+
 function validateSources(directory, validator) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
@@ -155,6 +224,18 @@ function expectedDependenciesFor(crateName) {
     });
   }
   if (crateName === 'linex-manager') {
+    for (const name of ['linex-application', 'linex-domain', 'linex-persistence-postgres']) {
+      expected.push({
+        name,
+        kind: 'normal',
+        version: '0.1.0',
+        defaultFeatures: true,
+        features: [],
+        path: true,
+      });
+    }
+  }
+  if (crateName === 'linex-persistence-postgres') {
     for (const name of ['linex-application', 'linex-domain']) {
       expected.push({
         name,
@@ -195,18 +276,30 @@ export function validateMetadata(metadata) {
   const manager = packages.find((pkg) => pkg.name === 'linex-manager');
   assert(
     !domain.dependencies.some((dependency) =>
-      ['linex-application', 'linex-manager'].includes(dependency.name),
+      ['linex-application', 'linex-manager', 'linex-persistence-postgres'].includes(
+        dependency.name,
+      ),
     ),
-    'linex-domain must not depend on linex-application or linex-manager',
+    'linex-domain must not depend on linex-application, linex-manager, or linex-persistence-postgres',
   );
   assert(
-    !application.dependencies.some((dependency) => dependency.name === 'linex-manager'),
-    'linex-application must not depend on linex-manager',
+    !application.dependencies.some((dependency) =>
+      ['linex-manager', 'linex-persistence-postgres'].includes(dependency.name),
+    ),
+    'linex-application must not depend on linex-manager or linex-persistence-postgres',
+  );
+  const persistence = packages.find((pkg) => pkg.name === 'linex-persistence-postgres');
+  assert(
+    persistence.dependencies.some((dependency) => dependency.name === 'linex-application') &&
+      persistence.dependencies.some((dependency) => dependency.name === 'linex-domain') &&
+      !persistence.dependencies.some((dependency) => dependency.name === 'linex-manager'),
+    'linex-persistence-postgres must depend inward on application/domain and never Manager',
   );
   assert(
-    manager.dependencies.some((dependency) => dependency.name === 'linex-application') &&
-      manager.dependencies.some((dependency) => dependency.name === 'linex-domain'),
-    'linex-manager must depend on both approved inner libraries',
+    ['linex-application', 'linex-domain', 'linex-persistence-postgres'].every((name) =>
+      manager.dependencies.some((dependency) => dependency.name === name),
+    ),
+    'linex-manager must depend on the approved application, domain, and persistence crates',
   );
 
   const cycle = findWorkspaceCycle(packages);
@@ -232,7 +325,7 @@ export function validateMetadata(metadata) {
 
     const expected = expectedDependenciesFor(pkg.name);
     for (const dependency of pkg.dependencies) {
-      if (pkg.name !== 'linex-manager') {
+      if (['linex-domain', 'linex-application'].includes(pkg.name)) {
         assert(
           !forbiddenDependencyNames.has(dependency.name),
           `${pkg.name} has forbidden dependency ${dependency.name}`,
@@ -294,6 +387,16 @@ export function checkRepository() {
   validateCrateDirectoryNames(readdirSync(`${root}/crates`));
   validateSources(`${root}/crates/domain/src`, validateDomainSource);
   validateSources(`${root}/crates/application/src`, validateApplicationSource);
+  validateSources(`${root}/crates/manager/src`, validateManagerSource);
+  validateSources(`${root}/crates/persistence-postgres/src`, validatePersistenceSource);
+  validateManagerEntrypoint(
+    readFileSync(`${root}/crates/manager/src/main.rs`, 'utf8'),
+    'crates/manager/src/main.rs',
+  );
+  validatePersistenceContextSource(
+    readFileSync(`${root}/crates/persistence-postgres/src/context.rs`, 'utf8'),
+    'crates/persistence-postgres/src/context.rs',
+  );
   const metadata = JSON.parse(
     execFileSync('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], {
       cwd: root,

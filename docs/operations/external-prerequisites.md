@@ -20,7 +20,8 @@ Versions are implementation artifacts, not timeless product policy. Resolve them
 |---|---|---|---|
 | Rust toolchain and Edition 2024-compatible components | M1.1 | `rust-toolchain.toml`, `Cargo.lock`, `tooling/pins.json` | Exact supported stable version; clean metadata and checks pass |
 | Node.js and pnpm | M1.1 | `.node-version`, `shell.nix`, Corepack metadata, `tooling/pins.json`, and `pnpm-lock.yaml` | Exact versions; frozen install and UI checks pass |
-| PostgreSQL and local MinIO container images | M1.5 | Compose image digests or immutable tags | Compatible version documented; images pinned, not floating `latest`; resolve the archived MinIO OSS distribution and security posture before selection |
+| PostgreSQL integration image | M1.4 | `tooling/pins.json`, ADR-0006 | PostgreSQL 18.6 image is digest-pinned; SQLx/RLS/TLS contract passes |
+| Local PostgreSQL and MinIO Compose images | M1.5 | Compose image digests or immutable tags | Reuse the supported PostgreSQL line; resolve the archived MinIO OSS distribution and security posture before selection |
 | Base OS and worker build dependencies | M6.3 | worker-image sources/lock data and provenance | Reproducible build from reviewed source with immutable output identity |
 | Worker protocol and Supervisor version | M6.3–M6.4 | shared protocol crate and image manifest | Manager rejects incompatible versions before commands |
 | Codex CLI | M6.3/M7.4 | platform setting plus worker image/runtime manifest | Exact version and integrity source recorded; locally tested by the Platform Administrator |
