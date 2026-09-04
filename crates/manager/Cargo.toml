@@ -12,6 +12,7 @@ axum.workspace = true
 ipnet.workspace = true
 linex-application = { path = "../application", version = "=0.1.0" }
 linex-domain = { path = "../domain", version = "=0.1.0" }
+linex-persistence-postgres = { path = "../persistence-postgres", version = "=0.1.0" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

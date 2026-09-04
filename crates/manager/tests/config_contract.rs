@@ -8,7 +8,8 @@ use std::{
 };
 
 use linex_manager::config::{
-    ConfigErrorKind, Environment, EnvironmentSource, FileSecretReader, ManagerConfig, SecretReader,
+    ConfigErrorKind, Environment, EnvironmentSource, FileSecretReader, ManagerConfig,
+    MigrationConfig, SecretReader,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -110,6 +111,13 @@ fn assert_error(
     assert_eq!(error.kind(), kind);
 }
 
+fn assert_migration_error(environment: &MapEnvironment, setting: &str, kind: ConfigErrorKind) {
+    let error = MigrationConfig::load(environment, &MockSecretReader::default())
+        .expect_err("migration configuration must fail");
+    assert_eq!(error.setting(), setting);
+    assert_eq!(error.kind(), kind);
+}
+
 #[test]
 fn development_defaults_are_secure_and_deferred_families_stay_disabled() {
     let environment = MapEnvironment::default()
@@ -124,6 +132,7 @@ fn development_defaults_are_secure_and_deferred_families_stay_disabled() {
         "127.0.0.1:8080"
     );
     assert!(loaded.config.database.runtime_url.is_none());
+    assert_eq!(loaded.config.database.max_connections, 10);
     assert!(loaded.config.s3.is_none());
     assert!(loaded.config.github.is_none());
     assert!(loaded.config.hetzner.is_none());
@@ -132,6 +141,68 @@ fn development_defaults_are_secure_and_deferred_families_stay_disabled() {
     assert!(loaded.config.worker.is_none());
     assert_eq!(loaded.warnings.len(), 1);
     assert_eq!(loaded.warnings[0].setting(), "LINEX_FUTUER_TYPO");
+}
+
+#[test]
+fn runtime_pool_bound_is_the_only_new_database_tuning_setting() {
+    for (value, valid) in [
+        ("1", true),
+        ("10", true),
+        ("100", true),
+        ("0", false),
+        ("101", false),
+    ] {
+        let environment = MapEnvironment::test().with("LINEX_DATABASE_MAX_CONNECTIONS", value);
+        let result = ManagerConfig::load(&environment, &MockSecretReader::default());
+        assert_eq!(result.is_ok(), valid, "unexpected result for {value}");
+    }
+}
+
+#[test]
+fn migration_command_loads_only_both_database_identities() {
+    let environment = MapEnvironment::default()
+        .with("LINEX_ENVIRONMENT", "production")
+        .with(
+            "LINEX_DATABASE_URL",
+            "postgresql://runtime:synthetic-runtime@database.example.invalid/linex?sslmode=verify-full", // ggignore
+        )
+        .with(
+            "LINEX_DATABASE_MIGRATION_URL",
+            "postgresql://migration:synthetic-migration@database.example.invalid/linex?sslmode=verify-full", // ggignore
+        );
+    let config = MigrationConfig::load(&environment, &MockSecretReader::default()).unwrap();
+    assert_eq!(config.environment, Environment::Production);
+    let debug = format!("{config:?}");
+    assert!(!debug.contains("synthetic-runtime"));
+    assert!(!debug.contains("synthetic-migration"));
+
+    for missing in ["LINEX_DATABASE_URL", "LINEX_DATABASE_MIGRATION_URL"] {
+        let environment = environment.clone().without(missing);
+        assert!(MigrationConfig::load(&environment, &MockSecretReader::default()).is_err());
+    }
+}
+
+#[test]
+fn production_service_rejects_migration_credentials_without_reading_the_file() {
+    let inline = MapEnvironment::production().with(
+        "LINEX_DATABASE_MIGRATION_URL",
+        "postgresql://migration:synthetic@database.example.invalid/linex?sslmode=verify-full", // ggignore
+    );
+    assert_error(
+        &inline,
+        &production_reader(),
+        "LINEX_DATABASE_MIGRATION_URL",
+        ConfigErrorKind::InsecureProductionValue,
+    );
+
+    let file =
+        MapEnvironment::production().with("LINEX_DATABASE_MIGRATION_URL_FILE", "/must/not/be/read");
+    assert_error(
+        &file,
+        &production_reader(),
+        "LINEX_DATABASE_MIGRATION_URL",
+        ConfigErrorKind::InsecureProductionValue,
+    );
 }
 
 #[test]
@@ -237,6 +308,16 @@ fn production_rejects_wildcard_proxy_networks_and_unknown_settings() {
 
 #[test]
 fn production_requires_verified_database_tls_for_every_database_role() {
+    let migration_environment = MapEnvironment::default()
+        .with("LINEX_ENVIRONMENT", "production")
+        .with(
+            "LINEX_DATABASE_URL",
+            "postgresql://runtime@database.example.invalid/linex?sslmode=verify-full",
+        )
+        .with(
+            "LINEX_DATABASE_MIGRATION_URL",
+            "postgresql://migration@database.example.invalid/linex?sslmode=verify-full",
+        );
     for setting in ["LINEX_DATABASE_URL", "LINEX_DATABASE_MIGRATION_URL"] {
         for url in [
             "postgresql://manager@database.example.invalid/linex",
@@ -247,10 +328,9 @@ fn production_requires_verified_database_tls_for_every_database_role() {
             "postgresql://manager@database.example.invalid/linex?sslmode=verify-ca",
             "postgresql://manager@database.example.invalid/linex?sslmode=verify-full&sslmode=disable",
         ] {
-            let environment = MapEnvironment::production().with(setting, url);
-            assert_error(
+            let environment = migration_environment.clone().with(setting, url);
+            assert_migration_error(
                 &environment,
-                &production_reader(),
                 setting,
                 ConfigErrorKind::InsecureProductionValue,
             );

@@ -24,7 +24,7 @@ Do not weaken a normative requirement, modify `spec.md` or an accepted ADR, or c
 
 ## Secrets and test data
 
-Never commit credentials, tokens, private keys, production identifiers, customer data, or real provider payloads. Use only safe synthetic fixtures. M1.3's `.env.example` lists the typed schema but leaves every secret value and secret-file path blank.
+Never commit credentials, tokens, private keys, production identifiers, customer data, or real provider payloads. Use only safe synthetic fixtures. `.env.example` lists the typed schema but leaves every secret value and secret-file path blank. PostgreSQL integration tests create uniquely named resources and may remove only resources created by that exact run.
 
 Run `make check-secrets` before handoff. Do not add broad scanner allowlists to make a finding disappear.
 

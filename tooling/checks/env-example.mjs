@@ -23,12 +23,14 @@ const constants = {
   UI_URL: 'LINEX_UI_URL',
   DATABASE_URL: 'LINEX_DATABASE_URL',
   DATABASE_URL_FILE: 'LINEX_DATABASE_URL_FILE',
+  DATABASE_MIGRATION_URL: 'LINEX_DATABASE_MIGRATION_URL',
+  DATABASE_MIGRATION_URL_FILE: 'LINEX_DATABASE_MIGRATION_URL_FILE',
   ENCRYPTION_ACTIVE_KEY_FILE: 'LINEX_ENCRYPTION_ACTIVE_KEY_FILE',
 };
 const expected = new Set(
   [
     ...settingBlock[1].matchAll(
-      /"(LINEX_[A-Z0-9_]+)"|\b(PUBLIC_URL|UI_URL|DATABASE_URL_FILE|DATABASE_URL|ENCRYPTION_ACTIVE_KEY_FILE)(?![A-Z0-9_]),?/g,
+      /"(LINEX_[A-Z0-9_]+)"|\b(PUBLIC_URL|UI_URL|DATABASE_URL_FILE|DATABASE_URL|DATABASE_MIGRATION_URL_FILE|DATABASE_MIGRATION_URL|ENCRYPTION_ACTIVE_KEY_FILE)(?![A-Z0-9_]),?/g,
     ),
   ].map((match) => match[1] ?? constants[match[2]]),
 );
@@ -79,4 +81,4 @@ for (const rule of ['.env', '.env.*', '!.env.example', '*.key', '*.pem']) {
   if (!gitignore.split('\n').includes(rule)) throw new Error(`.gitignore is missing ${rule}`);
 }
 
-console.log('.env.example exactly matches the M1.3 typed schema and contains no secret values.');
+console.log('.env.example exactly matches the M1.4 typed schema and contains no secret values.');

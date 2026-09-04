@@ -19,7 +19,7 @@ pub trait ReadinessProbe: Send + Sync {
     fn check(&self) -> Pin<Box<dyn Future<Output = ProbeStatus> + Send + '_>>;
 }
 
-/// M1.3 database seam: no database implementation exists until M1.4.
+/// Fail-closed fallback used only when development/test omits a database URL.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UnavailableDatabaseProbe;
 

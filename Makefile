@@ -7,7 +7,7 @@ GITLEAKS_IMAGE := docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071c
 .PHONY: help setup check-versions fmt fmt-check lint build-ui test test-unit check-license check-secrets check-targets generate generate-check dev stop test-integration test-e2e migrate compose-smoke test-walking-skeleton
 
 help:
-	@echo "M1.3 supported targets:"
+	@echo "M1.4 supported targets:"
 	@echo "  setup          Fetch the pinned Cargo and pnpm dependency graphs"
 	@echo "  check-versions Verify Rust, Node.js, and pnpm versions"
 	@echo "  fmt            Format repository-owned files"
@@ -17,9 +17,11 @@ help:
 	@echo "  generate       Regenerate canonical OpenAPI and the TypeScript Fetch client"
 	@echo "  generate-check Verify generated artifacts without rewriting them"
 	@echo "  test-unit      Run Rust unit/property/doc tests and repository policy tests"
+	@echo "  test-integration Run the pinned isolated PostgreSQL contract suite"
+	@echo "  migrate        Apply and verify explicit PostgreSQL migrations"
 	@echo "  check-license  Verify project and dependency licenses"
 	@echo "  check-secrets  Scan Git history and the working tree with pinned Gitleaks"
-	@echo "  test           Run every meaningful M1.3 check"
+	@echo "  test           Run every meaningful M1.4 check"
 	@echo "Future targets exist but fail with their owning work package."
 
 setup:
@@ -75,6 +77,7 @@ test:
 	$(MAKE) --no-print-directory generate-check
 	$(MAKE) --no-print-directory build-ui
 	$(MAKE) --no-print-directory test-unit
+	$(MAKE) --no-print-directory test-integration
 	$(MAKE) --no-print-directory check-license
 	$(MAKE) --no-print-directory check-secrets
 	$(MAKE) --no-print-directory check-targets
@@ -86,7 +89,7 @@ stop:
 	node tooling/deferred-target.mjs stop M1.5 "the local Compose development stack"
 
 test-integration:
-	node tooling/deferred-target.mjs test-integration M1.4 "the first persistence-backed integration suite"
+	node tests/integration/postgres.mjs
 
 test-e2e:
 	node tooling/deferred-target.mjs test-e2e M1.5 "the Compose-backed end-to-end harness"
@@ -98,7 +101,7 @@ generate-check:
 	node tooling/generate.mjs --check
 
 migrate:
-	node tooling/deferred-target.mjs migrate M1.4 "explicit PostgreSQL migrations"
+	cargo run --locked -p linex-manager -- migrate
 
 compose-smoke:
 	node tooling/deferred-target.mjs compose-smoke M1.5 "the pinned local Compose stack"

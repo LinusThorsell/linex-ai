@@ -24,6 +24,7 @@ const required = [
   'crates/domain/src/lib.rs',
   'crates/domain/src/time.rs',
   'crates/manager/Cargo.toml',
+  'crates/manager/src/database.rs',
   'crates/manager/src/config/mod.rs',
   'crates/manager/src/config/secret.rs',
   'crates/manager/src/http/error.rs',
@@ -35,6 +36,18 @@ const required = [
   'crates/manager/src/openapi.rs',
   'crates/manager/src/shutdown.rs',
   'crates/manager/src/telemetry.rs',
+  'crates/persistence-postgres/Cargo.toml',
+  'crates/persistence-postgres/src/lib.rs',
+  'crates/persistence-postgres/src/options.rs',
+  'crates/persistence-postgres/src/migrations.rs',
+  'crates/persistence-postgres/src/context.rs',
+  'crates/persistence-postgres/src/compatibility.rs',
+  'crates/persistence-postgres/src/error.rs',
+  'crates/persistence-postgres/src/pool.rs',
+  'crates/persistence-postgres/src/tests.rs',
+  'migrations/00000000000001_identity_tenant_foundation.sql',
+  'migrations/00000000000002_rls_context_and_runtime_grants.sql',
+  'tests/integration/postgres.mjs',
   'manager-ui/package.json',
   'manager-ui/openapi-ts.config.mjs',
   'manager-ui/svelte.config.js',
@@ -56,7 +69,6 @@ const deferredDirectories = [
   '.github/workflows',
   'deploy',
   'manager-ui/src/routes',
-  'migrations',
   'worker-image',
 ];
 for (const path of deferredDirectories) {
@@ -65,12 +77,14 @@ for (const path of deferredDirectories) {
 
 const cargo = readFileSync(`${root}/Cargo.toml`, 'utf8');
 assert(
-  cargo.includes('members = ["crates/application", "crates/domain", "crates/manager"]'),
-  'M1.3 Cargo workspace must contain exactly the approved application, domain, and manager crates',
+  cargo.includes(
+    'members = ["crates/application", "crates/domain", "crates/manager", "crates/persistence-postgres"]',
+  ),
+  'M1.4 Cargo workspace must contain exactly the approved application, domain, manager, and persistence crates',
 );
 assert(cargo.includes('resolver = "3"'), 'Cargo resolver 3 is required');
 
-for (const crate of ['application', 'domain', 'manager']) {
+for (const crate of ['application', 'domain', 'manager', 'persistence-postgres']) {
   const manifest = readFileSync(`${root}/crates/${crate}/Cargo.toml`, 'utf8');
   assert(manifest.includes('edition.workspace = true'), `${crate} must inherit the Rust edition`);
   assert(manifest.includes('rust-version.workspace = true'), `${crate} must inherit rust-version`);
@@ -101,4 +115,4 @@ for (const section of ['dependencies', 'devDependencies', 'optionalDependencies'
   }
 }
 
-console.log('M1.3 Rust crate structure and independent UI boundaries verified.');
+console.log('M1.4 Rust crate structure and independent UI boundaries verified.');

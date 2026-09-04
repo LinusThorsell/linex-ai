@@ -10,7 +10,7 @@ ADR-0004 defines the public compatibility and generation policy. M1.3 reserves `
 | `GET /health/ready` |    200 | `{"status":"ready"}`     | Configuration is valid and the database probe reports healthy.                               |
 | `GET /health/ready` |    503 | `{"status":"not_ready"}` | The database probe is absent or unhealthy; no private reason is exposed.                     |
 
-M1.3 installs an unavailable database probe, so readiness truthfully returns 503 even when a database URL is configured. M1.4 replaces that probe with the real schema/access check. There is no production override that fakes readiness. Liveness remains 200 when readiness is 503.
+M1.4 uses the real PostgreSQL probe whenever a runtime URL is configured. It performs a fresh bounded connection, role, session, schema, RLS, privilege, and migration-history check. An absent local-development URL, unavailable database, pending/failed/drifted/newer schema, or unsafe installation returns the same public 503 without private detail. There is no production override that fakes readiness. Liveness remains 200 when readiness is 503.
 
 Unsupported health methods return 405 through the safe error envelope. Unknown `/api/v1` paths return 404. Every response has `Cache-Control: no-store` and a Manager-generated UUIDv7 `X-Request-ID`.
 
