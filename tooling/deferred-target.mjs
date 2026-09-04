@@ -5,5 +5,5 @@ if (!target || !owner || !detail) {
   process.exit(64);
 }
 
-console.error(`${target} is not available in M1.2; ${owner} owns ${detail}.`);
+console.error(`${target} is not available in M1.3; ${owner} owns ${detail}.`);
 process.exit(2);

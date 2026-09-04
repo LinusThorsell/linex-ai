@@ -4,20 +4,22 @@
 PNPM := corepack pnpm
 GITLEAKS_IMAGE := docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
 
-.PHONY: help setup check-versions fmt fmt-check lint build-ui test test-unit check-license check-secrets check-targets dev stop test-integration test-e2e generate migrate compose-smoke test-walking-skeleton
+.PHONY: help setup check-versions fmt fmt-check lint build-ui test test-unit check-license check-secrets check-targets generate generate-check dev stop test-integration test-e2e migrate compose-smoke test-walking-skeleton
 
 help:
-	@echo "M1.2 supported targets:"
+	@echo "M1.3 supported targets:"
 	@echo "  setup          Fetch the pinned Cargo and pnpm dependency graphs"
 	@echo "  check-versions Verify Rust, Node.js, and pnpm versions"
 	@echo "  fmt            Format repository-owned files"
 	@echo "  fmt-check      Check formatting without modifying files"
 	@echo "  lint           Compile and lint Rust, manifests, boundaries, JS, TS, and SvelteKit"
 	@echo "  build-ui       Build the route-less SvelteKit service shell"
+	@echo "  generate       Regenerate canonical OpenAPI and the TypeScript Fetch client"
+	@echo "  generate-check Verify generated artifacts without rewriting them"
 	@echo "  test-unit      Run Rust unit/property/doc tests and repository policy tests"
 	@echo "  check-license  Verify project and dependency licenses"
 	@echo "  check-secrets  Scan Git history and the working tree with pinned Gitleaks"
-	@echo "  test           Run every meaningful M1.2 check"
+	@echo "  test           Run every meaningful M1.3 check"
 	@echo "Future targets exist but fail with their owning work package."
 
 setup:
@@ -70,6 +72,7 @@ test:
 	$(MAKE) --no-print-directory check-versions
 	$(MAKE) --no-print-directory fmt-check
 	$(MAKE) --no-print-directory lint
+	$(MAKE) --no-print-directory generate-check
 	$(MAKE) --no-print-directory build-ui
 	$(MAKE) --no-print-directory test-unit
 	$(MAKE) --no-print-directory check-license
@@ -89,7 +92,10 @@ test-e2e:
 	node tooling/deferred-target.mjs test-e2e M1.5 "the Compose-backed end-to-end harness"
 
 generate:
-	node tooling/deferred-target.mjs generate M1.3 "OpenAPI and TypeScript client generation"
+	node tooling/generate.mjs --write
+
+generate-check:
+	node tooling/generate.mjs --check
 
 migrate:
 	node tooling/deferred-target.mjs migrate M1.4 "explicit PostgreSQL migrations"

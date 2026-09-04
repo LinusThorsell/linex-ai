@@ -22,6 +22,12 @@ This plan decomposes all ten milestones in spec section 27 into ordered, reviewa
 | **M1.4 PostgreSQL migration and RLS foundation** | §§5.3, 6.3, 6.7, 21.1, 25.2 | M1.1–M1.2 | Separate migration/runtime roles; explicit forward migrations; transaction-local tenant/admin context helpers; initial identity/tenant scaffolding; migration command and schema compatibility check | Clean/upgrade migration tests; pooled-connection context reset; runtime cannot own/bypass RLS; platform-context negative tests | Multi-replica-safe schema baseline exists and startup never races migrations | RLS is defense in depth, not a replacement for RBAC; nullable tenant filters and runtime bypass are prohibited |
 | **M1.5 Local stack and CI skeleton** | §§6.4, 21, 25–26 | M1.1, M1.3–M1.4 | One-command Compose with Manager hot reload, UI HMR, PostgreSQL, Manager-MinIO/init, fake-provider services; optional Traefik profile; CI stages and safe seed/reset docs | Compose health/smoke; object round trip; fake availability; CI runs format/lint/unit/generation/migrations/scans | `make dev`, `make stop`, and `make compose-smoke` work from documented prerequisites | No public buckets/databases/internal ports; synthetic seed data only; containers least-privileged where practical |
 
+### M1.3 implementation record
+
+M1.3 is represented by the outer `linex-manager` crate, ADR-0004, ADR-0005, the typed configuration and request/health/tracing modules, `openapi/manager-v1.json`, the generated Manager UI Fetch client, and deterministic generation/policy tooling. Its adversarial tests cover verified production database TLS, aggregate proxy wildcards, trusted-edge forwarding schemes, cookie-origin compatibility, bounded/redacted secret inputs, exact health/error behavior, safe tracing fields, dependency regressions, and generation drift.
+
+The readiness probe deliberately remains unavailable in this package: M1.4 must supply the real PostgreSQL access/schema probe before readiness can return 200 in a deployed composition. M1.4 also owns SQLx, migrations, roles, and `manager migrate`. M1.5 owns Compose, provider fakes, hot reload, and external service wiring. M1.3 adds no business endpoint, persistence, provider SDK, session behavior, SSE, worker, or Svelte component.
+
 ## Milestone 2 — Identity and tenancy
 
 | Package | Relevant spec | Dependencies | Concrete deliverables | Required tests | Completion criteria | Security implications |

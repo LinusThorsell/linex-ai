@@ -19,12 +19,12 @@ Do not weaken a normative requirement, modify `spec.md` or an accepted ADR, or c
 - Toolchain and image changes must update every representation verified by `tooling/checks/manifest-pins.mjs`.
 - Never use floating container tags. Keep the readable tag and immutable manifest digest together.
 - Regenerate lockfiles only as an explicit reviewed change. Use a frozen install for ordinary development.
-- Generated files must be reproducible and checked for drift when their owning package introduces them.
+- Rust HTTP DTOs/annotations are the editable API source. Run `make generate`; never hand-edit `openapi/manager-v1.json` or `manager-ui/src/lib/api/generated/`. `make generate-check` is the read-only drift check.
 - Follow `docs/development/version-policy.md` for source, quarantine, and upgrade rules.
 
 ## Secrets and test data
 
-Never commit credentials, tokens, private keys, production identifiers, customer data, or real provider payloads. Use only safe synthetic fixtures. M1.2's `.env.example` is intentionally documentation-only; later runtime examples must leave secrets blank or point to local/deployment secret facilities.
+Never commit credentials, tokens, private keys, production identifiers, customer data, or real provider payloads. Use only safe synthetic fixtures. M1.3's `.env.example` lists the typed schema but leaves every secret value and secret-file path blank.
 
 Run `make check-secrets` before handoff. Do not add broad scanner allowlists to make a finding disappear.
 

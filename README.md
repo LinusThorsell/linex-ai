@@ -1,6 +1,6 @@
 # Linex
 
-Linex is in its domain-foundation milestone. This checkout contains pinned development toolchains, framework-independent Rust domain and application library crates, mechanical dependency-boundary checks, and an independently buildable SvelteKit service shell. It does not yet contain a runnable product, API, database, worker, provider integration, or UI route.
+Linex is in its foundation milestone. This checkout contains pinned development toolchains, framework-independent Rust domain/application crates, a runnable Axum Manager contract shell, typed secret-safe configuration, health/tracing boundaries, deterministic OpenAPI/client generation, mechanical dependency checks, and an independently buildable SvelteKit service shell. It does not yet contain PostgreSQL persistence, provider or worker integrations, authentication, product APIs, or UI routes.
 
 `spec.md` is the authoritative product and architecture contract. `docs/implementation-plan.md` defines the ordered work packages used to implement it.
 
@@ -14,9 +14,9 @@ make setup
 make test
 ```
 
-The Nix shell provides exact Node.js, Rust bootstrap, Make, Git, and Docker client tooling. A running Docker daemon is required only for the Gitleaks checks. No credentials or local `.env` file are needed for M1.2.
+The Nix shell provides exact Node.js, Rust bootstrap, Make, Git, and Docker client tooling. A running Docker daemon is required only for the Gitleaks checks. No credentials, database, or local `.env` file are needed for M1.3 development checks.
 
-See [the setup guide](docs/development/setup.md) for supported commands and [CONTRIBUTING.md](CONTRIBUTING.md) before making changes.
+See [the setup guide](docs/development/setup.md), [configuration reference](docs/development/configuration.md), and [API contract guide](docs/development/api-contract.md), plus [CONTRIBUTING.md](CONTRIBUTING.md) before making changes.
 
 ## License
 

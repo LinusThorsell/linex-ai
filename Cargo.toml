@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/application", "crates/domain"]
+members = ["crates/application", "crates/domain", "crates/manager"]
 resolver = "3"
 
 [workspace.package]
@@ -10,12 +10,22 @@ rust-version = "1.98.1"
 version = "0.1.0"
 
 [workspace.dependencies]
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
+ipnet = { version = "=2.12.1", default-features = false, features = ["std"] }
 proptest = { version = "=1.11.0", default-features = false, features = ["std"] }
 serde = { version = "=1.0.229", default-features = false, features = ["std"] }
 serde_json = { version = "=1.0.151", default-features = false, features = ["std"] }
 thiserror = { version = "=2.0.20", default-features = false }
 time = { version = "=0.3.55", default-features = false, features = ["formatting", "parsing", "std"] }
+tokio = { version = "=1.53.1", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower = { version = "=0.5.3", default-features = false, features = ["util"] }
+tower-http = { version = "=0.7.1", default-features = false, features = ["sensitive-headers"] }
+tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["env-filter", "fmt", "json", "registry", "std"] }
+url = { version = "=2.5.8", default-features = false, features = ["std"] }
+utoipa = { version = "=5.5.0", default-features = false, features = ["macros"] }
 uuid = { version = "=1.26.0", default-features = false, features = ["std", "v7"] }
+zeroize = { version = "=1.9.0", default-features = false, features = ["alloc"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

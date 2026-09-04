@@ -1,0 +1,7 @@
+//! Outer composition and HTTP transport for the Linex Manager modular monolith.
+
+pub mod config;
+pub mod http;
+pub mod openapi;
+pub mod shutdown;
+pub mod telemetry;

@@ -17,6 +17,24 @@
     "gitleaks": "docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
   },
   "rustDependencies": {
+    "axum": {
+      "version": "0.8.9",
+      "license": "MIT",
+      "repository": "https://github.com/tokio-rs/axum",
+      "defaultFeatures": false,
+      "features": ["http1", "json", "matched-path", "tokio"],
+      "kind": "normal",
+      "crates": ["linex-manager"]
+    },
+    "ipnet": {
+      "version": "2.12.1",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/krisprice/ipnet",
+      "defaultFeatures": false,
+      "features": ["std"],
+      "kind": "normal",
+      "crates": ["linex-manager"]
+    },
     "proptest": {
       "version": "1.11.0",
       "license": "MIT OR Apache-2.0",
@@ -33,7 +51,7 @@
       "defaultFeatures": false,
       "features": ["std"],
       "kind": "normal",
-      "crates": ["linex-domain"]
+      "crates": ["linex-domain", "linex-manager"]
     },
     "serde_json": {
       "version": "1.0.151",
@@ -42,7 +60,10 @@
       "defaultFeatures": false,
       "features": ["std"],
       "kind": "dev",
-      "crates": ["linex-application", "linex-domain"]
+      "kinds": {
+        "linex-manager": "normal"
+      },
+      "crates": ["linex-application", "linex-domain", "linex-manager"]
     },
     "thiserror": {
       "version": "2.0.20",
@@ -62,6 +83,69 @@
       "kind": "normal",
       "crates": ["linex-domain"]
     },
+    "tokio": {
+      "version": "1.53.1",
+      "license": "MIT",
+      "repository": "https://github.com/tokio-rs/tokio",
+      "defaultFeatures": false,
+      "features": ["macros", "net", "rt-multi-thread", "signal", "sync", "time"],
+      "kind": "normal",
+      "crates": ["linex-manager"]
+    },
+    "tower": {
+      "version": "0.5.3",
+      "license": "MIT",
+      "repository": "https://github.com/tower-rs/tower",
+      "defaultFeatures": false,
+      "features": ["util"],
+      "kind": "dev",
+      "crates": ["linex-manager"]
+    },
+    "tower-http": {
+      "version": "0.7.1",
+      "license": "MIT",
+      "repository": "https://github.com/tower-rs/tower-http",
+      "defaultFeatures": false,
+      "features": ["sensitive-headers"],
+      "kind": "normal",
+      "crates": ["linex-manager"]
+    },
+    "tracing": {
+      "version": "0.1.44",
+      "license": "MIT",
+      "repository": "https://github.com/tokio-rs/tracing",
+      "defaultFeatures": false,
+      "features": ["std"],
+      "kind": "normal",
+      "crates": ["linex-manager"]
+    },
+    "tracing-subscriber": {
+      "version": "0.3.23",
+      "license": "MIT",
+      "repository": "https://github.com/tokio-rs/tracing",
+      "defaultFeatures": false,
+      "features": ["env-filter", "fmt", "json", "registry", "std"],
+      "kind": "normal",
+      "crates": ["linex-manager"]
+    },
+    "url": {
+      "version": "2.5.8",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/servo/rust-url",
+      "defaultFeatures": false,
+      "features": ["std"],
+      "kind": "normal",
+      "crates": ["linex-manager"]
+    },
+    "utoipa": {
+      "version": "5.5.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/juhaku/utoipa",
+      "defaultFeatures": false,
+      "features": ["macros"],
+      "kind": "normal",
+      "crates": ["linex-manager"]
+    },
     "uuid": {
       "version": "1.26.0",
       "license": "Apache-2.0 OR MIT",
@@ -70,9 +154,19 @@
       "features": ["std", "v7"],
       "kind": "normal",
       "crates": ["linex-domain"]
+    },
+    "zeroize": {
+      "version": "1.9.0",
+      "license": "Apache-2.0 OR MIT",
+      "repository": "https://github.com/RustCrypto/utils",
+      "defaultFeatures": false,
+      "features": ["alloc"],
+      "kind": "normal",
+      "crates": ["linex-manager"]
     }
   },
   "npmDependencies": {
+    "@hey-api/openapi-ts": "0.99.0",
     "@eslint/js": "10.0.1",
     "@sveltejs/adapter-node": "5.5.7",
     "@sveltejs/kit": "2.70.3",
@@ -100,6 +194,7 @@
       "ISC",
       "MIT",
       "MPL-2.0",
+      "Python-2.0",
       "Unicode-3.0",
       "Zlib"
     ]

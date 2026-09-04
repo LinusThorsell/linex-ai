@@ -12,6 +12,7 @@ use crate::CorrelationId;
 /// A stable public-safe error code.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ErrorCode {
+    InvalidRequest,
     AuthenticationRequired,
     Forbidden,
     TenantContextRequired,
@@ -29,11 +30,14 @@ pub enum ErrorCode {
     ValidationFailed,
     PolicyViolation,
     SyncFailed,
+    MethodNotAllowed,
+    InternalError,
 }
 
 impl ErrorCode {
-    /// Every initial stable code in the specification, in specification order.
-    pub const ALL: [Self; 17] = [
+    /// Every stable code known to this version, in compatibility order.
+    pub const ALL: [Self; 20] = [
+        Self::InvalidRequest,
         Self::AuthenticationRequired,
         Self::Forbidden,
         Self::TenantContextRequired,
@@ -51,12 +55,15 @@ impl ErrorCode {
         Self::ValidationFailed,
         Self::PolicyViolation,
         Self::SyncFailed,
+        Self::MethodNotAllowed,
+        Self::InternalError,
     ];
 
     /// Returns the compatibility-stable serialized code.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::InvalidRequest => "invalid_request",
             Self::AuthenticationRequired => "authentication_required",
             Self::Forbidden => "forbidden",
             Self::TenantContextRequired => "tenant_context_required",
@@ -74,6 +81,8 @@ impl ErrorCode {
             Self::ValidationFailed => "validation_failed",
             Self::PolicyViolation => "policy_violation",
             Self::SyncFailed => "sync_failed",
+            Self::MethodNotAllowed => "method_not_allowed",
+            Self::InternalError => "internal_error",
         }
     }
 
@@ -81,6 +90,7 @@ impl ErrorCode {
     #[must_use]
     pub const fn safe_message(self) -> &'static str {
         match self {
+            Self::InvalidRequest => "The request is invalid.",
             Self::AuthenticationRequired => "Authentication is required.",
             Self::Forbidden => "This operation is not permitted.",
             Self::TenantContextRequired => "An organization context is required.",
@@ -98,6 +108,8 @@ impl ErrorCode {
             Self::ValidationFailed => "Validation did not pass.",
             Self::PolicyViolation => "The result violates an execution policy.",
             Self::SyncFailed => "External synchronization did not complete.",
+            Self::MethodNotAllowed => "The request method is not allowed.",
+            Self::InternalError => "The operation could not be completed.",
         }
     }
 }

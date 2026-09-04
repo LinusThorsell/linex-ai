@@ -9,5 +9,7 @@ ADRs capture technical choices that affect security boundaries, persisted compat
 | [ADR-0001](0001-execution-persistence.md) | Accepted | Immutable execution definition and facts with a fenced mutable runtime projection | M4.1, M4.3–M4.4, M7.1, M7.6 |
 | [ADR-0002](0002-worker-identity-and-execution-capabilities.md) | Accepted | Separate generation transport identity from short-lived execution authorization | M5.3, M6.2, M6.4–M6.6, M7.4–M7.5 |
 | [ADR-0003](0003-layered-rust-boundaries-and-domain-primitives.md) | Accepted | Layer-owned Rust errors and explicit domain/application boundaries | M1.2 |
+| [ADR-0004](0004-public-api-versioning-and-generation.md) | Accepted | Versioned public API, safe HTTP errors, and deterministic OpenAPI/client generation | M1.3, M4.6 |
+| [ADR-0005](0005-deployment-input-and-forwarded-metadata-trust.md) | Accepted | Fail-closed production transport, secret-file, cookie, and proxy trust semantics | M1.3, M1.4, M2.2 |
 
 Use [the template](template.md) for new decisions. Create an ADR before implementation when the gate in `AGENTS.md` or `docs/implementation-plan.md` applies. Accepted ADRs are append-only decisions: supersede them with a new ADR rather than rewriting their historical rationale. Minor typo or link fixes that do not change meaning are allowed.
