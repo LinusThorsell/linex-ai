@@ -52,3 +52,13 @@ expectVersion(
   output('corepack', ['pnpm', '--version']),
   new RegExp(`^${pins.toolchains.pnpm.replaceAll('.', '\\.')}$`),
 );
+expectVersion(
+  'Docker Compose',
+  output('docker', ['compose', 'version', '--short']),
+  new RegExp(`^v?${pins.tools.dockerCompose.version.replaceAll('.', '\\.')}$`),
+);
+expectVersion(
+  'actionlint',
+  output('actionlint', ['-version']),
+  new RegExp(`^${pins.tools.actionlint.version.replaceAll('.', '\\.')}\\n`),
+);

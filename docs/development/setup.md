@@ -1,10 +1,10 @@
 # Development setup
 
-M1.4 adds the PostgreSQL persistence adapter, forward-only migrations, separate role checks, fail-closed RLS, real database readiness, and an isolated PostgreSQL/TLS integration harness to the existing Manager foundation. Compose, providers, sessions, business repositories, workers, and product UI remain in their owning later packages.
+M1.5 completes the foundation milestone with a hardened local Compose stack and fork-safe CI around the existing PostgreSQL persistence, explicit migration, fail-closed RLS, readiness, API-generation, and SvelteKit service shells. Provider behavior, production S3 access, sessions, business repositories, workers, and product UI remain in their owning later packages.
 
 ## Supported hosts
 
-The root `shell.nix` supports x86-64 and ARM64 Linux (including NixOS and WSL2 with Nix) and macOS. Nix provides every required command-line package, including OpenSSL. Docker Engine or another compatible daemon must be running for secret scanning and PostgreSQL integration tests; the Nix shell supplies the client only.
+The root `shell.nix` supports x86-64 and ARM64 Linux (including NixOS and WSL2 with Nix) and macOS. Nix provides every required command-line package, including OpenSSL and the exact Docker Compose CLI. Docker Engine or another compatible daemon must be running for the local stack, secret scanning, PostgreSQL integration, and Compose/E2E tests; the daemon itself remains a host prerequisite.
 
 Enter the environment from the repository root:
 
@@ -26,31 +26,55 @@ make test
 
 `make setup` may use the network on the first run. It installs the dependency graph in `pnpm-lock.yaml`, fetches the dependency graph locked in `Cargo.lock`, and stores Corepack/pnpm caches under the ignored repository `.cache` directory. It does not create `.env` or request credentials.
 
-## Supported M1.4 commands
+## Supported M1.5 commands
 
-| Command                 | Behavior                                                                                                                              |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `make help`             | List supported commands and explain that future targets fail.                                                                         |
-| `make setup`            | Activate the integrity-pinned pnpm release, perform a frozen install, and fetch locked Cargo dependencies.                            |
-| `make check-versions`   | Assert exact Rust, Node.js, and pnpm versions plus required Rust components.                                                          |
-| `make fmt`              | Format Rust and repository-owned text, JavaScript, TypeScript, and SvelteKit files.                                                   |
-| `make fmt-check`        | Check the same formatting without modifying files.                                                                                    |
-| `make lint`             | Validate pins and Cargo boundaries, compile and run Clippy for all Rust targets, then check ESLint, strict TypeScript, and SvelteKit. |
-| `make build-ui`         | Build the route-less adapter-node service shell and its generated API client.                                                         |
-| `make generate`         | Deterministically regenerate checked-in OpenAPI and the typed Fetch client.                                                           |
-| `make generate-check`   | Recreate both artifacts twice and check drift without rewriting tracked files.                                                        |
-| `make test-unit`        | Run Rust unit, property, and compile-fail documentation tests plus repository policy and Make-target tests.                           |
-| `make test-integration` | Start the pinned PostgreSQL 18.6 container and run migration, role, RLS, readiness, and TLS contracts with exact cleanup.             |
-| `make migrate`          | Run the explicit Manager migrator using both configured database identities; never creates production roles or databases.             |
-| `make check-license`    | Verify PolyForm text/notices and all resolved Cargo and pnpm dependency licenses and provenance.                                      |
-| `make check-secrets`    | Scan Git history and the working tree with digest-pinned Gitleaks.                                                                    |
-| `make test`             | Run every meaningful M1.4 verification above, including PostgreSQL integration and generation drift.                                  |
+| Command                      | Behavior                                                                                                                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `make help`                  | List supported commands and explain that future targets fail.                                                                         |
+| `make setup`                 | Activate the integrity-pinned pnpm release, perform a frozen install, and fetch locked Cargo dependencies.                            |
+| `make check-versions`        | Assert exact Rust, Node.js, pnpm, Docker Compose, and required Rust-component versions.                                               |
+| `make fmt`                   | Format Rust and repository-owned text, JavaScript, TypeScript, and SvelteKit files.                                                   |
+| `make fmt-check`             | Check the same formatting without modifying files.                                                                                    |
+| `make lint`                  | Validate pins and Cargo boundaries, compile and run Clippy for all Rust targets, then check ESLint, strict TypeScript, and SvelteKit. |
+| `make build-ui`              | Build the route-less adapter-node service shell and its generated API client.                                                         |
+| `make generate`              | Deterministically regenerate checked-in OpenAPI and the typed Fetch client.                                                           |
+| `make generate-check`        | Recreate both artifacts twice and check drift without rewriting tracked files.                                                        |
+| `make test-unit`             | Run Rust unit, property, and compile-fail documentation tests plus repository policy and Make-target tests.                           |
+| `make test-integration`      | Start the pinned PostgreSQL 18.6 container and run migration, role, RLS, readiness, and TLS contracts with exact cleanup.             |
+| `make migrate`               | Run the explicit Manager migrator using both configured database identities; never creates production roles or databases.             |
+| `make dev`                   | Generate synthetic local secrets, build/start the detached Compose stack, and wait for its complete ready state.                      |
+| `make stop`                  | Stop the fixed `linex-dev` project without removing credentials, volumes, or persisted development data.                              |
+| `make reset-local`           | After an exact interactive or environment confirmation, remove only `linex-dev` resources/data and generated local credentials.       |
+| `make compose-smoke`         | Run the isolated clean-checkout migration, health, HMR, private S3, fake, proxy, lifecycle, leak, and cleanup contract.               |
+| `make compose-smoke-failure` | Inject a bounded canary-file failure and prove safe diagnostics plus exact cleanup.                                                   |
+| `make test-e2e`              | Run the real M1.5 Compose-backed infrastructure lifecycle without claiming the later product walking skeleton.                        |
+| `make check-license`         | Verify PolyForm text/notices and all resolved Cargo and pnpm dependency licenses and provenance.                                      |
+| `make check-secrets`         | Scan Git history and the working tree with digest-pinned Gitleaks.                                                                    |
+| `make test`                  | Run every meaningful M1.5 verification above, including PostgreSQL integration, Compose/E2E, policy, scans, and generation drift.     |
 
-The required `dev`, `stop`, `test-e2e`, `compose-smoke`, and `test-walking-skeleton` targets remain nonzero deferred targets with their owning future work package. `test-integration` and `migrate` are real M1.4 targets.
+Only `test-walking-skeleton` remains an intentionally nonzero deferred target; M4.7 owns the fake-backed production-path product journey.
+
+## Local stack
+
+Start and wait for the complete detached stack:
+
+```console
+make dev
+```
+
+Use Manager directly at `http://127.0.0.1:8080` and the UI/HMR server at `http://127.0.0.1:5173`. Internal PostgreSQL, object-storage, and fake ports are not published. To add the local HTTP routing-parity edge at `http://127.0.0.1:8088`, run `PROFILES=proxy make dev`. The proxy is not a production TLS deployment.
+
+Stop without data loss using `make stop`. Read [the local stack guide](local-stack.md) before using `make reset-local`; reset removes only the fixed local project after explicit confirmation, but its PostgreSQL/object data and generated local credentials cannot be recovered through Linex. Normal development never requires a repository `.env`.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` separates attributable jobs for format/version checks, lint/repository policy, unit tests, generation drift/UI build, PostgreSQL integration, Compose success/failure smoke, dependency/licenses, and secret scanning. Every job enters the same immutable Nix shell and calls the documented Make targets with frozen Cargo/pnpm resolution; CI does not maintain a second toolchain. M1.5 deliberately adds no dependency cache or artifact transfer, trading repeated setup time for a smaller untrusted-PR state and poisoning surface.
+
+The workflow is safe for fork pull requests: top-level permissions are only `contents: read`, job-level overrides are forbidden, checkout persistence is disabled, no job reads repository/provider secrets, `pull_request_target` is prohibited, and every nonlocal action must exactly match a reviewed source and commit in `tooling/pins.json`. Every job has a timeout, and concurrency cancels obsolete runs. It cannot publish/login to a registry, push commits, mutate a PR, or access production/provider credentials. Repository tests reject dot/bracket secret access, unrecorded full-SHA actions, persisted checkout credentials, and permission regressions. The Compose job uses only generated synthetic values and unique project resources.
 
 ## Environment files
 
-`linex-manager` reads its typed `LINEX_` settings from the process environment; it does not implicitly load `.env`. `.env.example` exactly lists the schema with secret values and secret-file paths blank. See [Manager configuration](configuration.md) for requiredness, validation, and file-secret behavior.
+`linex-manager` reads its typed `LINEX_` settings from the process environment; it does not implicitly load `.env`. `.env.example` exactly lists the schema with secret values and secret-file paths blank. Compose uses separately generated, local-only mounted files under ignored `.local/compose/`; it never interpolates those values into the YAML, image layers, or command line. See [Manager configuration](configuration.md) for requiredness, validation, and file-secret behavior.
 
 Start the development server without a database to inspect liveness and the fail-closed readiness response:
 
@@ -89,3 +113,6 @@ See [the API contract guide](api-contract.md) for health, errors, correlation, a
 - If `make generate-check` reports drift, inspect the Rust contract change and run `make generate`; never edit generated files directly.
 - If Gitleaks cannot connect, start the host Docker daemon. Do not bypass `make check-secrets` or replace the digest with `latest`.
 - If `make test-integration` cannot connect to Docker or pull the pinned image, restore the documented daemon/network prerequisite; the suite intentionally does not skip.
+- If `make dev` reports a Compose version mismatch, re-enter `nix-shell`; do not substitute an unreviewed Compose plugin.
+- If an essential one-shot fails, inspect bounded service logs without shell tracing or environment dumps. Do not copy generated `.local/compose` credentials into a bug report.
+- If a smoke test is interrupted, its signal handler attempts exact cleanup and the harness verifies labels afterward. Manually investigate only its printed unique `linex-smoke-*` project name; never use Docker-wide prune.

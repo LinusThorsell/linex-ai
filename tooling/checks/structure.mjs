@@ -8,6 +8,7 @@ function assert(condition, message) {
 }
 
 const required = [
+  '.github/workflows/ci.yml',
   'Cargo.toml',
   'Cargo.lock',
   'crates/application/Cargo.toml',
@@ -47,7 +48,13 @@ const required = [
   'crates/persistence-postgres/src/tests.rs',
   'migrations/00000000000001_identity_tenant_foundation.sql',
   'migrations/00000000000002_rls_context_and_runtime_grants.sql',
+  'deploy/compose/compose.yaml',
+  'deploy/compose/compose.smoke.yaml',
+  'docs/adr/0007-local-s3-development-service.md',
   'tests/integration/postgres.mjs',
+  'tests/compose/harness.mjs',
+  'tests/compose/failure-contract.mjs',
+  'tests/e2e/local-stack.mjs',
   'manager-ui/package.json',
   'manager-ui/openapi-ts.config.mjs',
   'manager-ui/svelte.config.js',
@@ -61,16 +68,12 @@ const required = [
   'rust-toolchain.toml',
   'shell.nix',
   'tooling/generate.mjs',
+  'tooling/local-stack.mjs',
 ];
 for (const path of required)
   assert(existsSync(`${root}/${path}`), `required path missing: ${path}`);
 
-const deferredDirectories = [
-  '.github/workflows',
-  'deploy',
-  'manager-ui/src/routes',
-  'worker-image',
-];
+const deferredDirectories = ['manager-ui/src/routes', 'worker-image'];
 for (const path of deferredDirectories) {
   assert(!existsSync(`${root}/${path}`), `${path} belongs to a later work package`);
 }
@@ -80,7 +83,7 @@ assert(
   cargo.includes(
     'members = ["crates/application", "crates/domain", "crates/manager", "crates/persistence-postgres"]',
   ),
-  'M1.4 Cargo workspace must contain exactly the approved application, domain, manager, and persistence crates',
+  'M1.5 Cargo workspace must contain exactly the approved application, domain, manager, and persistence crates',
 );
 assert(cargo.includes('resolver = "3"'), 'Cargo resolver 3 is required');
 
@@ -98,7 +101,7 @@ assert(tsconfig.compilerOptions.strict === true, 'manager UI TypeScript must be 
 const uiPackage = JSON.parse(readFileSync(`${root}/manager-ui/package.json`, 'utf8'));
 assert(uiPackage.devDependencies?.['@sveltejs/adapter-node'], 'adapter-node is required');
 assert(uiPackage.devDependencies?.svelte?.startsWith('5.'), 'Svelte 5 is required');
-assert(!uiPackage.dependencies, 'M1.3 manager UI shell must not declare runtime dependencies');
+assert(!uiPackage.dependencies, 'M1.5 manager UI shell must not declare runtime dependencies');
 
 const forbiddenDatabasePackages = new Set([
   '@neondatabase/serverless',
@@ -115,4 +118,4 @@ for (const section of ['dependencies', 'devDependencies', 'optionalDependencies'
   }
 }
 
-console.log('M1.4 Rust crate structure and independent UI boundaries verified.');
+console.log('M1.5 infrastructure, Rust crate structure, and independent UI boundaries verified.');

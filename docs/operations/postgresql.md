@@ -80,6 +80,17 @@ Deployment order is:
 
 Normal startup never invokes the migrator and never repairs, rewrites, skips, or downgrades migration history.
 
+## Local Compose sequence
+
+M1.5 reuses the exact PostgreSQL 18.6 tag/digest and schema version 2 from ADR-0006. The local-only sequence is:
+
+1. the official image initializes `linex_local` with a generated operator password on the internal `database` network;
+2. `postgres-bootstrap` waits for database health, idempotently creates/rotates only `linex_local_migrator` and `linex_local_manager`, establishes the fixed `linex_runtime` role and exact membership/grants, and exits successfully;
+3. `manager-migrate` mounts separate runtime and migration URL secrets, waits for bootstrap success, runs the normal embedded migrator, and exits only after schema version 2 and the complete role/schema contract verify;
+4. every Manager instance waits for migration success, mounts only the runtime URL, starts through the ordinary `serve` path, and must pass readiness before the stack is ready.
+
+The bootstrap never models production provisioning: production owners, databases, login roles, passwords, and TLS roots remain operator-owned. Local PostgreSQL traffic is plaintext only inside the Compose-internal network and no database port is published. The M1.4 disposable integration suite remains the decisive runtime/migration `verify-full`, certificate-chain, and hostname test.
+
 ## Runtime session and RLS contract
 
 The lazy pool has minimum zero connections, maximum 10 by default (`LINEX_DATABASE_MAX_CONNECTIONS`, range 1–100), a five-second acquisition timeout, ten-minute idle timeout, thirty-minute maximum lifetime, and test-before-acquire.
@@ -119,8 +130,10 @@ If readiness finds a newer database, deploy a binary whose compatibility interva
 
 For migration-login rotation, create a new equally constrained dedicated login, transfer ownership of the `linex` schema and every contained table, index, history object, and function under operator control, update the one-off migration secret, run `manager migrate` to verify the complete installation, then revoke/drop the old login. Do not leave mixed owners.
 
-Any future destructive migration requires a separate ADR, a verified recovery point, and expand/contract sequencing where practical. Production backup automation, six-hour RPO/four-hour RTO proof, and quarterly restore rehearsal remain M9.6c work. Dropping the database/schema is allowed only in the M1.4 disposable test harness and future local M1.5 development stack.
+Any future destructive migration requires a separate ADR, a verified recovery point, and expand/contract sequencing where practical. Production backup automation, six-hour RPO/four-hour RTO proof, and quarterly restore rehearsal remain M9.6c work. Dropping the database/schema is allowed only in the M1.4 disposable test harness and the explicitly confirmed fixed-project M1.5 reset workflow.
 
 ## Disposable integration suite
 
 `make test-integration` requires Docker and OpenSSL from the Nix shell. It uses the digest-pinned official PostgreSQL 18.6 image, creates unique synthetic roles/database/container/network/temp files, runs a blank-database `serve` check, invokes `make migrate`, and executes the Rust migration/role/RLS/history/TLS contract. It fails if Docker/PostgreSQL is unavailable or if exactly one aggregate contract entry point does not run. Its cleanup removes only that run's exact container, network, and temporary directory; it performs no prune or broad deletion.
+
+`make compose-smoke` separately verifies the local bootstrap identities, exact ownership/grants/RLS catalog, schema version 2, migration-service gating, runtime-only Manager environment, readiness, zero-exit graceful PostgreSQL stop, restart without crash recovery, persistence, and exact isolated cleanup. It never substitutes for the TLS integration suite.

@@ -10,8 +10,8 @@
   "scripts": {
     "build:ui": "corepack pnpm --filter @linex/manager-ui build",
     "check:ui": "corepack pnpm --filter @linex/manager-ui check",
-    "format": "prettier --write README.md CONTRIBUTING.md docs/development manager-ui tooling tests package.json pnpm-workspace.yaml eslint.config.mjs prettier.config.mjs",
-    "format:check": "prettier --check README.md CONTRIBUTING.md docs/development manager-ui tooling tests package.json pnpm-workspace.yaml eslint.config.mjs prettier.config.mjs",
+    "format": "prettier --write README.md CONTRIBUTING.md docs/development docs/adr/0007-local-s3-development-service.md manager-ui tooling tests \"deploy/compose/**/*.{yaml,json,mjs}\" \".github/workflows/*.{yml,yaml}\" package.json pnpm-workspace.yaml eslint.config.mjs prettier.config.mjs",
+    "format:check": "prettier --check README.md CONTRIBUTING.md docs/development docs/adr/0007-local-s3-development-service.md manager-ui tooling tests \"deploy/compose/**/*.{yaml,json,mjs}\" \".github/workflows/*.{yml,yaml}\" package.json pnpm-workspace.yaml eslint.config.mjs prettier.config.mjs",
     "lint": "eslint .",
     "test:unit": "node --test tests/repository/*.test.mjs"
   },

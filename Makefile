@@ -4,12 +4,12 @@
 PNPM := corepack pnpm
 GITLEAKS_IMAGE := docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
 
-.PHONY: help setup check-versions fmt fmt-check lint build-ui test test-unit check-license check-secrets check-targets generate generate-check dev stop test-integration test-e2e migrate compose-smoke test-walking-skeleton
+.PHONY: help setup check-versions fmt fmt-check lint build-ui test test-unit check-license check-secrets check-targets generate generate-check dev stop reset-local test-integration test-e2e migrate compose-smoke compose-smoke-failure test-walking-skeleton
 
 help:
-	@echo "M1.4 supported targets:"
+	@echo "M1.5 supported targets:"
 	@echo "  setup          Fetch the pinned Cargo and pnpm dependency graphs"
-	@echo "  check-versions Verify Rust, Node.js, and pnpm versions"
+	@echo "  check-versions Verify Rust, Node.js, pnpm, Compose, and Actionlint versions"
 	@echo "  fmt            Format repository-owned files"
 	@echo "  fmt-check      Check formatting without modifying files"
 	@echo "  lint           Compile and lint Rust, manifests, boundaries, JS, TS, and SvelteKit"
@@ -18,11 +18,17 @@ help:
 	@echo "  generate-check Verify generated artifacts without rewriting them"
 	@echo "  test-unit      Run Rust unit/property/doc tests and repository policy tests"
 	@echo "  test-integration Run the pinned isolated PostgreSQL contract suite"
+	@echo "  dev            Build, start, and wait for the loopback-only local stack"
+	@echo "  stop           Stop the local stack while preserving its data"
+	@echo "  reset-local    Remove only linex-dev data after an explicit confirmation"
+	@echo "  compose-smoke  Run the isolated Compose security and lifecycle contract"
+	@echo "  compose-smoke-failure Prove bounded failure diagnostics, canary detection, and cleanup"
+	@echo "  test-e2e       Run the current Compose-backed infrastructure E2E contract"
 	@echo "  migrate        Apply and verify explicit PostgreSQL migrations"
 	@echo "  check-license  Verify project and dependency licenses"
 	@echo "  check-secrets  Scan Git history and the working tree with pinned Gitleaks"
-	@echo "  test           Run every meaningful M1.4 check"
-	@echo "Future targets exist but fail with their owning work package."
+	@echo "  test           Run every meaningful M1.5 check"
+	@echo "The M4.7 walking skeleton target remains deliberately deferred."
 
 setup:
 	corepack install --global "$$(node -p 'require("./package.json").packageManager')"
@@ -43,7 +49,10 @@ fmt-check:
 	cargo fmt --all --check
 
 lint:
+	actionlint .github/workflows/ci.yml
 	node tooling/checks/manifest-pins.mjs
+	node tooling/checks/compose-policy.mjs
+	node tooling/checks/workflow-policy.mjs
 	node tooling/checks/structure.mjs
 	node tooling/checks/rust-boundaries.mjs
 	cargo check --workspace --all-targets --locked
@@ -78,21 +87,27 @@ test:
 	$(MAKE) --no-print-directory build-ui
 	$(MAKE) --no-print-directory test-unit
 	$(MAKE) --no-print-directory test-integration
+	$(MAKE) --no-print-directory test-e2e
+	$(MAKE) --no-print-directory compose-smoke
+	$(MAKE) --no-print-directory compose-smoke-failure
 	$(MAKE) --no-print-directory check-license
 	$(MAKE) --no-print-directory check-secrets
 	$(MAKE) --no-print-directory check-targets
 
 dev:
-	node tooling/deferred-target.mjs dev M1.5 "the local Compose development stack"
+	node tooling/local-stack.mjs dev
 
 stop:
-	node tooling/deferred-target.mjs stop M1.5 "the local Compose development stack"
+	node tooling/local-stack.mjs stop
+
+reset-local:
+	node tooling/local-stack.mjs reset
 
 test-integration:
 	node tests/integration/postgres.mjs
 
 test-e2e:
-	node tooling/deferred-target.mjs test-e2e M1.5 "the Compose-backed end-to-end harness"
+	node tests/e2e/local-stack.mjs
 
 generate:
 	node tooling/generate.mjs --write
@@ -104,7 +119,10 @@ migrate:
 	cargo run --locked -p linex-manager -- migrate
 
 compose-smoke:
-	node tooling/deferred-target.mjs compose-smoke M1.5 "the pinned local Compose stack"
+	node tests/compose/harness.mjs
+
+compose-smoke-failure:
+	node tests/compose/failure-contract.mjs
 
 test-walking-skeleton:
 	node tooling/deferred-target.mjs test-walking-skeleton M4.7 "the fake-backed production-path walking skeleton"

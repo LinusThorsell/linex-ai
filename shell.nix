@@ -48,9 +48,11 @@ let
 in
 pkgs.mkShell {
   packages = [
+    pkgs.actionlint
     nodejsPinned
     pkgs.cacert
     pkgs.docker-client
+    pkgs.docker-compose
     pkgs.git
     pkgs.gnumake
     pkgs.nixfmt

@@ -1,0 +1,32 @@
+http:
+  routers:
+    manager:
+      entryPoints: [web]
+      rule: PathPrefix(`/api/`) || PathPrefix(`/webhooks/`) || PathPrefix(`/worker/`) || PathPrefix(`/health/`)
+      priority: 100
+      middlewares: [edge-forwarding]
+      service: manager
+    manager-ui:
+      entryPoints: [web]
+      rule: PathPrefix(`/`)
+      priority: 1
+      middlewares: [edge-forwarding]
+      service: manager-ui
+  middlewares:
+    edge-forwarding:
+      headers:
+        customRequestHeaders:
+          Forwarded: ''
+          X-Forwarded-For: ''
+          X-Forwarded-Host: ''
+          X-Forwarded-Port: ''
+          X-Forwarded-Proto: ''
+  services:
+    manager:
+      loadBalancer:
+        servers:
+          - url: http://manager:8080
+    manager-ui:
+      loadBalancer:
+        servers:
+          - url: http://manager-ui:5173

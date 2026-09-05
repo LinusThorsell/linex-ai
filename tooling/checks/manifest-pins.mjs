@@ -88,16 +88,63 @@ assert(
   shell.includes(`nodeVersion = "${pins.toolchains.node}"`),
   'shell.nix Node pin does not match',
 );
+assert(shell.includes('pkgs.actionlint'), 'shell.nix lacks the pinned workflow validator');
 
 const makefile = read('Makefile');
 assert(makefile.includes(pins.containers.gitleaks), 'Makefile Gitleaks image does not match pins');
-assert(/@sha256:[0-9a-f]{64}/.test(pins.containers.gitleaks), 'container image lacks a digest');
+for (const [name, image] of Object.entries(pins.containers)) {
+  assert(/:[^@]+@sha256:[0-9a-f]{64}$/.test(image), `${name} container image lacks tag+digest`);
+  assert(pins.containerMetadata[name], `${name} container metadata is missing`);
+  assert(pins.containerMetadata[name].source.startsWith('https://'), `${name} source is invalid`);
+  assert(pins.containerMetadata[name].license, `${name} license is missing`);
+  assert(pins.containerMetadata[name].purpose, `${name} purpose is missing`);
+}
+for (const [name, tool] of Object.entries(pins.tools)) {
+  assert(/^\d+\.\d+\.\d+$/.test(tool.version), `${name} tool version is not exact`);
+  assert(tool.source.startsWith('https://'), `${name} tool source is invalid`);
+  assert(tool.license, `${name} tool license is missing`);
+  assert(tool.purpose, `${name} tool purpose is missing`);
+  assert(
+    tool.sha256 || tool.nixpkgsRevision === pins.nixpkgs.revision,
+    `${name} tool lacks checksums or the pinned Nixpkgs derivation`,
+  );
+  for (const [platform, digest] of Object.entries(tool.sha256 ?? {})) {
+    assert(/^[0-9a-f]{64}$/.test(digest), `${name} ${platform} tool digest is invalid`);
+  }
+}
+for (const [name, action] of Object.entries(pins.githubActions)) {
+  assert(/^v?\d+(?:\.\d+){0,2}$/.test(action.version), `${name} action version is invalid`);
+  assert(/^[0-9a-f]{40}$/.test(action.commit), `${name} action commit is not immutable`);
+  assert(action.source.startsWith('https://github.com/'), `${name} action source is invalid`);
+  assert(action.license, `${name} action license is missing`);
+  assert(action.purpose, `${name} action purpose is missing`);
+}
 const postgresHarness = read('tests/integration/postgres.mjs');
 assert(
   postgresHarness.includes('pins.containers.postgres'),
   'PostgreSQL harness must consume the manifest image pin',
 );
 assert(/@sha256:[0-9a-f]{64}/.test(pins.containers.postgres), 'PostgreSQL image lacks a digest');
+
+const compose = read('deploy/compose/compose.yaml');
+for (const name of ['postgres', 'traefik', 'wiremock']) {
+  assert(compose.includes(pins.containers[name]), `Compose does not consume the ${name} pin`);
+}
+for (const [directory, name] of [
+  ['manager-dev', 'rustDevelopment'],
+  ['ui-dev', 'nodeDevelopment'],
+  ['s3-client', 'nodeDevelopment'],
+  ['s3-dev', 'versitygw'],
+]) {
+  assert(
+    read(`deploy/compose/images/${directory}/Dockerfile`).includes(pins.containers[name]),
+    `${directory} does not consume the ${name} base-image pin`,
+  );
+}
+assert(
+  read('deploy/compose/images/manager-dev/Dockerfile').includes(pins.tools.watchexec.version),
+  'Manager development image does not consume the Watchexec pin',
+);
 
 const workspace = read('pnpm-workspace.yaml');
 assert(workspace.includes('minimumReleaseAge: 10080'), 'pnpm seven-day release quarantine missing');

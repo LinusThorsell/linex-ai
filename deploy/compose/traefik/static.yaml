@@ -1,0 +1,23 @@
+api:
+  dashboard: false
+  insecure: false
+
+entryPoints:
+  web:
+    address: :8080
+    forwardedHeaders:
+      insecure: false
+      trustedIPs: []
+
+providers:
+  providersThrottleDuration: 0
+  file:
+    filename: /etc/traefik/dynamic.yaml
+    watch: false
+
+ping:
+  entryPoint: web
+
+accessLog: {}
+log:
+  level: INFO

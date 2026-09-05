@@ -15,7 +15,94 @@
   },
   "containers": {
     "gitleaks": "docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f",
-    "postgres": "docker.io/library/postgres:18.6-trixie@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280"
+    "nodeDevelopment": "docker.io/library/node:24.20.0-trixie@sha256:f7d34e58713740f9eef9092c0bd6ff10369d132f7238399a4b270f16d47fa608",
+    "postgres": "docker.io/library/postgres:18.6-trixie@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280",
+    "rustDevelopment": "docker.io/library/rust:1.98.0-trixie@sha256:620dbcd124499c59e2406d3741574b5c5838cf9eb9656f0c3a03948f79b02959",
+    "traefik": "docker.io/library/traefik:v3.7.12@sha256:9c2a54d87f76f5c2f5f2682c68394af92fb12c0a2686798d6462a3f84bd78eaf",
+    "versitygw": "docker.io/versity/versitygw:v1.7.0@sha256:c4cbd9d9cb8dedbb055ac788dbd02635651b9b1cebac95b095b3217231aa87ad",
+    "wiremock": "docker.io/wiremock/wiremock:3.13.2@sha256:0d4ecb3e4dc8213fd7a4d37d6a78f6e6b553a6d2e15bd51b0999781282ac61b3"
+  },
+  "containerMetadata": {
+    "gitleaks": {
+      "source": "https://github.com/gitleaks/gitleaks",
+      "license": "MIT",
+      "purpose": "Repository secret scanning"
+    },
+    "nodeDevelopment": {
+      "source": "https://github.com/nodejs/docker-node",
+      "license": "MIT",
+      "purpose": "Manager UI development and narrow S3 smoke client"
+    },
+    "postgres": {
+      "source": "https://github.com/docker-library/postgres",
+      "license": "PostgreSQL",
+      "purpose": "Authoritative local PostgreSQL 18.6 database and bootstrap client"
+    },
+    "rustDevelopment": {
+      "source": "https://github.com/rust-lang/docker-rust",
+      "license": "MIT OR Apache-2.0",
+      "purpose": "Manager build, migration, and hot-reload development environment"
+    },
+    "traefik": {
+      "source": "https://github.com/traefik/traefik",
+      "license": "MIT",
+      "purpose": "Optional local file-provider routing parity"
+    },
+    "versitygw": {
+      "source": "https://github.com/versity/versitygw",
+      "license": "Apache-2.0",
+      "purpose": "Local and CI S3-compatible object storage only"
+    },
+    "wiremock": {
+      "source": "https://github.com/wiremock/wiremock",
+      "license": "Apache-2.0",
+      "purpose": "Availability-only local provider service identities"
+    }
+  },
+  "tools": {
+    "actionlint": {
+      "version": "1.7.12",
+      "source": "https://github.com/rhysd/actionlint",
+      "license": "MIT",
+      "purpose": "GitHub Actions syntax and expression validation",
+      "nixpkgsRevision": "9387b3fcc0c23c86661636da63faabad4235a0a6"
+    },
+    "dockerCompose": {
+      "version": "5.4.0",
+      "source": "https://github.com/docker/compose",
+      "license": "Apache-2.0",
+      "purpose": "Pinned Compose CLI supplied by the repository Nix shell",
+      "sha256": {
+        "linux-x86_64": "837fd1d35bf6a494f41b5b5988269a7be79de337cf1a1a6ff0e45ab51bb4e9be",
+        "linux-aarch64": "fc5d1371f1ec7987e703da94ede49af3fbfb240b83f22991a98511de7bc4b93b"
+      }
+    },
+    "watchexec": {
+      "version": "2.5.1",
+      "source": "https://github.com/watchexec/watchexec",
+      "license": "Apache-2.0",
+      "purpose": "Manager source-change watcher inside the development image",
+      "sha256": {
+        "linux-x86_64": "cafc381f74e95f8e93e796ef590c7cbbf3409dda6d56cf3dee6109c10e5188ee",
+        "linux-aarch64": "217e564946fec9911279c455e174e938d497480792a342c28712e50346cc0140"
+      }
+    }
+  },
+  "githubActions": {
+    "checkout": {
+      "version": "v6.0.2",
+      "commit": "de0fac2e4500dabe0009e67214ff5f5447ce83dd",
+      "source": "https://github.com/actions/checkout",
+      "license": "MIT",
+      "purpose": "Read-only source checkout in CI"
+    },
+    "installNix": {
+      "version": "v31",
+      "commit": "13d8dd58da0234aa297dedd986986ccb8e7f3e24",
+      "source": "https://github.com/cachix/install-nix-action",
+      "license": "MIT",
+      "purpose": "Install the exact Nix version used to enter the pinned repository shell in CI"
+    }
   },
   "rustDependencies": {
     "axum": {
@@ -214,6 +301,7 @@
       "Python-2.0",
       "Unicode-3.0",
       "Zlib"
-    ]
+    ],
+    "allowedInfrastructureLicenses": ["Apache-2.0", "MIT", "MIT OR Apache-2.0", "PostgreSQL"]
   }
 }

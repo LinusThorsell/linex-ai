@@ -21,7 +21,9 @@ Versions are implementation artifacts, not timeless product policy. Resolve them
 | Rust toolchain and Edition 2024-compatible components | M1.1 | `rust-toolchain.toml`, `Cargo.lock`, `tooling/pins.json` | Exact supported stable version; clean metadata and checks pass |
 | Node.js and pnpm | M1.1 | `.node-version`, `shell.nix`, Corepack metadata, `tooling/pins.json`, and `pnpm-lock.yaml` | Exact versions; frozen install and UI checks pass |
 | PostgreSQL integration image | M1.4 | `tooling/pins.json`, ADR-0006 | PostgreSQL 18.6 image is digest-pinned; SQLx/RLS/TLS contract passes |
-| Local PostgreSQL and MinIO Compose images | M1.5 | Compose image digests or immutable tags | Reuse the supported PostgreSQL line; resolve the archived MinIO OSS distribution and security posture before selection |
+| Local PostgreSQL and S3-compatible Compose images | M1.5 | `tooling/pins.json`, Compose, ADR-0006/0007 | PostgreSQL 18.6 and VersityGW 1.7.0 are tag-and-digest pinned; Versity is local/CI only after the archived MinIO security gate |
+| Local development/proxy/fake images and tools | M1.5 | `tooling/pins.json`, Compose/Dockerfiles, `shell.nix` | Rust/Node/WireMock/Traefik, Watchexec, Actionlint, and Docker Compose have immutable identity, source, license, purpose, and policy checks |
+| GitHub Actions | M1.5 | `tooling/pins.json`, `.github/workflows/ci.yml` | Every action uses a reviewed full commit SHA; read-only fork-safe workflow policy passes |
 | Base OS and worker build dependencies | M6.3 | worker-image sources/lock data and provenance | Reproducible build from reviewed source with immutable output identity |
 | Worker protocol and Supervisor version | M6.3–M6.4 | shared protocol crate and image manifest | Manager rejects incompatible versions before commands |
 | Codex CLI | M6.3/M7.4 | platform setting plus worker image/runtime manifest | Exact version and integrity source recorded; locally tested by the Platform Administrator |
@@ -29,7 +31,7 @@ Versions are implementation artifacts, not timeless product policy. Resolve them
 | Plane API/webhook contract version observations | M3.2/M4.2 | adapter contract fixtures and changelog | Current `/work-items/` and webhook behavior verified without leaking payloads |
 | Application/container dependencies | Owning package | lockfiles and image digests | Frozen/reproducible resolution plus vulnerability/license review |
 
-M1.1 resolves Rust 1.98.1, Node.js 24.20.0 LTS, pnpm 11.25.0, an immutable Nixpkgs revision, exact UI dependencies, and Gitleaks 8.30.1 by OCI digest. `docs/development/version-policy.md` records primary sources and the reviewed update procedure. These are repository-local development inputs and contain no provider or production identifiers.
+M1.1 resolves Rust 1.98.1, Node.js 24.20.0 LTS, pnpm 11.25.0, an immutable Nixpkgs revision, exact UI dependencies, and Gitleaks 8.30.1 by OCI digest. M1.5 adds Docker Compose 5.4.0, Actionlint 1.7.12, Watchexec 2.5.1, digest-pinned development/service images, and commit-pinned GitHub Actions. `docs/development/version-policy.md` records primary sources, licenses, the MinIO/Versity security decision, residual risk, and the reviewed update procedure. These are repository-local development inputs and contain no provider or production identifiers.
 
 ## Non-production live-provider resources
 
@@ -97,7 +99,7 @@ The M1.1 worktree contains checksum-verified official license text and the requi
 
 ## Gate checklist
 
-- M1.1/M1.5 may complete when foundational versions and local images are pinned; external provider resources are not required.
+- M1.1/M1.5 may complete when foundational versions and local images/actions/tools are pinned, private local S3 and cleanup contracts pass, and no external provider resource is required.
 - M2–M8 packages may complete against conformance fakes when their package says live checks are optional. Record any live check separately.
 - No live worker qualification may begin until the complete Hetzner inventory, TLS endpoint, worker image, and cleanup owner are ready.
 - M9.6c cannot complete without named backup destinations, separated key recovery, and a successful isolated restore.

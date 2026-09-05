@@ -41,6 +41,7 @@ export default [
       'manager-ui/src/**/*.server.{js,ts}',
       'manager-ui/src/**/+server.{js,ts}',
       'manager-ui/src/lib/server/**/*.{js,ts}',
+      'deploy/**/*.mjs',
       'tests/**/*.mjs',
       'tooling/**/*.mjs',
     ],

@@ -1,0 +1,65 @@
+DO $contract$
+DECLARE
+  role_count integer;
+  runtime_member_count integer;
+  migration_count integer;
+  dirty_count integer;
+BEGIN
+  SELECT count(*) INTO role_count
+  FROM pg_catalog.pg_roles
+  WHERE (rolname = 'linex_runtime' AND NOT rolcanlogin AND NOT rolsuper
+         AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication
+         AND NOT rolbypassrls AND rolinherit)
+     OR (rolname = 'linex_local_migrator' AND rolcanlogin AND NOT rolsuper
+         AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication
+         AND NOT rolbypassrls AND NOT rolinherit)
+     OR (rolname = 'linex_local_manager' AND rolcanlogin AND NOT rolsuper
+         AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication
+         AND NOT rolbypassrls AND rolinherit);
+  IF role_count <> 3 THEN
+    RAISE EXCEPTION 'ADR-0006 role attributes differ from the expected local model';
+  END IF;
+
+  SELECT count(*) INTO runtime_member_count
+  FROM pg_catalog.pg_auth_members membership
+  JOIN pg_catalog.pg_roles member ON member.oid = membership.member
+  JOIN pg_catalog.pg_roles inherited ON inherited.oid = membership.roleid
+  WHERE member.rolname = 'linex_local_manager'
+    AND inherited.rolname = 'linex_runtime'
+    AND membership.inherit_option
+    AND NOT membership.set_option
+    AND NOT membership.admin_option;
+  IF runtime_member_count <> 1 THEN
+    RAISE EXCEPTION 'runtime login membership differs from ADR-0006';
+  END IF;
+
+  SELECT count(*), count(*) FILTER (WHERE NOT success)
+  INTO migration_count, dirty_count
+  FROM linex._sqlx_migrations;
+  IF migration_count <> 2 OR dirty_count <> 0
+     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 2 THEN
+    RAISE EXCEPTION 'schema history is not clean at exact version 2';
+  END IF;
+
+  IF (SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_catalog.pg_namespace WHERE nspname = 'linex')
+       <> 'linex_local_migrator'
+     OR EXISTS (
+       SELECT FROM pg_catalog.pg_class relation
+       JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation.relnamespace
+       WHERE namespace.nspname = 'linex'
+         AND relation.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+         AND pg_catalog.pg_get_userbyid(relation.relowner) <> 'linex_local_migrator'
+     ) THEN
+    RAISE EXCEPTION 'migration role does not own every Linex schema object';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT FROM pg_catalog.pg_class relation
+    JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation.relnamespace
+    WHERE namespace.nspname = 'linex' AND relation.relname = 'organizations'
+      AND relation.relrowsecurity AND relation.relforcerowsecurity
+  ) THEN
+    RAISE EXCEPTION 'organizations RLS is not enabled and forced';
+  END IF;
+END
+$contract$;

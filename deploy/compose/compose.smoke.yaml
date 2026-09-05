@@ -1,0 +1,96 @@
+services:
+  postgres-contract:
+    image: docker.io/library/postgres:18.6-trixie@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    init: true
+    restart: 'no'
+    pids_limit: 128
+    environment:
+      HOME: /tmp
+      PGDATABASE: linex_local
+      PGHOST: postgres
+      POSTGRES_OPERATOR_PASSWORD_FILE: /run/secrets/postgres_operator_password
+      POSTGRES_RUNTIME_PASSWORD_FILE: /run/secrets/postgres_runtime_password
+    secrets: [postgres_operator_password, postgres_runtime_password]
+    configs:
+      - source: postgres_contract_script
+        target: /usr/local/bin/linex-postgres-contract
+      - source: postgres_catalog_contract
+        target: /opt/linex/postgres-catalog-contract.sql
+      - source: postgres_runtime_contract
+        target: /opt/linex/postgres-runtime-contract.sql
+    command: [/bin/sh, /usr/local/bin/linex-postgres-contract]
+    networks: [database]
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=8m']
+    depends_on:
+      manager-migrate:
+        condition: service_completed_successfully
+
+  object-roundtrip:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/images/s3-client/Dockerfile
+    image: linex/s3-client:m1.5
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    init: true
+    restart: 'no'
+    pids_limit: 128
+    environment:
+      HOME: /tmp
+      LINEX_S3_ACCESS_KEY_FILE: /run/secrets/s3_access_key
+      LINEX_S3_BUCKET: linex-local-artifacts
+      LINEX_S3_ENDPOINT: http://object-store:7070
+      LINEX_S3_REGION: us-east-1
+      LINEX_S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
+    secrets: [s3_access_key, s3_secret_key]
+    command: [node, /opt/linex/s3-client.mjs, roundtrip]
+    networks: [storage]
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=8m']
+    depends_on:
+      object-store-init:
+        condition: service_completed_successfully
+
+  stack-probe:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/images/s3-client/Dockerfile
+    image: linex/s3-client:m1.5
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    init: true
+    restart: 'no'
+    pids_limit: 128
+    environment:
+      HOME: /tmp
+    command: [node, /opt/linex/stack-probe.mjs]
+    networks: [edge, providers]
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=8m']
+    depends_on:
+      manager:
+        condition: service_healthy
+      manager-ui:
+        condition: service_healthy
+      fake-plane:
+        condition: service_healthy
+      fake-github:
+        condition: service_healthy
+      fake-hetzner:
+        condition: service_healthy
+      fake-codex:
+        condition: service_healthy
+
+configs:
+  postgres_contract_script:
+    file: ../../tests/compose/postgres-contract.sh
+  postgres_catalog_contract:
+    file: ../../tests/compose/postgres-catalog-contract.sql
+  postgres_runtime_contract:
+    file: ../../tests/compose/postgres-runtime-contract.sql

@@ -12,5 +12,6 @@ ADRs capture technical choices that affect security boundaries, persisted compat
 | [ADR-0004](0004-public-api-versioning-and-generation.md) | Accepted | Versioned public API, safe HTTP errors, and deterministic OpenAPI/client generation | M1.3, M4.6 |
 | [ADR-0005](0005-deployment-input-and-forwarded-metadata-trust.md) | Accepted | Fail-closed production transport, secret-file, cookie, and proxy trust semantics | M1.3, M1.4, M2.2 |
 | [ADR-0006](0006-postgresql-ownership-migrations-and-rls.md) | Accepted | Separate PostgreSQL ownership, explicit migrations, compatibility checks, and transaction-local RLS context | M1.4, M2.1, M2.3–M2.5, M9.6b–M9.6c |
+| [ADR-0007](0007-local-s3-development-service.md) | Accepted | Replace archived MinIO Community Edition with VersityGW for local/CI private S3 protocol smoke only | M1.5, M3.1, M7.5, M9.6b |
 
 Use [the template](template.md) for new decisions. Create an ADR before implementation when the gate in `AGENTS.md` or `docs/implementation-plan.md` applies. Accepted ADRs are append-only decisions: supersede them with a new ADR rather than rewriting their historical rationale. Minor typo or link fixes that do not change meaning are allowed.

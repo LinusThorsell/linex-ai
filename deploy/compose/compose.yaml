@@ -1,0 +1,424 @@
+name: linex-dev
+
+x-service-security: &service-security
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  read_only: true
+  init: true
+  pids_limit: 256
+  restart: unless-stopped
+  logging:
+    driver: local
+    options:
+      max-size: 10m
+      max-file: '3'
+
+x-one-shot-security: &one-shot-security
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  read_only: true
+  init: true
+  pids_limit: 128
+  restart: 'no'
+  logging:
+    driver: local
+    options:
+      max-size: 5m
+      max-file: '2'
+
+services:
+  postgres:
+    image: docker.io/library/postgres:18.6-trixie@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280
+    environment:
+      PGDATA: /var/lib/postgresql/data
+      POSTGRES_DB: linex_local
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_operator_password
+      POSTGRES_USER: linex_local_operator
+    secrets:
+      - postgres_operator_password
+    networks:
+      - database
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    tmpfs:
+      - /run/postgresql:rw,noexec,nosuid,nodev,uid=999,gid=999,mode=0775
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    # The official entrypoint execs PostgreSQL as PID 1. A root-owned Tini cannot
+    # signal that uid after CAP_KILL is dropped, so PostgreSQL must own shutdown.
+    init: false
+    pids_limit: 256
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: '3'
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -q -U linex_local_operator -d linex_local]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  postgres-bootstrap:
+    <<: *one-shot-security
+    image: docker.io/library/postgres:18.6-trixie@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    environment:
+      HOME: /tmp
+      PGDATABASE: linex_local
+      PGHOST: postgres
+      PGUSER: linex_local_operator
+      POSTGRES_OPERATOR_PASSWORD_FILE: /run/secrets/postgres_operator_password
+      POSTGRES_MIGRATION_PASSWORD_FILE: /run/secrets/postgres_migration_password
+      POSTGRES_RUNTIME_PASSWORD_FILE: /run/secrets/postgres_runtime_password
+    secrets:
+      - postgres_operator_password
+      - postgres_migration_password
+      - postgres_runtime_password
+    configs:
+      - source: postgres_bootstrap
+        target: /usr/local/bin/linex-postgres-bootstrap
+    command: [/bin/sh, /usr/local/bin/linex-postgres-bootstrap]
+    networks:
+      - database
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m
+    depends_on:
+      postgres:
+        condition: service_healthy
+        restart: true
+
+  manager-migrate:
+    <<: *one-shot-security
+    build:
+      context: ../..
+      dockerfile: deploy/compose/images/manager-dev/Dockerfile
+    image: linex/manager-dev:m1.5
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    environment:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_HOME: /usr/local/cargo
+      CARGO_NET_OFFLINE: 'true'
+      CARGO_TARGET_DIR: /workspace/target
+      HOME: /tmp
+      LINEX_DATABASE_MIGRATION_URL_FILE: /run/secrets/database_migration_url
+      LINEX_DATABASE_URL_FILE: /run/secrets/database_runtime_url
+      LINEX_ENVIRONMENT: development
+      RUSTUP_HOME: /usr/local/rustup
+    secrets:
+      - database_runtime_url
+      - database_migration_url
+    entrypoint: []
+    command: [cargo, run, --offline, --locked, -p, linex-manager, --, migrate]
+    networks:
+      - database
+    volumes:
+      - ../..:/workspace:ro
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-git:/usr/local/cargo/git
+      - cargo-target:/workspace/target
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    depends_on:
+      postgres-bootstrap:
+        condition: service_completed_successfully
+
+  manager:
+    <<: *service-security
+    build:
+      context: ../..
+      dockerfile: deploy/compose/images/manager-dev/Dockerfile
+    image: linex/manager-dev:m1.5
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    environment:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_HOME: /usr/local/cargo
+      CARGO_NET_OFFLINE: 'true'
+      CARGO_TARGET_DIR: /workspace/target
+      HOME: /tmp
+      LINEX_BIND_ADDR: 0.0.0.0:8080
+      LINEX_DATABASE_MAX_CONNECTIONS: '10'
+      LINEX_DATABASE_URL_FILE: /run/secrets/database_runtime_url
+      LINEX_ENVIRONMENT: development
+      LINEX_LOG_FILTER: linex_manager=info
+      LINEX_PUBLIC_URL: http://127.0.0.1:${LINEX_MANAGER_PORT:-8080}
+      LINEX_SESSION_COOKIE_SECURE: 'false'
+      LINEX_TRUSTED_PROXY_CIDRS: '${LINEX_COMPOSE_EDGE_PROXY_CIDR:-172.30.0.10/32}'
+      LINEX_UI_URL: http://127.0.0.1:${LINEX_UI_PORT:-5173}
+      RUSTUP_HOME: /usr/local/rustup
+    secrets:
+      - database_runtime_url
+    entrypoint: [/usr/local/bin/linex-manager-watch]
+    networks:
+      - database
+      - edge
+    ports:
+      - 127.0.0.1:${LINEX_MANAGER_PORT:-8080}:8080
+    volumes:
+      - ../..:/workspace:ro
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-git:/usr/local/cargo/git
+      - cargo-target:/workspace/target
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    depends_on:
+      manager-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, --show-error, http://127.0.0.1:8080/health/ready]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+      start_period: 5s
+
+  manager-ui:
+    <<: *service-security
+    build:
+      context: ../..
+      dockerfile: deploy/compose/images/ui-dev/Dockerfile
+    image: linex/manager-ui-dev:m1.5
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    environment:
+      HOME: /tmp
+    entrypoint: [/usr/local/bin/linex-ui-dev]
+    networks:
+      - edge
+    ports:
+      - 127.0.0.1:${LINEX_UI_PORT:-5173}:5173
+    volumes:
+      - ../..:/workspace:ro
+      - ui-root-node-modules:/workspace/node_modules
+      - ui-package-node-modules:/workspace/manager-ui/node_modules
+      - ui-sveltekit:/workspace/manager-ui/.svelte-kit
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:5173/@vite/client').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+      interval: 2s
+      timeout: 3s
+      retries: 60
+      start_period: 5s
+
+  object-store:
+    <<: *service-security
+    build:
+      context: ../..
+      dockerfile: deploy/compose/images/s3-dev/Dockerfile
+    image: linex/object-store-dev:m1.5
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    environment:
+      HOME: /tmp
+      LINEX_S3_ACCESS_KEY_FILE: /run/secrets/s3_access_key
+      LINEX_S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
+      VGW_HEALTH: /health
+      VGW_MAX_CONNECTIONS: '64'
+      VGW_MAX_REQUESTS: '64'
+      VGW_PORT: :7070
+      VGW_QUIET: 'true'
+      VGW_REGION: us-east-1
+    secrets:
+      - s3_access_key
+      - s3_secret_key
+    networks:
+      - storage
+    volumes:
+      - object-store-data:/var/lib/linex-s3
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    healthcheck:
+      test: [CMD, /usr/local/bin/linex-s3-healthcheck]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  object-store-init:
+    <<: *one-shot-security
+    build:
+      context: ../..
+      dockerfile: deploy/compose/images/s3-client/Dockerfile
+    image: linex/s3-client:m1.5
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    environment:
+      HOME: /tmp
+      LINEX_S3_ACCESS_KEY_FILE: /run/secrets/s3_access_key
+      LINEX_S3_BUCKET: linex-local-artifacts
+      LINEX_S3_ENDPOINT: http://object-store:7070
+      LINEX_S3_REGION: us-east-1
+      LINEX_S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
+    secrets:
+      - s3_access_key
+      - s3_secret_key
+    command: [node, /opt/linex/s3-client.mjs, init]
+    networks:
+      - storage
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m
+    depends_on:
+      object-store:
+        condition: service_healthy
+        restart: true
+
+  fake-plane:
+    <<: *service-security
+    image: docker.io/wiremock/wiremock:3.13.2@sha256:0d4ecb3e4dc8213fd7a4d37d6a78f6e6b553a6d2e15bd51b0999781282ac61b3
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    environment:
+      HOME: /tmp
+    command: [--port, '8080', --disable-banner, --no-request-journal]
+    configs:
+      - source: fake_plane_health
+        target: /home/wiremock/mappings/health.json
+    networks: [providers]
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=32m']
+    healthcheck: &fake-health
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:8080/health]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  fake-github:
+    <<: *service-security
+    image: docker.io/wiremock/wiremock:3.13.2@sha256:0d4ecb3e4dc8213fd7a4d37d6a78f6e6b553a6d2e15bd51b0999781282ac61b3
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    environment:
+      HOME: /tmp
+    command: [--port, '8080', --disable-banner, --no-request-journal]
+    configs:
+      - source: fake_github_health
+        target: /home/wiremock/mappings/health.json
+    networks: [providers]
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=32m']
+    healthcheck: *fake-health
+
+  fake-hetzner:
+    <<: *service-security
+    image: docker.io/wiremock/wiremock:3.13.2@sha256:0d4ecb3e4dc8213fd7a4d37d6a78f6e6b553a6d2e15bd51b0999781282ac61b3
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    environment:
+      HOME: /tmp
+    command: [--port, '8080', --disable-banner, --no-request-journal]
+    configs:
+      - source: fake_hetzner_health
+        target: /home/wiremock/mappings/health.json
+    networks: [providers]
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=32m']
+    healthcheck: *fake-health
+
+  fake-codex:
+    <<: *service-security
+    image: docker.io/wiremock/wiremock:3.13.2@sha256:0d4ecb3e4dc8213fd7a4d37d6a78f6e6b553a6d2e15bd51b0999781282ac61b3
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    environment:
+      HOME: /tmp
+    command: [--port, '8080', --disable-banner, --no-request-journal]
+    configs:
+      - source: fake_codex_health
+        target: /home/wiremock/mappings/health.json
+    networks: [providers]
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=32m']
+    healthcheck: *fake-health
+
+  traefik:
+    <<: *service-security
+    profiles: [proxy]
+    image: docker.io/library/traefik:v3.7.12@sha256:9c2a54d87f76f5c2f5f2682c68394af92fb12c0a2686798d6462a3f84bd78eaf
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    configs:
+      - source: traefik_static
+        target: /etc/traefik/traefik.yaml
+      - source: traefik_dynamic
+        target: /etc/traefik/dynamic.yaml
+    networks:
+      edge:
+        ipv4_address: '${LINEX_COMPOSE_EDGE_PROXY_IPV4:-172.30.0.10}'
+    ports:
+      - 127.0.0.1:${LINEX_PROXY_PORT:-8088}:8080
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m
+    depends_on:
+      manager:
+        condition: service_healthy
+      manager-ui:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, traefik, healthcheck, --ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+networks:
+  database:
+    internal: true
+  storage:
+    internal: true
+  providers:
+    internal: true
+  edge:
+    ipam:
+      config:
+        - subnet: '${LINEX_COMPOSE_EDGE_SUBNET:-172.30.0.0/24}'
+
+volumes:
+  postgres-data:
+  object-store-data:
+  cargo-registry:
+  cargo-git:
+  cargo-target:
+  ui-root-node-modules:
+  ui-package-node-modules:
+  ui-sveltekit:
+
+secrets:
+  postgres_operator_password:
+    file: ../../.local/compose/secrets/postgres_operator_password
+  postgres_migration_password:
+    file: ../../.local/compose/secrets/postgres_migration_password
+  postgres_runtime_password:
+    file: ../../.local/compose/secrets/postgres_runtime_password
+  database_runtime_url:
+    file: ../../.local/compose/secrets/database_runtime_url
+  database_migration_url:
+    file: ../../.local/compose/secrets/database_migration_url
+  s3_access_key:
+    file: ../../.local/compose/secrets/s3_access_key
+  s3_secret_key:
+    file: ../../.local/compose/secrets/s3_secret_key
+
+configs:
+  postgres_bootstrap:
+    file: ./postgres/bootstrap.sh
+  fake_plane_health:
+    file: ./fake/plane/mappings/health.json
+  fake_github_health:
+    file: ./fake/github/mappings/health.json
+  fake_hetzner_health:
+    file: ./fake/hetzner/mappings/health.json
+  fake_codex_health:
+    file: ./fake/codex/mappings/health.json
+  traefik_static:
+    file: ./traefik/static.yaml
+  traefik_dynamic:
+    file: ./traefik/dynamic.yaml

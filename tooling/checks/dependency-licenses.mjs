@@ -5,7 +5,22 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const pins = JSON.parse(readFileSync(`${root}/tooling/pins.json`, 'utf8'));
 const allowed = new Set(pins.license.allowedDependencyLicenses);
+const allowedInfrastructure = new Set(pins.license.allowedInfrastructureLicenses);
 const metadataBufferBytes = 32 * 1024 * 1024;
+
+for (const [kind, entries] of [
+  ['container', pins.containerMetadata],
+  ['tool', pins.tools],
+  ['GitHub Action', pins.githubActions],
+]) {
+  for (const [name, metadata] of Object.entries(entries)) {
+    if (!allowedInfrastructure.has(metadata.license)) {
+      throw new Error(
+        `${kind} ${name} has an unapproved infrastructure license: ${metadata.license}`,
+      );
+    }
+  }
+}
 
 const pnpmReport = JSON.parse(
   execFileSync('corepack', ['pnpm', 'licenses', 'list', '--json'], {
@@ -140,3 +155,4 @@ console.log(`pnpm dependency licenses verified: ${pnpmLicenseExpressions.sort().
 console.log(
   `Cargo dependency licenses and crates.io provenance verified for ${cargoDependencies.length} packages.`,
 );
+console.log('Container, development-tool, and GitHub Action licenses verified.');

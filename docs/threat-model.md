@@ -1,6 +1,6 @@
 # Linex AI v1 threat model
 
-Status: planning baseline. Update this document whenever a trust boundary, credential flow, provider permission, public endpoint, artifact class, or worker-isolation control changes.
+Status: M1.5 foundation baseline. Update this document whenever a trust boundary, credential flow, provider permission, public endpoint, artifact class, or worker-isolation control changes.
 
 ## Scope and security objectives
 
@@ -50,6 +50,8 @@ Worker trust boundary                                | narrow broker/control
   firewall, resource controls                 linex-agent + Codex + repo
                                              (fully untrusted, org-affined)
 ```
+
+The local/CI Compose environment is a separate non-production zone. Manager and UI are reachable only through loopback host bindings or the optional loopback Traefik edge. PostgreSQL, private S3-compatible storage, and four availability-only fake identities are isolated on purpose-specific networks with no host ports. The Manager is joined to neither the storage nor provider-fake network because M1.5 implements no production adapter. Generated synthetic credentials cross only mounted secret files into their exact local service; only the one-shot migrator receives migration authority. The Docker daemon remains a trusted host prerequisite and is never mounted into a container.
 
 The SvelteKit server is trusted to render and proxy only what the Manager authorizes; it is not trusted with database or provider credentials. Browser state is attacker-controlled. Plane, GitHub, Hetzner, OpenAI/Codex, registries, package indexes, and S3/PostgreSQL operators are external dependencies: authenticate their interfaces, minimize credentials, validate responses, and reconcile rather than treating availability or ordering as trustworthy.
 
@@ -105,6 +107,15 @@ The SvelteKit server is trusted to render and proxy only what the Manager author
 - Use versioned AEAD with tenant/record/type/key-version AAD; decrypt only after assignment and for minimum duration.
 - Redaction, secret scanning, and cleanup reduce accidental persistence but cannot prevent an authorized-stage malicious process from exfiltrating a value.
 
+### Development and CI boundary
+
+- Treat Compose files, Docker build contexts, upstream images/actions, and pull-request code as untrusted supply-chain inputs. Pin external images by readable tag plus digest, actions by full commit, and build tools/dependencies by version plus checksum/lock.
+- Run CI with `contents: read`, no repository/provider secrets, no `pull_request_target`, explicit job timeouts, concurrency cancellation, and no publish, push, PR mutation, cache, or artifact transfer.
+- Generate only synthetic local credentials outside the tracked tree with owner-only permissions. Never interpolate them into Compose YAML, command arguments, image layers, logs, diagnostics, or CI output.
+- Keep the fixed development project and every unique smoke project disjoint. Stop preserves data; reset requires exact confirmation and targets only `linex-dev`; smoke cleanup targets only its unique project labels even on failure or interruption. Never prune Docker globally.
+- Local provider services prove availability only. Manager cannot reach or select them; production selection remains impossible until M3.1 introduces and rejects explicit fake configuration.
+- The local S3 bucket remains private, uses opaque test keys, and is tested with a signed round trip and unsigned denial. M1.5's VersityGW image is not a production storage decision.
+
 ## Threat register
 
 STRIDE categories: spoofing (S), tampering (T), repudiation (R), information disclosure (I), denial of service (D), elevation of privilege (E).
@@ -136,10 +147,11 @@ STRIDE categories: spoofing (S), tampering (T), repudiation (R), information dis
 | T23 | T/R | Settings/secret/provider changes overwrite history or make execution unreproducible | Immutable revisions/versions; CAS + ETag; execution pins resolved settings/credential/input; corrections append | Concurrent update and reconstruction tests, M3.5, M4.1, M5.4, M7.1 | External provider state can change; raw diagnostic/version metadata and reconciliation preserve explanation |
 | T24 | E/I | Platform admin endpoint or maintenance action becomes an impersonation, arbitrary shell, plaintext-secret, or unaudited cross-tenant bypass | Normal OAuth; numeric admin allowlist; explicit platform context; reason/correlation audit; predefined worker actions; metadata-only secrets; persistent banner | Admin endpoint/action allowlist and audit tests, M2.3, M2.6, M9.5 | A malicious deployment operator with keys/DB access is within the trusted operational boundary |
 | T25 | I/T | Logical deletion still serves data, purge deletes shared/other-tenant data, or backups unexpectedly retain recoverable tenant data | Immediate access denial; scoped tombstones/FKs; idempotent mark-sweep; recovery window; encrypted backups age out 30 days; separate key control | Delete/restore/purge/cross-tenant/backup restore tests, M2.6, M9.6a, M9.6c | Deleted encrypted data may remain in backups for up to 30 days as explicitly documented |
-| T26 | T/E | Compromised dependency, image, CLI, generated client, or provider API change alters trusted behavior | Exact manifests/locks/features/sources/licenses; ADR-0004 Rust-owned contract; pinned generated Fetch client; two-run generation and read-only drift; later image/API contract/health controls | M1.3 dependency provenance/license/graph tests plus byte-identical OpenAPI/client and dirty-artifact checks; later supply-chain drills M3.1, M6.3, M10.5 | Trusted upstream or signing infrastructure compromise cannot be fully eliminated |
+| T26 | T/E | Compromised dependency, image, action, CLI, generated client, or provider API change alters trusted behavior | Exact manifests/locks/features/sources/licenses; tag+digest OCI pins; full action commits; checksum-pinned tools; frozen Nix/Cargo/pnpm; ADR-0004 Rust-owned contract; two-run generation and read-only drift | M1.3 dependency provenance/license/graph and generation tests; M1.5 image/action/tool provenance plus unsafe-fixture policy and fork-safe CI; later drills M3.1, M6.3, M10.5 | Trusted upstream, registry, runner, or signing infrastructure compromise cannot be fully eliminated; digests are identity, not vulnerability proof |
 | T27 | D/T | Backup is absent/corrupt, restore violates tenant isolation, encryption key is unavailable, or replicas race migrations | M1.4 explicit forward-only migrator with advisory locking, transactional files, exact checksum/version compatibility, no startup migration/downgrade/repair; later encrypted backups, separate key recovery, quarterly restore, RPO/RTO runbooks | M1.4 clean/repeat/upgrade/concurrent/failed/interrupted/corrupt/newer history and RLS isolation suite; restore rehearsal M9.6b–M9.6c/M10.5 | External DB/S3 operations and backup validity remain operator responsibilities; a committed incompatible migration requires forward recovery or verified restore |
 | T28 | I/E | Malicious browser/provider content executes script, frames UI, leaks referrer, or survives organization switch in client caches | Safe Markdown; CSP/frame/referrer headers; no raw HTML; Svelte escaping; org-scoped client stores; clear streams/filters/URLs | XSS/header/multi-org browser suite, M9.1–M9.3, M10.4 | Browser extensions or compromised client device are outside server enforcement |
 | T29 | S/E | A direct client or untrusted forwarding hop becomes authoritative by exploiting an overbroad proxy CIDR union or caller-controlled scheme element | ADR-0005 semantic wildcard rejection; immediate-peer trust; rightmost edge-bound RFC scheme; aligned legacy hop/scheme lists; conflicting families fail closed | Split-wildcard IPv4/IPv6, attacker-prefix, legacy-alignment, conflicting-family, and direct-spoof tests, M1.3 | A compromised trusted proxy can still assert false metadata; deployments must restrict ranges and sanitize/append headers exactly as documented |
+| T30 | I/E/T | Local stack or untrusted CI change exposes credentials/internal ports, makes a bucket public, grants Manager migration/fake authority, escapes through Docker, or cleanup deletes another project | Purpose-specific internal networks; loopback-only reviewed ports; mounted synthetic files; runtime/migration separation; private-bucket/anonymous-denial contract; no privilege/host network/socket; exact project cleanup and confirmed reset; read-only secretless CI | M1.5 rendered/source negative policy fixtures, runtime inspect, credential-canary scans, proxy spoof tests, two-run/injected-failure Compose smoke, persistence/reset isolation audit | A malicious developer or CI process with host Docker access controls that daemon; local plaintext services and generated data are not production-safe |
 
 ## Abuse-case test scenarios
 

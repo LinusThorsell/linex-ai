@@ -4,7 +4,7 @@
 
 ## Requiredness matrix
 
-“Typed, deferred” means the Manager validates the complete family if any member is supplied, but does not construct its later provider, session, worker, or scheduler subsystem. PostgreSQL runtime and migration configuration is active in M1.4.
+“Typed, deferred” means the Manager validates the complete family if any member is supplied, but does not construct its later provider, session, object-store, worker, or scheduler subsystem. PostgreSQL runtime and migration configuration is active; M1.5's local S3 and fake-service infrastructure is deliberately not Manager configuration.
 
 | Variable                                   | Classification                   | Type, default, and owner                                                                        |
 | ------------------------------------------ | -------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -19,7 +19,7 @@
 | `LINEX_DATABASE_MIGRATION_URL`             | Migration-command required       | Secret migration URL; production requires `sslmode=verify-full`; rejected by production `serve` |
 | `LINEX_DATABASE_MIGRATION_URL_FILE`        | Migration-command required       | Bounded migration-URL file alternative; rejected by production `serve`                          |
 | `LINEX_DATABASE_MAX_CONNECTIONS`           | Optional, secure default         | Runtime pool maximum 1–100; default 10                                                          |
-| `LINEX_S3_ENDPOINT`                        | Typed, deferred                  | HTTP(S) endpoint; required when S3 family is present; M1.5/provider adapter                     |
+| `LINEX_S3_ENDPOINT`                        | Typed, deferred                  | HTTP(S) endpoint; required when S3 family is present; production adapter remains later          |
 | `LINEX_S3_REGION`                          | Typed, deferred                  | Bounded identifier; required with S3 family                                                     |
 | `LINEX_S3_BUCKET`                          | Typed, deferred                  | Bounded identifier; required with S3 family                                                     |
 | `LINEX_S3_PATH_STYLE`                      | Typed, deferred                  | Boolean, family default `false`                                                                 |
@@ -68,12 +68,15 @@
 - Production rejects unknown `LINEX_` names. Development/test logs a name-only warning, making typos visible without logging values.
 - Any partially supplied provider, Codex, worker, or encryption family fails startup instead of partially enabling a subsystem.
 - Production `serve` requires one runtime database URL source and active encryption version/key file, rejects migration URL inputs without opening a migration secret file, and never constructs a migrator. `manager migrate` requires only the environment plus runtime and migration URLs. No setting bypasses database readiness.
-- M1.5 must verify that the configured S3 bucket is private when it introduces the object-store adapter; M1.3 has no provider call or setting that can claim bucket privacy.
+- M1.5 verifies a private local bucket and a real SigV4 object round trip from narrow smoke tooling. It does not construct the Manager's production object-store adapter or pass the local S3 family into Manager. That adapter's owning package must independently enforce private storage and authorization.
+- The availability-only fake Plane/GitHub/Hetzner/Codex services are not accepted configuration values. M1.5 adds no fake-provider selector, and production `serve` has no path that can select or reach them. M3.1 owns later fake adapter selection and must make production rejection explicit when that setting exists.
 - `__Host-` cookies require `Secure` and no Domain. A configured cookie domain must exactly equal both the Manager public URL host and UI URL host; host-only cookies are the default.
 
 ## Secret inputs
 
 Text credentials and database URLs support an inline setting or an explicit `_FILE` alternative. Supplying both fails with `conflicting_sources`; no precedence rule exists. Multiline GitHub private keys and encryption keys have file-only inputs.
+
+The local Compose helper generates distinct operator, migration, runtime, S3 access, and S3 secret values under `.local/compose/secrets/` with owner-only permissions. These are synthetic development inputs, remain stable across `make stop`/`make dev`, and are destroyed only by the explicitly confirmed reset. Compose mounts the runtime URL only into Manager; only the one-shot migrator receives both runtime and migration URL files. The local files are not production examples and must never be copied into `.env.example`, shell arguments, logs, CI secrets, or image layers.
 
 Every secret file must be a readable regular file, is type-checked before and after opening, and is read through a 64 KiB bound. Reading stops after 64 KiB plus one byte so oversized input can be detected without unbounded allocation. Text files may have one terminal LF or CRLF removed; binary key files are preserved byte-for-byte. Empty, oversized, unreadable, NUL-containing, and invalid UTF-8 text inputs fail with only the setting name and a stable category. Previous encryption keys are additionally limited to 32 entries and 64 KiB total.
 
