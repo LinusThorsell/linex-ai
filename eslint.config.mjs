@@ -24,6 +24,14 @@ export default [
     },
   },
   {
+    // The registry Button is a generic anchor/button primitive. Application
+    // callers remain responsible for passing resolve(...) for internal routes.
+    files: ['manager-ui/src/lib/components/ui/button/button.svelte'],
+    rules: {
+      'svelte/no-navigation-without-resolve': 'off',
+    },
+  },
+  {
     files: ['manager-ui/src/**/*.{js,ts,svelte}'],
     ignores: [
       'manager-ui/src/**/*.server.{js,ts}',

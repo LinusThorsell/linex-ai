@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LogOutIcon from '@lucide/svelte/icons/log-out';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
@@ -8,6 +9,9 @@
     publishCommittedLogout,
   } from '$lib/api/browser-session';
   import type { SafeApiFailure } from '$lib/api/client';
+  import * as Alert from '$lib/components/ui/alert';
+  import { Button } from '$lib/components/ui/button';
+  import { Spinner } from '$lib/components/ui/spinner';
 
   let pending = $state(false);
   let failure = $state<SafeApiFailure>();
@@ -32,44 +36,25 @@
   );
 </script>
 
-<div class="session-control">
-  <button type="button" disabled={pending} aria-busy={pending} onclick={signOut}>
-    {pending ? 'Signing out…' : 'Sign out'}
-  </button>
+<div class="flex flex-col items-end gap-2">
   {#if failure}
-    <span role="alert" title={failure.requestId ? `Request ID: ${failure.requestId}` : undefined}
-      >{failure.message}</span
-    >
+    <Alert.Root variant="destructive" class="max-w-sm py-2">
+      <Alert.Title>Sign-out failed</Alert.Title>
+      <Alert.Description>
+        {failure.message}
+        {#if failure.requestId}
+          <span class="block font-mono text-xs break-all">Request ID: {failure.requestId}</span>
+        {/if}
+      </Alert.Description>
+    </Alert.Root>
   {/if}
+  <Button variant="outline" size="sm" disabled={pending} aria-busy={pending} onclick={signOut}>
+    {#if pending}
+      <Spinner data-icon="inline-start" aria-hidden="true" />
+      Signing out…
+    {:else}
+      <LogOutIcon data-icon="inline-start" aria-hidden="true" />
+      Sign out
+    {/if}
+  </Button>
 </div>
-
-<style>
-  .session-control {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-  }
-
-  button {
-    min-height: 2.4rem;
-    padding: 0.5rem 0.8rem;
-    border: 1px solid #8d9891;
-    border-radius: 0.55rem;
-    color: #17221d;
-    background: #fff;
-    cursor: pointer;
-    font: inherit;
-    font-weight: 700;
-  }
-
-  button:disabled {
-    cursor: wait;
-    opacity: 0.65;
-  }
-
-  span {
-    max-width: 22rem;
-    color: #792e25;
-    font-size: 0.78rem;
-  }
-</style>

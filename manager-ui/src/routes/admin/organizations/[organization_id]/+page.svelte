@@ -1,4 +1,11 @@
 <script lang="ts">
+  import CirclePauseIcon from '@lucide/svelte/icons/circle-pause';
+  import CirclePlayIcon from '@lucide/svelte/icons/circle-play';
+  import MoreHorizontalIcon from '@lucide/svelte/icons/more-horizontal';
+  import PlusIcon from '@lucide/svelte/icons/plus';
+  import SaveIcon from '@lucide/svelte/icons/save';
+  import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
+  import UsersIcon from '@lucide/svelte/icons/users';
   import { afterNavigate, goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
@@ -19,6 +26,24 @@
     transitionAdminOrganization,
     transitionAdminUser,
   } from '$lib/api/organizations';
+  import AdminContextBanner from '$lib/components/AdminContextBanner.svelte';
+  import ApiFeedback from '$lib/components/ApiFeedback.svelte';
+  import { getBreadcrumbLabelState } from '$lib/components/breadcrumb-context';
+  import LoadingCard from '$lib/components/LoadingCard.svelte';
+  import * as AlertDialog from '$lib/components/ui/alert-dialog';
+  import { Badge } from '$lib/components/ui/badge';
+  import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
+  import * as Empty from '$lib/components/ui/empty';
+  import * as Field from '$lib/components/ui/field';
+  import { Input } from '$lib/components/ui/input';
+  import * as NativeSelect from '$lib/components/ui/native-select';
+  import { Spinner } from '$lib/components/ui/spinner';
+  import * as Table from '$lib/components/ui/table';
+  import { Textarea } from '$lib/components/ui/textarea';
+
+  const breadcrumbLabels = getBreadcrumbLabelState();
 
   let reason = $state('');
   let organization = $state<OrganizationResponse>();
@@ -34,6 +59,11 @@
   let pendingAction = $state<string>();
   let loadGeneration = 0;
   let addMemberKey = $state<string>();
+  let organizationDialogOpen = $state(false);
+  let memberDialogOpen = $state(false);
+  let selectedMember = $state<AdminMembershipResponse>();
+  let selectedMemberAction = $state<'demote' | 'remove' | 'suspend' | 'reactivate'>();
+  const organizationIsActive = $derived(organization?.state === 'active');
 
   function resetScopedState() {
     loadGeneration += 1;
@@ -43,10 +73,15 @@
     nextMemberCursor = undefined;
     displayName = '';
     memberEmail = '';
+    memberRole = 'member';
     addMemberKey = undefined;
     failure = undefined;
     success = undefined;
     pendingAction = undefined;
+    organizationDialogOpen = false;
+    memberDialogOpen = false;
+    selectedMember = undefined;
+    selectedMemberAction = undefined;
   }
 
   async function verifyAdministrator() {
@@ -109,6 +144,7 @@
       return;
     }
     organization = organizationResult.value;
+    breadcrumbLabels.set(page.url.pathname, organizationResult.value.display_name);
     displayName = organizationResult.value.display_name;
     members = memberResult.value.items;
     nextMemberCursor = memberResult.value.next_cursor ?? undefined;
@@ -129,6 +165,7 @@
     );
     if (result.ok) {
       organization = result.value;
+      breadcrumbLabels.set(page.url.pathname, result.value.display_name);
       displayName = result.value.display_name;
       success = 'Organization name updated and audited.';
     } else if (!(await handleUnauthorized(result.status))) {
@@ -139,6 +176,7 @@
 
   async function transitionOrganization() {
     if (!organization) return;
+    organizationDialogOpen = false;
     const target = organization.state === 'active' ? 'suspended' : 'active';
     pendingAction = 'transition-organization';
     failure = undefined;
@@ -239,6 +277,31 @@
     pendingAction = undefined;
   }
 
+  function requestMemberConfirmation(
+    member: AdminMembershipResponse,
+    action: 'demote' | 'remove' | 'suspend' | 'reactivate',
+  ) {
+    selectedMember = member;
+    selectedMemberAction = action;
+    memberDialogOpen = true;
+  }
+
+  async function confirmMemberAction() {
+    if (!selectedMember || !selectedMemberAction) return;
+    const member = selectedMember;
+    const action = selectedMemberAction;
+    memberDialogOpen = false;
+    if (action === 'demote') {
+      await changeRole(member);
+    } else if (action === 'remove') {
+      await removeMembership(member);
+    } else {
+      await transitionUser(member);
+    }
+    selectedMember = undefined;
+    selectedMemberAction = undefined;
+  }
+
   async function loadMoreMembers() {
     if (!organization || !nextMemberCursor) return;
     pendingAction = 'more-members';
@@ -262,369 +325,390 @@
   <title>{organization?.display_name ?? 'Organization administration'} · Linex</title>
 </svelte:head>
 
-<section class="workspace" aria-labelledby="admin-organization-heading">
-  <aside class="admin-banner" aria-label="Platform administrator context">
-    Platform Administrator · Scoped cross-tenant context · Every protected read and change is
-    durably audited.
-  </aside>
-  <nav aria-label="Platform administration navigation">
-    <a href={resolve('/admin/organizations')}>All platform organizations</a>
-  </nav>
-
+<section class="grid w-full gap-6" aria-labelledby="admin-organization-heading">
+  <AdminContextBanner
+    description="Scoped cross-tenant context. Every protected read and change is durably audited."
+  />
   {#if !identityChecked}
-    <p aria-live="polite">Checking platform authority…</p>
+    <LoadingCard label="Checking platform authority" />
   {:else if !organization}
-    <div class="reason-gate">
-      <p class="eyebrow">Audited access</p>
-      <h1 id="admin-organization-heading">State your reason.</h1>
-      <p class="lede">
-        A bounded administrative reason is stored with each scoped audit event. Do not enter
-        secrets, email addresses, source content, or request bodies.
-      </p>
+    <Card.Root class="max-w-2xl">
+      <Card.Header>
+        <Card.Action><Badge variant="outline">Audited access</Badge></Card.Action>
+        <ShieldCheckIcon class="text-muted-foreground size-8" aria-hidden="true" />
+        <Card.Title>
+          <h1 id="admin-organization-heading" class="text-3xl tracking-tight">
+            State your reason.
+          </h1>
+        </Card.Title>
+        <Card.Description class="text-base leading-7">
+          A bounded administrative reason is stored with each scoped audit event. Do not enter
+          secrets, email addresses, source content, or request bodies.
+        </Card.Description>
+      </Card.Header>
       <form onsubmit={openAdministration}>
-        <label for="access-reason">Reason for organization access</label>
-        <textarea
-          id="access-reason"
-          name="reason"
-          required
-          minlength="1"
-          maxlength="500"
-          bind:value={reason}></textarea>
-        <button type="submit" disabled={loading} aria-busy={loading}>
-          {loading ? 'Opening…' : 'Open audited administration'}
-        </button>
+        <Card.Content>
+          <Field.Group>
+            <Field.Field>
+              <Field.Label for="access-reason">Reason for organization access</Field.Label>
+              <Textarea
+                id="access-reason"
+                name="reason"
+                required
+                minlength={1}
+                maxlength={500}
+                bind:value={reason}
+              />
+              <Field.Description>1–500 characters. Safe operational context only.</Field.Description
+              >
+            </Field.Field>
+          </Field.Group>
+        </Card.Content>
+        <Card.Footer class="flex-col items-stretch gap-4 sm:items-start">
+          <Button type="submit" disabled={loading} aria-busy={loading}>
+            {#if loading}
+              <Spinner data-icon="inline-start" aria-hidden="true" />
+              Opening…
+            {:else}
+              <ShieldCheckIcon data-icon="inline-start" aria-hidden="true" />
+              Open audited administration
+            {/if}
+          </Button>
+          <ApiFeedback {failure} />
+        </Card.Footer>
       </form>
-      {#if failure}
-        <p class="status-card" role="alert">
-          {failure.message}
-          {#if failure.requestId}
-            <span class="request-id">Request ID: {failure.requestId}</span>
-          {/if}
-        </p>
-      {/if}
-    </div>
+    </Card.Root>
   {:else}
-    <header>
-      <p class="eyebrow">Platform organization</p>
-      <h1 id="admin-organization-heading">{organization.display_name}</h1>
-      <p class="lede">
-        {organization.state === 'suspended' ? 'Suspended tenant access' : 'Active tenant access'} · revision
-        {organization.revision}
-      </p>
+    <header class="grid gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <Badge variant="secondary">Platform organization</Badge>
+        <Badge variant={organization.state === 'suspended' ? 'destructive' : 'outline'}>
+          {organization.state === 'suspended' ? 'Suspended' : 'Active'}
+        </Badge>
+      </div>
+      <h1 id="admin-organization-heading" class="text-3xl font-semibold tracking-tight sm:text-4xl">
+        {organization.display_name}
+      </h1>
+      <p class="text-muted-foreground">Revision {organization.revision}</p>
     </header>
 
-    <div aria-live="polite" aria-atomic="true">
-      {#if failure}
-        <p class="status-card" role="alert">
-          {failure.message}
-          {#if failure.requestId}
-            <span class="request-id">Request ID: {failure.requestId}</span>
-          {/if}
-        </p>
-      {:else if success}
-        <p class="success-card">{success}</p>
-      {/if}
-    </div>
+    <ApiFeedback {failure} {success} />
 
-    <div class="management-grid">
-      <form class="management-card" onsubmit={rename}>
-        <h2>Organization identity</h2>
-        <label for="admin-organization-name">Display name</label>
-        <input
-          id="admin-organization-name"
-          name="display_name"
-          required
-          maxlength="120"
-          bind:value={displayName}
-        />
-        <button type="submit" disabled={pendingAction !== undefined}>
-          {pendingAction === 'rename' ? 'Saving…' : 'Save name'}
-        </button>
+    <div class="grid gap-4 lg:grid-cols-3">
+      <form onsubmit={rename}>
+        <Card.Root class="h-full">
+          <Card.Header>
+            <Card.Title><h2>Organization identity</h2></Card.Title>
+            <Card.Description>Update the tenant’s display name.</Card.Description>
+          </Card.Header>
+          <Card.Content>
+            <Field.Group>
+              <Field.Field>
+                <Field.Label for="admin-organization-name">Display name</Field.Label>
+                <Input
+                  id="admin-organization-name"
+                  name="display_name"
+                  required
+                  maxlength={120}
+                  bind:value={displayName}
+                />
+              </Field.Field>
+            </Field.Group>
+          </Card.Content>
+          <Card.Footer>
+            <Button type="submit" disabled={pendingAction !== undefined}>
+              {#if pendingAction === 'rename'}
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+                Saving…
+              {:else}
+                <SaveIcon data-icon="inline-start" aria-hidden="true" />
+                Save name
+              {/if}
+            </Button>
+          </Card.Footer>
+        </Card.Root>
       </form>
 
-      <section class="management-card" aria-labelledby="lifecycle-heading">
-        <h2 id="lifecycle-heading">Lifecycle</h2>
-        <p>
-          Suspension blocks tenant access immediately while preserving global sessions, memberships,
-          and other organizations.
-        </p>
-        <button
-          class:danger-action={organization.state === 'active'}
-          type="button"
-          disabled={pendingAction !== undefined}
-          onclick={transitionOrganization}
-        >
-          {#if pendingAction === 'transition-organization'}
-            Committing…
-          {:else if organization.state === 'active'}
-            Suspend organization
-          {:else}
-            Reactivate organization
-          {/if}
-        </button>
-      </section>
+      <Card.Root class="h-full" aria-labelledby="lifecycle-heading">
+        <Card.Header>
+          <Card.Title><h2 id="lifecycle-heading">Lifecycle</h2></Card.Title>
+          <Card.Description>
+            Suspension blocks tenant access immediately while preserving global sessions,
+            memberships, and other organizations.
+          </Card.Description>
+        </Card.Header>
+        <Card.Footer>
+          <AlertDialog.Root bind:open={organizationDialogOpen}>
+            <AlertDialog.Trigger>
+              {#snippet child({ props })}
+                <Button
+                  {...props}
+                  variant={organizationIsActive ? 'destructive' : 'default'}
+                  disabled={pendingAction !== undefined}
+                >
+                  {#if organizationIsActive}
+                    <CirclePauseIcon data-icon="inline-start" aria-hidden="true" />
+                    Suspend organization
+                  {:else}
+                    <CirclePlayIcon data-icon="inline-start" aria-hidden="true" />
+                    Reactivate organization
+                  {/if}
+                </Button>
+              {/snippet}
+            </AlertDialog.Trigger>
+            <AlertDialog.Content>
+              <AlertDialog.Header>
+                <AlertDialog.Title>
+                  {organizationIsActive
+                    ? 'Suspend this organization?'
+                    : 'Reactivate this organization?'}
+                </AlertDialog.Title>
+                <AlertDialog.Description>
+                  {#if organizationIsActive}
+                    Tenant access will stop immediately. Memberships, global sessions, and access to
+                    other organizations remain intact.
+                  {:else}
+                    Members will regain access on their next authorized request. Existing global
+                    sessions are unchanged.
+                  {/if}
+                </AlertDialog.Description>
+              </AlertDialog.Header>
+              <AlertDialog.Footer>
+                <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+                <AlertDialog.Action
+                  variant={organizationIsActive ? 'destructive' : 'default'}
+                  onclick={transitionOrganization}
+                >
+                  {organizationIsActive ? 'Suspend organization' : 'Reactivate organization'}
+                </AlertDialog.Action>
+              </AlertDialog.Footer>
+            </AlertDialog.Content>
+          </AlertDialog.Root>
+        </Card.Footer>
+      </Card.Root>
 
-      <form class="management-card" onsubmit={addExistingMember}>
-        <h2>Add existing account</h2>
-        <p>Exact current verified email only. No candidates or partial matches are returned.</p>
-        <label for="admin-member-email">Exact verified email</label>
-        <input
-          id="admin-member-email"
-          name="email"
-          type="email"
-          required
-          maxlength="320"
-          autocomplete="off"
-          spellcheck="false"
-          bind:value={memberEmail}
-          oninput={() => (addMemberKey = undefined)}
-        />
-        <label for="admin-member-role">Organization role</label>
-        <select
-          id="admin-member-role"
-          name="role"
-          bind:value={memberRole}
-          onchange={() => (addMemberKey = undefined)}
-        >
-          <option value="member">Member</option>
-          <option value="owner">Owner</option>
-        </select>
-        <button type="submit" disabled={pendingAction !== undefined}>
-          {pendingAction === 'add-member' ? 'Adding…' : 'Add account'}
-        </button>
+      <form onsubmit={addExistingMember}>
+        <Card.Root class="h-full">
+          <Card.Header>
+            <Card.Title><h2>Add existing account</h2></Card.Title>
+            <Card.Description>
+              Exact current verified email only. No candidates or partial matches are returned.
+            </Card.Description>
+          </Card.Header>
+          <Card.Content>
+            <Field.Group>
+              <Field.Field>
+                <Field.Label for="admin-member-email">Exact verified email</Field.Label>
+                <Input
+                  id="admin-member-email"
+                  name="email"
+                  type="email"
+                  required
+                  maxlength={320}
+                  autocomplete="off"
+                  spellcheck="false"
+                  bind:value={memberEmail}
+                  oninput={() => (addMemberKey = undefined)}
+                />
+              </Field.Field>
+              <Field.Field>
+                <Field.Label for="admin-member-role">Organization role</Field.Label>
+                <NativeSelect.Root
+                  id="admin-member-role"
+                  name="role"
+                  class="w-full"
+                  bind:value={memberRole}
+                  onchange={() => (addMemberKey = undefined)}
+                >
+                  <NativeSelect.Option value="member">Member</NativeSelect.Option>
+                  <NativeSelect.Option value="owner">Owner</NativeSelect.Option>
+                </NativeSelect.Root>
+              </Field.Field>
+            </Field.Group>
+          </Card.Content>
+          <Card.Footer>
+            <Button type="submit" disabled={pendingAction !== undefined}>
+              {#if pendingAction === 'add-member'}
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+                Adding…
+              {:else}
+                <PlusIcon data-icon="inline-start" aria-hidden="true" />
+                Add account
+              {/if}
+            </Button>
+          </Card.Footer>
+        </Card.Root>
       </form>
     </div>
 
-    <section class="members" aria-labelledby="admin-members-heading">
-      <div class="section-heading">
-        <div>
-          <p class="eyebrow">Audited membership</p>
-          <h2 id="admin-members-heading">Members</h2>
-        </div>
-        <span>{members.length} loaded</span>
-      </div>
-      <ul>
-        {#each members as member (member.id)}
-          <li>
-            <div class="member-identity">
-              <strong>{member.display_name ?? `@${member.github_login}`}</strong>
-              <span>@{member.github_login} · {member.role === 'owner' ? 'Owner' : 'Member'}</span>
-              {#if member.suspended_user}<span class="suspended-label">User suspended</span>{/if}
-            </div>
-            <div class="member-actions">
-              <button
-                type="button"
-                disabled={pendingAction !== undefined}
-                onclick={() => changeRole(member)}
-                >{member.role === 'owner' ? 'Make Member' : 'Make Owner'}</button
-              >
-              <button
-                type="button"
-                disabled={pendingAction !== undefined}
-                onclick={() => transitionUser(member)}
-                >{member.suspended_user ? 'Reactivate user' : 'Suspend user'}</button
-              >
-              <button
-                class="danger-action"
-                type="button"
-                disabled={pendingAction !== undefined}
-                onclick={() => removeMembership(member)}>Remove</button
-              >
-            </div>
-          </li>
-        {/each}
-      </ul>
+    <Card.Root aria-labelledby="admin-members-heading">
+      <Card.Header>
+        <Card.Action><Badge variant="outline">{members.length} loaded</Badge></Card.Action>
+        <Card.Title><h2 id="admin-members-heading">Members</h2></Card.Title>
+        <Card.Description>
+          Membership and user lifecycle changes use the stated reason and durable audit context.
+        </Card.Description>
+      </Card.Header>
+      <Card.Content>
+        {#if members.length === 0}
+          <Empty.Root>
+            <Empty.Header>
+              <Empty.Media variant="icon"><UsersIcon aria-hidden="true" /></Empty.Media>
+              <Empty.Title><h3>No members found</h3></Empty.Title>
+            </Empty.Header>
+          </Empty.Root>
+        {:else}
+          <Table.Root>
+            <Table.Caption class="sr-only">Audited organization members</Table.Caption>
+            <Table.Header>
+              <Table.Row>
+                <Table.Head>Member</Table.Head>
+                <Table.Head>Role</Table.Head>
+                <Table.Head>Status</Table.Head>
+                <Table.Head class="text-right">Actions</Table.Head>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {#each members as member (member.id)}
+                <Table.Row>
+                  <Table.Cell>
+                    <div class="grid gap-0.5">
+                      <span class="font-medium"
+                        >{member.display_name ?? `@${member.github_login}`}</span
+                      >
+                      <span class="text-muted-foreground text-xs">@{member.github_login}</span>
+                    </div>
+                  </Table.Cell>
+                  <Table.Cell>
+                    <Badge variant={member.role === 'owner' ? 'default' : 'secondary'}>
+                      {member.role === 'owner' ? 'Owner' : 'Member'}
+                    </Badge>
+                  </Table.Cell>
+                  <Table.Cell>
+                    <Badge variant={member.suspended_user ? 'destructive' : 'outline'}>
+                      {member.suspended_user ? 'User suspended' : 'Active'}
+                    </Badge>
+                  </Table.Cell>
+                  <Table.Cell>
+                    <div class="flex justify-end">
+                      <DropdownMenu.Root>
+                        <DropdownMenu.Trigger>
+                          {#snippet child({ props })}
+                            <Button
+                              {...props}
+                              variant="outline"
+                              size="icon-sm"
+                              disabled={pendingAction !== undefined}
+                              aria-label={`Administrative actions for @${member.github_login}`}
+                            >
+                              <MoreHorizontalIcon aria-hidden="true" />
+                            </Button>
+                          {/snippet}
+                        </DropdownMenu.Trigger>
+                        <DropdownMenu.Content align="end">
+                          <DropdownMenu.Group>
+                            <DropdownMenu.GroupHeading>Membership</DropdownMenu.GroupHeading>
+                            <DropdownMenu.Item
+                              onclick={() =>
+                                member.role === 'owner'
+                                  ? requestMemberConfirmation(member, 'demote')
+                                  : changeRole(member)}
+                            >
+                              {member.role === 'owner' ? 'Make Member' : 'Make Owner'}
+                            </DropdownMenu.Item>
+                            <DropdownMenu.Item
+                              onclick={() =>
+                                requestMemberConfirmation(
+                                  member,
+                                  member.suspended_user ? 'reactivate' : 'suspend',
+                                )}
+                            >
+                              {member.suspended_user ? 'Reactivate user' : 'Suspend user'}
+                            </DropdownMenu.Item>
+                            <DropdownMenu.Item
+                              variant="destructive"
+                              onclick={() => requestMemberConfirmation(member, 'remove')}
+                            >
+                              Remove membership
+                            </DropdownMenu.Item>
+                          </DropdownMenu.Group>
+                        </DropdownMenu.Content>
+                      </DropdownMenu.Root>
+                    </div>
+                  </Table.Cell>
+                </Table.Row>
+              {/each}
+            </Table.Body>
+          </Table.Root>
+        {/if}
+      </Card.Content>
       {#if nextMemberCursor}
-        <button
-          class="secondary-action"
-          type="button"
-          disabled={pendingAction !== undefined}
-          onclick={loadMoreMembers}
-          >{pendingAction === 'more-members' ? 'Loading…' : 'Load more members'}</button
-        >
+        <Card.Footer>
+          <Button
+            variant="outline"
+            type="button"
+            disabled={pendingAction !== undefined}
+            onclick={loadMoreMembers}
+          >
+            {#if pendingAction === 'more-members'}
+              <Spinner data-icon="inline-start" aria-hidden="true" />
+              Loading…
+            {:else}
+              Load more members
+            {/if}
+          </Button>
+        </Card.Footer>
       {/if}
-    </section>
+    </Card.Root>
+
+    <AlertDialog.Root bind:open={memberDialogOpen}>
+      <AlertDialog.Content>
+        <AlertDialog.Header>
+          <AlertDialog.Title>
+            {#if selectedMemberAction === 'demote'}
+              Change this Owner to Member?
+            {:else if selectedMemberAction === 'remove'}
+              Remove this membership?
+            {:else if selectedMemberAction === 'suspend'}
+              Suspend this user?
+            {:else}
+              Reactivate this user?
+            {/if}
+          </AlertDialog.Title>
+          <AlertDialog.Description>
+            {#if selectedMemberAction === 'demote'}
+              @{selectedMember?.github_login} will lose Owner permissions. Linex still enforces the final-Owner
+              invariant.
+            {:else if selectedMemberAction === 'remove'}
+              @{selectedMember?.github_login} will immediately lose access to this organization. Linex
+              still enforces the final-Owner invariant.
+            {:else if selectedMemberAction === 'suspend'}
+              All sessions for @{selectedMember?.github_login} will be revoked atomically with the suspension
+              and audit event.
+            {:else}
+              @{selectedMember?.github_login} may sign in again, but no previously revoked session will
+              be restored.
+            {/if}
+          </AlertDialog.Description>
+        </AlertDialog.Header>
+        <AlertDialog.Footer>
+          <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+          <AlertDialog.Action
+            variant={selectedMemberAction === 'reactivate' ? 'default' : 'destructive'}
+            onclick={confirmMemberAction}
+          >
+            {#if selectedMemberAction === 'demote'}
+              Make Member
+            {:else if selectedMemberAction === 'remove'}
+              Remove membership
+            {:else if selectedMemberAction === 'suspend'}
+              Suspend user
+            {:else}
+              Reactivate user
+            {/if}
+          </AlertDialog.Action>
+        </AlertDialog.Footer>
+      </AlertDialog.Content>
+    </AlertDialog.Root>
   {/if}
 </section>
-
-<style>
-  .workspace {
-    width: 100%;
-  }
-
-  .admin-banner {
-    margin-bottom: 1rem;
-    padding: 0.8rem 1rem;
-    border: 1px solid #9c7d23;
-    border-radius: 0.55rem;
-    color: #54420c;
-    background: #fff3c4;
-    font-weight: 700;
-  }
-
-  nav {
-    margin-bottom: 2rem;
-  }
-
-  nav a {
-    color: #0a694a;
-    font-weight: 750;
-  }
-
-  h1 {
-    max-width: none;
-  }
-
-  h2 {
-    margin: 0;
-    font-family: Georgia, 'Times New Roman', serif;
-    font-size: 1.55rem;
-  }
-
-  .reason-gate {
-    width: min(100%, 42rem);
-    padding: clamp(1.5rem, 5vw, 3rem);
-    border: 1px solid #d4d9d4;
-    border-radius: 1rem;
-    background: rgb(255 255 252 / 88%);
-  }
-
-  .reason-gate form,
-  .management-card {
-    display: grid;
-    gap: 0.7rem;
-  }
-
-  .reason-gate form {
-    margin-top: 1.5rem;
-  }
-
-  textarea {
-    min-height: 7rem;
-    resize: vertical;
-  }
-
-  label {
-    font-weight: 700;
-  }
-
-  input,
-  select,
-  textarea,
-  button {
-    min-height: 2.75rem;
-    padding: 0.6rem 0.75rem;
-    border: 1px solid #aeb8b0;
-    border-radius: 0.55rem;
-    font: inherit;
-  }
-
-  input,
-  select,
-  textarea {
-    color: #17221d;
-    background: #fff;
-  }
-
-  button {
-    color: #17221d;
-    background: #f7f8f5;
-    cursor: pointer;
-    font-weight: 700;
-  }
-
-  button:disabled {
-    cursor: wait;
-    opacity: 0.6;
-  }
-
-  .danger-action {
-    color: #792e25;
-    border-color: #d0a49f;
-    background: #fff5f3;
-  }
-
-  .success-card {
-    padding: 0.9rem 1rem;
-    border-left: 4px solid #0c7a55;
-    color: #14573f;
-    background: #e6f6ed;
-  }
-
-  .management-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
-    gap: 1rem;
-    margin-top: 2rem;
-  }
-
-  .management-card,
-  .members {
-    align-content: start;
-    padding: 1.25rem;
-    border: 1px solid #d4d9d4;
-    border-radius: 0.8rem;
-    background: rgb(255 255 252 / 88%);
-  }
-
-  .management-card p,
-  .section-heading span,
-  .member-identity span {
-    color: #5d6962;
-  }
-
-  .members {
-    margin-top: 1rem;
-  }
-
-  .section-heading,
-  li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-  }
-
-  ul {
-    margin: 1rem 0 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    padding: 1rem 0;
-    border-top: 1px solid #e0e3dd;
-  }
-
-  .member-identity {
-    display: grid;
-    gap: 0.2rem;
-  }
-
-  .member-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: end;
-    gap: 0.5rem;
-  }
-
-  .suspended-label {
-    color: #792e25 !important;
-    font-weight: 750;
-  }
-
-  .secondary-action {
-    margin-top: 1rem;
-  }
-
-  @media (max-width: 46rem) {
-    li {
-      align-items: stretch;
-      flex-direction: column;
-    }
-
-    .member-actions {
-      justify-content: start;
-    }
-  }
-</style>

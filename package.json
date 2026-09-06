@@ -10,8 +10,8 @@
   "scripts": {
     "build:ui": "corepack pnpm --filter @linex/manager-ui build",
     "check:ui": "corepack pnpm --filter @linex/manager-ui check",
-    "format": "prettier --write README.md CONTRIBUTING.md docs/development docs/adr/0007-local-s3-development-service.md docs/adr/0008-github-oauth-identity-and-minimum-session.md docs/adr/0009-m2-1-oauth-review-remediation.md docs/adr/0010-server-session-lifecycle-csrf-and-browser-security.md docs/adr/0011-m2-2-independent-review-remediation.md docs/adr/0012-m2-3-organization-membership-administration.md docs/adr/README.md docs/implementation-plan.md docs/operations/external-prerequisites.md docs/operations/postgresql.md docs/requirements-traceability.md docs/threat-model.md manager-ui tooling tests \"deploy/compose/**/*.{yaml,json,mjs}\" \".github/workflows/*.{yml,yaml}\" package.json pnpm-workspace.yaml eslint.config.mjs prettier.config.mjs",
-    "format:check": "prettier --check README.md CONTRIBUTING.md docs/development docs/adr/0007-local-s3-development-service.md docs/adr/0008-github-oauth-identity-and-minimum-session.md docs/adr/0009-m2-1-oauth-review-remediation.md docs/adr/0010-server-session-lifecycle-csrf-and-browser-security.md docs/adr/0011-m2-2-independent-review-remediation.md docs/adr/0012-m2-3-organization-membership-administration.md docs/adr/README.md docs/implementation-plan.md docs/operations/external-prerequisites.md docs/operations/postgresql.md docs/requirements-traceability.md docs/threat-model.md manager-ui tooling tests \"deploy/compose/**/*.{yaml,json,mjs}\" \".github/workflows/*.{yml,yaml}\" package.json pnpm-workspace.yaml eslint.config.mjs prettier.config.mjs",
+    "format": "prettier --write README.md CONTRIBUTING.md docs/development docs/adr/0007-local-s3-development-service.md docs/adr/0008-github-oauth-identity-and-minimum-session.md docs/adr/0009-m2-1-oauth-review-remediation.md docs/adr/0010-server-session-lifecycle-csrf-and-browser-security.md docs/adr/0011-m2-2-independent-review-remediation.md docs/adr/0012-m2-3-organization-membership-administration.md docs/adr/0013-manager-ui-shadcn-svelte-design-system.md docs/adr/README.md docs/implementation-plan.md docs/operations/external-prerequisites.md docs/operations/postgresql.md docs/requirements-traceability.md docs/threat-model.md manager-ui tooling tests \"deploy/compose/**/*.{yaml,json,mjs}\" \".github/workflows/*.{yml,yaml}\" package.json pnpm-workspace.yaml eslint.config.mjs prettier.config.mjs",
+    "format:check": "prettier --check README.md CONTRIBUTING.md docs/development docs/adr/0007-local-s3-development-service.md docs/adr/0008-github-oauth-identity-and-minimum-session.md docs/adr/0009-m2-1-oauth-review-remediation.md docs/adr/0010-server-session-lifecycle-csrf-and-browser-security.md docs/adr/0011-m2-2-independent-review-remediation.md docs/adr/0012-m2-3-organization-membership-administration.md docs/adr/0013-manager-ui-shadcn-svelte-design-system.md docs/adr/README.md docs/implementation-plan.md docs/operations/external-prerequisites.md docs/operations/postgresql.md docs/requirements-traceability.md docs/threat-model.md manager-ui tooling tests \"deploy/compose/**/*.{yaml,json,mjs}\" \".github/workflows/*.{yml,yaml}\" package.json pnpm-workspace.yaml eslint.config.mjs prettier.config.mjs",
     "lint": "eslint .",
     "test:unit": "node --test tests/repository/*.test.mjs"
   },
@@ -23,6 +23,7 @@
     "globals": "17.11.0",
     "prettier": "3.9.6",
     "prettier-plugin-svelte": "4.1.1",
+    "prettier-plugin-tailwindcss": "0.8.1",
     "typescript": "6.0.3",
     "typescript-eslint": "8.68.0"
   }

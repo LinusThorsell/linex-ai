@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Building2Icon from '@lucide/svelte/icons/building-2';
+  import MailWarningIcon from '@lucide/svelte/icons/mail-warning';
+  import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
@@ -9,10 +12,18 @@
   } from '$lib/api/browser-session';
   import { loadCurrentUser, safeApiFailure, type SafeApiFailure } from '$lib/api/client';
   import type { CurrentUserResponse } from '$lib/api/generated/types.gen';
+  import ApiFeedback from '$lib/components/ApiFeedback.svelte';
+  import LoadingCard from '$lib/components/LoadingCard.svelte';
+  import * as Alert from '$lib/components/ui/alert';
+  import { Badge } from '$lib/components/ui/badge';
+  import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import * as Item from '$lib/components/ui/item';
+  import { Spinner } from '$lib/components/ui/spinner';
 
-  let user = $state<CurrentUserResponse | undefined>();
-  let failure = $state<SafeApiFailure | undefined>();
-  let logoutFailure = $state<SafeApiFailure | undefined>();
+  let user = $state<CurrentUserResponse>();
+  let failure = $state<SafeApiFailure>();
+  let logoutFailure = $state<SafeApiFailure>();
   let logoutState = $state<'idle' | 'pending' | 'already_inactive'>('idle');
 
   async function loadIdentity() {
@@ -64,176 +75,113 @@
   <title>No organization access · Linex</title>
 </svelte:head>
 
-<section class="panel" aria-labelledby="access-heading">
+<section class="mx-auto w-full max-w-2xl" aria-labelledby="access-heading">
   {#if user}
-    <p class="eyebrow">Signed in as @{user.github_login}</p>
-    <h1 id="access-heading">You’re in. Your workspace isn’t—yet.</h1>
-    <p class="lede">
-      Your GitHub identity is authenticated, but you do not currently have access to a Linex
-      organization. Ask an organization Owner to add your existing Linex account using your exact
-      verified email.
-    </p>
+    <Card.Root>
+      <Card.Header>
+        <Card.Action>
+          <Badge variant="secondary">Signed in as @{user.github_login}</Badge>
+        </Card.Action>
+        <Building2Icon class="text-muted-foreground size-8" aria-hidden="true" />
+        <Card.Title>
+          <h1 id="access-heading" class="text-3xl tracking-tight">
+            You’re in. Your workspace isn’t—yet.
+          </h1>
+        </Card.Title>
+        <Card.Description class="max-w-prose text-base leading-7">
+          Your GitHub identity is authenticated, but you do not currently have access to a Linex
+          organization. Ask an organization Owner to add your existing Linex account using your
+          exact verified email.
+        </Card.Description>
+      </Card.Header>
+      <Card.Content class="grid gap-5">
+        {#if user.verified_email_status === 'missing'}
+          <Alert.Root>
+            <MailWarningIcon aria-hidden="true" />
+            <Alert.Title><h2>No verified GitHub email found</h2></Alert.Title>
+            <Alert.Description>
+              You can remain signed in, but membership admission cannot use this account until
+              GitHub reports a verified email.
+            </Alert.Description>
+          </Alert.Root>
+        {/if}
 
-    {#if user.verified_email_status === 'missing'}
-      <aside class="email-warning" aria-labelledby="email-warning-heading">
-        <h2 id="email-warning-heading">No verified GitHub email found</h2>
-        <p>
-          You can remain signed in, but organization invitations and future Plane identity matching
-          cannot use this account until GitHub reports a verified email.
-        </p>
-      </aside>
-    {/if}
+        <Item.Group>
+          <Item.Root size="sm" role="listitem">
+            <Item.Content>
+              <Item.Title>Identity</Item.Title>
+              <Item.Description>{user.display_name ?? `@${user.github_login}`}</Item.Description>
+            </Item.Content>
+          </Item.Root>
+          <Item.Root size="sm" role="listitem">
+            <Item.Content>
+              <Item.Title>Organization access</Item.Title>
+            </Item.Content>
+            <Item.Actions><Badge variant="outline">None</Badge></Item.Actions>
+          </Item.Root>
+          <Item.Root size="sm" role="listitem">
+            <Item.Content>
+              <Item.Title>Invitation eligible</Item.Title>
+            </Item.Content>
+            <Item.Actions>
+              <Badge variant={user.invitation_eligible ? 'secondary' : 'outline'}>
+                {user.invitation_eligible ? 'Yes' : 'No'}
+              </Badge>
+            </Item.Actions>
+          </Item.Root>
+        </Item.Group>
 
-    <dl>
-      <div>
-        <dt>Identity</dt>
-        <dd>{user.display_name ?? `@${user.github_login}`}</dd>
-      </div>
-      <div>
-        <dt>Organization access</dt>
-        <dd>None</dd>
-      </div>
-      <div>
-        <dt>Invitation eligible</dt>
-        <dd>{user.invitation_eligible ? 'Yes' : 'No'}</dd>
-      </div>
-    </dl>
+        {#if user.platform_administrator}
+          <Button href={resolve('/admin/organizations')} variant="outline" class="w-full sm:w-fit">
+            <ShieldCheckIcon data-icon="inline-start" aria-hidden="true" />
+            Open platform organization administration
+          </Button>
+        {/if}
 
-    {#if user.platform_administrator}
-      <a class="admin-action" href={resolve('/admin/organizations')}
-        >Open platform organization administration</a
-      >
-    {/if}
-
-    <button
-      class="secondary-action"
-      type="button"
-      disabled={logoutState === 'pending'}
-      aria-busy={logoutState === 'pending'}
-      onclick={signOut}
-    >
-      {logoutState === 'pending' ? 'Signing out…' : 'Sign out'}
-    </button>
-    <div aria-live="polite" aria-atomic="true">
-      {#if logoutState === 'already_inactive'}
-        <p class="logout-status">
-          This session is already signed out. <a href={resolve('/login')}>Return to sign in</a>.
-        </p>
-      {:else if logoutFailure}
-        <p class="status-card" role="alert">
-          {logoutFailure.message}
-          {#if logoutFailure.requestId}
-            <span class="request-id">Request ID: {logoutFailure.requestId}</span>
+        <ApiFeedback failure={logoutFailure} />
+        {#if logoutState === 'already_inactive'}
+          <Alert.Root>
+            <Alert.Title>Session already signed out</Alert.Title>
+            <Alert.Description>
+              <Button href={resolve('/login')} variant="link" class="h-auto p-0">
+                Return to sign in
+              </Button>
+            </Alert.Description>
+          </Alert.Root>
+        {:else if logoutState === 'pending'}
+          <Alert.Root role="status">
+            <Spinner aria-hidden="true" />
+            <Alert.Title>Signing out</Alert.Title>
+            <Alert.Description>Waiting for Linex to commit sign-out…</Alert.Description>
+          </Alert.Root>
+        {/if}
+      </Card.Content>
+      <Card.Footer>
+        <Button
+          variant="outline"
+          type="button"
+          disabled={logoutState === 'pending'}
+          aria-busy={logoutState === 'pending'}
+          onclick={signOut}
+        >
+          {#if logoutState === 'pending'}
+            <Spinner data-icon="inline-start" aria-hidden="true" />
+            Signing out…
+          {:else}
+            Sign out
           {/if}
-        </p>
-      {:else if logoutState === 'pending'}
-        <p class="logout-status">Waiting for Linex to commit sign-out…</p>
-      {/if}
-    </div>
+        </Button>
+      </Card.Footer>
+    </Card.Root>
   {:else if failure}
-    <p class="eyebrow">Linex identity</p>
-    <h1 id="access-heading">We couldn’t load your access.</h1>
-    <p class="status-card" role="alert">
-      {failure.message}
-      {#if failure.requestId}
-        <span class="request-id">Request ID: {failure.requestId}</span>
-      {/if}
-    </p>
+    <Card.Root>
+      <Card.Header>
+        <Card.Title><h1 id="access-heading">We couldn’t load your access.</h1></Card.Title>
+      </Card.Header>
+      <Card.Content><ApiFeedback {failure} /></Card.Content>
+    </Card.Root>
   {:else}
-    <p class="eyebrow">Linex identity</p>
-    <h1 id="access-heading">Loading your access.</h1>
-    <p class="lede" aria-live="polite">Checking organization access…</p>
+    <h1 id="access-heading" class="sr-only">Loading your access</h1>
+    <LoadingCard label="Loading your access" />
   {/if}
 </section>
-
-<style>
-  .email-warning {
-    margin-top: 1.75rem;
-    padding: 1rem 1.1rem;
-    border: 1px solid #d5a434;
-    border-radius: 0.65rem;
-    background: #fff8df;
-  }
-
-  .email-warning h2 {
-    margin: 0;
-    font-size: 1rem;
-  }
-
-  .email-warning p {
-    margin: 0.45rem 0 0;
-    color: #5f512d;
-    line-height: 1.5;
-  }
-
-  dl {
-    display: grid;
-    gap: 0;
-    margin: 2rem 0 0;
-    border-top: 1px solid #dfe2dc;
-  }
-
-  dl div {
-    display: grid;
-    grid-template-columns: minmax(8rem, 1fr) 1fr;
-    gap: 1rem;
-    padding: 0.85rem 0;
-    border-bottom: 1px solid #dfe2dc;
-  }
-
-  dt {
-    color: #657169;
-  }
-
-  dd {
-    margin: 0;
-    font-weight: 700;
-  }
-
-  .secondary-action {
-    min-height: 2.75rem;
-    margin-top: 1.5rem;
-    padding: 0.65rem 1rem;
-    border: 1px solid #8d9891;
-    border-radius: 0.65rem;
-    color: #17221d;
-    background: #fff;
-    cursor: pointer;
-    font-weight: 700;
-  }
-
-  .admin-action {
-    display: inline-block;
-    margin-top: 1.5rem;
-    color: #0a694a;
-    font-weight: 750;
-  }
-
-  .secondary-action:hover:not(:disabled) {
-    border-color: #17221d;
-    background: #f1f4f1;
-  }
-
-  .secondary-action:disabled {
-    cursor: wait;
-    opacity: 0.65;
-  }
-
-  .logout-status {
-    margin: 1rem 0 0;
-    color: #526058;
-    line-height: 1.5;
-  }
-
-  .logout-status a {
-    color: #0a694a;
-    font-weight: 700;
-  }
-
-  @media (max-width: 30rem) {
-    dl div {
-      grid-template-columns: 1fr;
-      gap: 0.25rem;
-    }
-  }
-</style>

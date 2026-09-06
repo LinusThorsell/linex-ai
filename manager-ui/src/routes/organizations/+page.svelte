@@ -1,4 +1,8 @@
 <script lang="ts">
+  import Building2Icon from '@lucide/svelte/icons/building-2';
+  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+  import PlusIcon from '@lucide/svelte/icons/plus';
+  import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
@@ -8,6 +12,13 @@
     CurrentUserResponse,
   } from '$lib/api/generated/types.gen';
   import { loadCurrentOrganizations } from '$lib/api/organizations';
+  import ApiFeedback from '$lib/components/ApiFeedback.svelte';
+  import LoadingCard from '$lib/components/LoadingCard.svelte';
+  import { Badge } from '$lib/components/ui/badge';
+  import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import * as Empty from '$lib/components/ui/empty';
+  import { Spinner } from '$lib/components/ui/spinner';
 
   let user = $state<CurrentUserResponse>();
   let organizations = $state<CurrentOrganizationResponse[]>([]);
@@ -63,161 +74,105 @@
   <title>Your organizations · Linex</title>
 </svelte:head>
 
-<section class="workspace" aria-labelledby="organizations-heading">
-  <header class="workspace-heading">
-    <div>
-      <p class="eyebrow">Linex workspace</p>
-      <h1 id="organizations-heading">Your organizations</h1>
+<section class="grid w-full gap-6" aria-labelledby="organizations-heading">
+  <header class="flex flex-col justify-between gap-4 border-b pb-6 sm:flex-row sm:items-end">
+    <div class="grid gap-2">
+      <Badge variant="secondary" class="w-fit">Linex workspace</Badge>
+      <h1 id="organizations-heading" class="text-3xl font-semibold tracking-tight sm:text-4xl">
+        Your organizations
+      </h1>
       {#if user}
-        <p class="lede">Signed in as @{user.github_login}. Choose the organization to work in.</p>
+        <p class="text-muted-foreground">
+          Signed in as @{user.github_login}. Choose the organization to work in.
+        </p>
       {/if}
     </div>
     {#if user?.platform_administrator}
-      <a class="admin-link" href={resolve('/admin/organizations')}>Platform administration</a>
+      <Button href={resolve('/admin/organizations')} variant="outline">
+        <ShieldCheckIcon data-icon="inline-start" aria-hidden="true" />
+        Platform administration
+      </Button>
     {/if}
   </header>
 
-  {#if failure}
-    <p class="status-card" role="alert">
-      {failure.message}
-      {#if failure.requestId}
-        <span class="request-id">Request ID: {failure.requestId}</span>
-      {/if}
-    </p>
-  {/if}
+  <ApiFeedback {failure} />
 
   {#if loading}
-    <p class="loading" aria-live="polite">Loading organizations…</p>
-  {:else if organizations.length === 0}
-    <div class="empty-state">
-      <h2>No organization access yet</h2>
-      <p>An Owner can add this existing Linex account using your exact verified email.</p>
-      {#if user?.platform_administrator}
-        <a href={resolve('/admin/organizations')}>Create an organization</a>
-      {/if}
+    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <LoadingCard label="Loading organizations" />
+      <LoadingCard label="Loading organizations" />
     </div>
+  {:else if organizations.length === 0}
+    <Card.Root>
+      <Card.Content>
+        <Empty.Root>
+          <Empty.Header>
+            <Empty.Media variant="icon"><Building2Icon aria-hidden="true" /></Empty.Media>
+            <Empty.Title><h2>No organization access yet</h2></Empty.Title>
+            <Empty.Description>
+              An Owner can add this existing Linex account using your exact verified email.
+            </Empty.Description>
+          </Empty.Header>
+          {#if user?.platform_administrator}
+            <Empty.Content>
+              <Button href={resolve('/admin/organizations')}>
+                <PlusIcon data-icon="inline-start" aria-hidden="true" />
+                Create an organization
+              </Button>
+            </Empty.Content>
+          {/if}
+        </Empty.Root>
+      </Card.Content>
+    </Card.Root>
   {:else}
-    <ul class="organization-grid">
+    <ul class="grid list-none gap-4 p-0 sm:grid-cols-2 lg:grid-cols-3">
       {#each organizations as organization (organization.id)}
         <li>
-          <a
-            href={resolve('/organizations/[organization_id]', {
-              organization_id: organization.id,
-            })}
-          >
-            <span class="organization-name">{organization.display_name}</span>
-            <span class="organization-meta">
-              {organization.role === 'owner' ? 'Owner' : 'Member'} ·
-              {organization.state === 'suspended' ? 'Suspended' : 'Active'}
-            </span>
-          </a>
+          <Card.Root class="hover:border-foreground/20 h-full transition-colors">
+            <Card.Header>
+              <Card.Action>
+                <Badge variant={organization.state === 'suspended' ? 'destructive' : 'secondary'}>
+                  {organization.state === 'suspended' ? 'Suspended' : 'Active'}
+                </Badge>
+              </Card.Action>
+              <Card.Title><h2>{organization.display_name}</h2></Card.Title>
+              <Card.Description>
+                {organization.role === 'owner' ? 'Organization Owner' : 'Organization Member'}
+              </Card.Description>
+            </Card.Header>
+            <Card.Footer>
+              <Button
+                href={resolve('/organizations/[organization_id]', {
+                  organization_id: organization.id,
+                })}
+                variant="outline"
+                class="w-full"
+                aria-label={`Open ${organization.display_name}`}
+              >
+                Open organization
+                <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
+              </Button>
+            </Card.Footer>
+          </Card.Root>
         </li>
       {/each}
     </ul>
     {#if nextCursor}
-      <button
-        class="secondary-action"
+      <Button
+        variant="outline"
+        class="w-fit"
         type="button"
         disabled={loadingMore}
         aria-busy={loadingMore}
         onclick={loadMore}
       >
-        {loadingMore ? 'Loading…' : 'Load more organizations'}
-      </button>
+        {#if loadingMore}
+          <Spinner data-icon="inline-start" aria-hidden="true" />
+          Loading…
+        {:else}
+          Load more organizations
+        {/if}
+      </Button>
     {/if}
   {/if}
 </section>
-
-<style>
-  .workspace {
-    width: 100%;
-  }
-
-  .workspace-heading {
-    display: flex;
-    align-items: end;
-    justify-content: space-between;
-    gap: 2rem;
-    padding-bottom: 1.5rem;
-    border-bottom: 1px solid #d8dad2;
-  }
-
-  h1 {
-    max-width: none;
-    font-size: clamp(2.4rem, 7vw, 4.5rem);
-  }
-
-  .admin-link,
-  .empty-state a {
-    color: #0a694a;
-    font-weight: 750;
-  }
-
-  .organization-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
-    gap: 1rem;
-    margin: 2rem 0 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .organization-grid a {
-    display: grid;
-    min-height: 9rem;
-    align-content: space-between;
-    padding: 1.25rem;
-    border: 1px solid #d4d9d4;
-    border-radius: 0.85rem;
-    color: #17221d;
-    background: rgb(255 255 252 / 88%);
-    text-decoration: none;
-  }
-
-  .organization-grid a:hover {
-    border-color: #79a391;
-    box-shadow: 0 0.6rem 1.8rem rgb(36 50 42 / 8%);
-  }
-
-  .organization-name {
-    font-family: Georgia, 'Times New Roman', serif;
-    font-size: 1.6rem;
-  }
-
-  .organization-meta,
-  .loading,
-  .empty-state p {
-    color: #5d6962;
-  }
-
-  .empty-state {
-    margin-top: 2rem;
-    padding: 1.5rem;
-    border: 1px dashed #aeb8b0;
-    border-radius: 0.75rem;
-  }
-
-  .empty-state h2 {
-    margin: 0;
-  }
-
-  .secondary-action {
-    min-height: 2.75rem;
-    margin-top: 1.5rem;
-    padding: 0.65rem 1rem;
-    border: 1px solid #8d9891;
-    border-radius: 0.65rem;
-    color: #17221d;
-    background: #fff;
-    cursor: pointer;
-    font-weight: 700;
-  }
-
-  @media (max-width: 42rem) {
-    .workspace-heading {
-      align-items: start;
-      flex-direction: column;
-      gap: 1rem;
-    }
-  }
-</style>

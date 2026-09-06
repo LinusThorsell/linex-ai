@@ -166,6 +166,18 @@ Traefik may duplicate/normalize the exact approved HSTS value at a future
 production TLS edge, but it must not broaden CSP, HSTS domain scope, or cache
 policy. Forwarded scheme and TLS trust remain governed by ADR-0005.
 
+## Manager UI component and asset policy
+
+ADR-0013 applies official shadcn-svelte registry components to every Manager UI
+route. Tailwind CSS is compiled into fingerprinted application assets; Inter
+font files and Lucide icons are bundled from exact-pinned packages. Production
+does not fetch a component registry, font CDN, icon CDN, or runtime stylesheet,
+so the existing `style-src 'self'` and `font-src 'self'` policy remains intact.
+Native shadcn select compositions provide organization and role selection
+without overlay-positioning style injection. Repository checks reject authored
+route-local style blocks and raw button/input/select/textarea controls, and the
+built-server test remains authoritative for emitted CSP and local asset paths.
+
 ## M2.3 behavior and later extension rules
 
 - M2.3 user suspension updates user state, calls the transaction-compatible

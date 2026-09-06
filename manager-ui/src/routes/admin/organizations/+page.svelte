@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Building2Icon from '@lucide/svelte/icons/building-2';
+  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+  import PlusIcon from '@lucide/svelte/icons/plus';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
@@ -9,6 +12,17 @@
     loadAdminOrganizations,
     newIdempotencyKey,
   } from '$lib/api/organizations';
+  import AdminContextBanner from '$lib/components/AdminContextBanner.svelte';
+  import ApiFeedback from '$lib/components/ApiFeedback.svelte';
+  import LoadingCard from '$lib/components/LoadingCard.svelte';
+  import { Badge } from '$lib/components/ui/badge';
+  import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import * as Empty from '$lib/components/ui/empty';
+  import * as Field from '$lib/components/ui/field';
+  import { Input } from '$lib/components/ui/input';
+  import * as Item from '$lib/components/ui/item';
+  import { Spinner } from '$lib/components/ui/spinner';
 
   let organizations = $state<OrganizationResponse[]>([]);
   let nextCursor = $state<string>();
@@ -98,244 +112,133 @@
   <title>Platform organizations · Linex</title>
 </svelte:head>
 
-<section class="workspace" aria-labelledby="admin-organizations-heading">
-  <aside class="admin-banner" aria-label="Platform administrator context">
-    Platform Administrator · Authority is derived from your current numeric GitHub ID on every
-    request.
-  </aside>
-  <nav aria-label="Workspace navigation">
-    <a href={resolve('/organizations')}>Your organizations</a>
-  </nav>
-  <header>
-    <p class="eyebrow">Platform administration</p>
-    <h1 id="admin-organizations-heading">Organizations</h1>
-    <p class="lede">Cross-tenant reads and changes create durable audit events.</p>
+<section class="grid w-full gap-6" aria-labelledby="admin-organizations-heading">
+  <AdminContextBanner
+    description="Authority is derived from your current numeric GitHub ID on every request."
+  />
+
+  <header class="grid gap-2 border-b pb-6">
+    <Badge variant="secondary" class="w-fit">Platform administration</Badge>
+    <h1 id="admin-organizations-heading" class="text-3xl font-semibold tracking-tight sm:text-4xl">
+      Organizations
+    </h1>
+    <p class="text-muted-foreground">Cross-tenant reads and changes create durable audit events.</p>
   </header>
 
-  <div aria-live="polite" aria-atomic="true">
-    {#if failure}
-      <p class="status-card" role="alert">
-        {failure.message}
-        {#if failure.requestId}
-          <span class="request-id">Request ID: {failure.requestId}</span>
-        {/if}
-      </p>
-    {:else if success}
-      <p class="success-card">{success}</p>
-    {/if}
-  </div>
+  <ApiFeedback {failure} {success} />
 
-  <form class="creation-card" onsubmit={createNewOrganization}>
-    <div>
-      <p class="eyebrow">Atomic setup</p>
-      <h2>Create organization</h2>
-      <p>The organization and its first Owner commit together.</p>
-    </div>
-    <label for="new-organization-name">Display name</label>
-    <input
-      id="new-organization-name"
-      name="display_name"
-      required
-      maxlength="120"
-      bind:value={displayName}
-      oninput={() => (createKey = undefined)}
-    />
-    <label for="first-owner-email">First Owner’s exact verified email</label>
-    <input
-      id="first-owner-email"
-      name="first_owner_email"
-      type="email"
-      required
-      maxlength="320"
-      autocomplete="off"
-      spellcheck="false"
-      bind:value={firstOwnerEmail}
-      oninput={() => (createKey = undefined)}
-    />
-    <button type="submit" disabled={pending} aria-busy={pending}>
-      {pending ? 'Creating…' : 'Create organization'}
-    </button>
+  <form onsubmit={createNewOrganization}>
+    <Card.Root>
+      <Card.Header>
+        <Card.Action><Badge variant="outline">Atomic setup</Badge></Card.Action>
+        <Card.Title><h2>Create organization</h2></Card.Title>
+        <Card.Description>The organization and its first Owner commit together.</Card.Description>
+      </Card.Header>
+      <Card.Content>
+        <Field.Group class="grid gap-5 md:grid-cols-2">
+          <Field.Field>
+            <Field.Label for="new-organization-name">Display name</Field.Label>
+            <Input
+              id="new-organization-name"
+              name="display_name"
+              required
+              maxlength={120}
+              bind:value={displayName}
+              oninput={() => (createKey = undefined)}
+            />
+            <Field.Description>1–120 UTF-8 bytes after normalization.</Field.Description>
+          </Field.Field>
+          <Field.Field>
+            <Field.Label for="first-owner-email">First Owner’s exact verified email</Field.Label>
+            <Input
+              id="first-owner-email"
+              name="first_owner_email"
+              type="email"
+              required
+              maxlength={320}
+              autocomplete="off"
+              spellcheck="false"
+              bind:value={firstOwnerEmail}
+              oninput={() => (createKey = undefined)}
+            />
+            <Field.Description>No directory search or candidate results.</Field.Description>
+          </Field.Field>
+        </Field.Group>
+      </Card.Content>
+      <Card.Footer>
+        <Button type="submit" disabled={pending} aria-busy={pending}>
+          {#if pending}
+            <Spinner data-icon="inline-start" aria-hidden="true" />
+            Creating…
+          {:else}
+            <PlusIcon data-icon="inline-start" aria-hidden="true" />
+            Create organization
+          {/if}
+        </Button>
+      </Card.Footer>
+    </Card.Root>
   </form>
 
-  <section class="organization-section" aria-labelledby="all-organizations-heading">
-    <div class="section-heading">
-      <h2 id="all-organizations-heading">All organizations</h2>
-      <span>{organizations.length} loaded</span>
-    </div>
-    {#if loading}
-      <p aria-live="polite">Loading organizations…</p>
-    {:else if organizations.length === 0}
-      <p>No organizations exist yet.</p>
-    {:else}
-      <ul>
-        {#each organizations as organization (organization.id)}
-          <li>
-            <div>
-              <strong>{organization.display_name}</strong>
-              <span
-                >{organization.state === 'suspended' ? 'Suspended' : 'Active'} · revision {organization.revision}</span
-              >
-            </div>
-            <a
-              href={resolve('/admin/organizations/[organization_id]', {
-                organization_id: organization.id,
-              })}>Administer</a
+  <Card.Root aria-labelledby="all-organizations-heading">
+    <Card.Header>
+      <Card.Action><Badge variant="outline">{organizations.length} loaded</Badge></Card.Action>
+      <Card.Title><h2 id="all-organizations-heading">All organizations</h2></Card.Title>
+      <Card.Description>Open a scoped, audited administrative context.</Card.Description>
+    </Card.Header>
+    <Card.Content>
+      {#if loading}
+        <LoadingCard label="Loading platform organizations" />
+      {:else if organizations.length === 0}
+        <Empty.Root>
+          <Empty.Header>
+            <Empty.Media variant="icon"><Building2Icon aria-hidden="true" /></Empty.Media>
+            <Empty.Title><h3>No organizations exist yet</h3></Empty.Title>
+            <Empty.Description
+              >Use the form above to create the first organization.</Empty.Description
             >
-          </li>
-        {/each}
-      </ul>
-      {#if nextCursor}
-        <button class="secondary-action" type="button" disabled={pending} onclick={loadMore}>
-          {pending ? 'Loading…' : 'Load more organizations'}
-        </button>
+          </Empty.Header>
+        </Empty.Root>
+      {:else}
+        <Item.Group>
+          {#each organizations as organization (organization.id)}
+            <Item.Root variant="outline" role="listitem">
+              <Item.Media variant="icon"><Building2Icon aria-hidden="true" /></Item.Media>
+              <Item.Content>
+                <Item.Title>{organization.display_name}</Item.Title>
+                <Item.Description>Revision {organization.revision}</Item.Description>
+              </Item.Content>
+              <Item.Actions>
+                <div class="flex flex-wrap items-center justify-end gap-2">
+                  <Badge variant={organization.state === 'suspended' ? 'destructive' : 'secondary'}>
+                    {organization.state === 'suspended' ? 'Suspended' : 'Active'}
+                  </Badge>
+                  <Button
+                    href={resolve('/admin/organizations/[organization_id]', {
+                      organization_id: organization.id,
+                    })}
+                    variant="outline"
+                  >
+                    Administer
+                    <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
+                  </Button>
+                </div>
+              </Item.Actions>
+            </Item.Root>
+          {/each}
+        </Item.Group>
       {/if}
+    </Card.Content>
+    {#if nextCursor}
+      <Card.Footer>
+        <Button variant="outline" type="button" disabled={pending} onclick={loadMore}>
+          {#if pending}
+            <Spinner data-icon="inline-start" aria-hidden="true" />
+            Loading…
+          {:else}
+            Load more organizations
+          {/if}
+        </Button>
+      </Card.Footer>
     {/if}
-  </section>
+  </Card.Root>
 </section>
-
-<style>
-  .workspace {
-    width: 100%;
-  }
-
-  .admin-banner {
-    margin-bottom: 1rem;
-    padding: 0.8rem 1rem;
-    border: 1px solid #9c7d23;
-    border-radius: 0.55rem;
-    color: #54420c;
-    background: #fff3c4;
-    font-weight: 700;
-  }
-
-  nav {
-    margin-bottom: 2rem;
-  }
-
-  nav a,
-  li a {
-    color: #0a694a;
-    font-weight: 750;
-  }
-
-  h1 {
-    max-width: none;
-  }
-
-  h2 {
-    margin: 0;
-    font-family: Georgia, 'Times New Roman', serif;
-    font-size: 1.55rem;
-  }
-
-  .success-card {
-    padding: 0.9rem 1rem;
-    border-left: 4px solid #0c7a55;
-    color: #14573f;
-    background: #e6f6ed;
-  }
-
-  .creation-card {
-    display: grid;
-    grid-template-columns: minmax(12rem, 1fr) minmax(12rem, 1fr) minmax(15rem, 1.2fr) auto;
-    align-items: end;
-    gap: 0.75rem;
-    margin-top: 2rem;
-    padding: 1.25rem;
-    border: 1px solid #d4d9d4;
-    border-radius: 0.8rem;
-    background: rgb(255 255 252 / 88%);
-  }
-
-  .creation-card > div p:last-child {
-    margin-bottom: 0;
-    color: #5d6962;
-  }
-
-  label {
-    display: grid;
-    gap: 0.35rem;
-    font-weight: 700;
-  }
-
-  input,
-  button {
-    min-height: 2.75rem;
-    padding: 0.6rem 0.75rem;
-    border: 1px solid #aeb8b0;
-    border-radius: 0.55rem;
-    font: inherit;
-  }
-
-  input {
-    color: #17221d;
-    background: #fff;
-  }
-
-  button {
-    color: #fff;
-    background: #17221d;
-    cursor: pointer;
-    font-weight: 700;
-  }
-
-  button:disabled {
-    cursor: wait;
-    opacity: 0.6;
-  }
-
-  .organization-section {
-    margin-top: 2rem;
-    padding: 1.25rem;
-    border: 1px solid #d4d9d4;
-    border-radius: 0.8rem;
-    background: rgb(255 255 252 / 88%);
-  }
-
-  .section-heading,
-  li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-  }
-
-  .section-heading span,
-  li span {
-    color: #5d6962;
-  }
-
-  ul {
-    margin: 1rem 0 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    padding: 1rem 0;
-    border-top: 1px solid #e0e3dd;
-  }
-
-  li div {
-    display: grid;
-    gap: 0.25rem;
-  }
-
-  .secondary-action {
-    margin-top: 1rem;
-    color: #17221d;
-    background: #f7f8f5;
-  }
-
-  @media (max-width: 64rem) {
-    .creation-card {
-      grid-template-columns: 1fr 1fr;
-    }
-  }
-
-  @media (max-width: 40rem) {
-    .creation-card {
-      grid-template-columns: 1fr;
-    }
-  }
-</style>

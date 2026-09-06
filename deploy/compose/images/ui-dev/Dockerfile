@@ -9,6 +9,8 @@ RUN corepack install --global "pnpm@11.25.0+sha512.5cde925b4f075f725eb71fbae18a4
     && mkdir -p /opt/linex/root-node-modules /opt/linex/ui-node-modules \
     && cp -a /workspace/node_modules/. /opt/linex/root-node-modules/ \
     && cp -a /workspace/manager-ui/node_modules/. /opt/linex/ui-node-modules/ \
+    && sha256sum package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc manager-ui/package.json \
+        > /opt/linex/ui-dependencies.sha256 \
     && chmod -R a+rwX /workspace/node_modules /workspace/manager-ui/node_modules /workspace/manager-ui/.svelte-kit /opt/linex
 
 COPY deploy/compose/images/ui-dev/entrypoint.sh /usr/local/bin/linex-ui-dev

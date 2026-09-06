@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -79,11 +79,13 @@ const required = [
   'docs/adr/0007-local-s3-development-service.md',
   'docs/adr/0011-m2-2-independent-review-remediation.md',
   'docs/adr/0012-m2-3-organization-membership-administration.md',
+  'docs/adr/0013-manager-ui-shadcn-svelte-design-system.md',
   'tests/integration/postgres.mjs',
   'tests/compose/harness.mjs',
   'tests/compose/failure-contract.mjs',
   'tests/e2e/local-stack.mjs',
   'manager-ui/package.json',
+  'manager-ui/components.json',
   'manager-ui/openapi-ts.config.mjs',
   'manager-ui/playwright.config.ts',
   'manager-ui/svelte.config.js',
@@ -99,6 +101,11 @@ const required = [
   'manager-ui/src/lib/api/generated/index.ts',
   'manager-ui/src/lib/components/OrganizationSwitcher.svelte',
   'manager-ui/src/lib/components/SessionSignOut.svelte',
+  'manager-ui/src/lib/components/AdminContextBanner.svelte',
+  'manager-ui/src/lib/components/ApiFeedback.svelte',
+  'manager-ui/src/lib/components/LoadingCard.svelte',
+  'manager-ui/src/lib/utils.ts',
+  'manager-ui/src/routes/layout.css',
   'manager-ui/src/routes/admin/organizations/+page.svelte',
   'manager-ui/src/routes/admin/organizations/[organization_id]/+page.svelte',
   'manager-ui/src/routes/organizations/+page.svelte',
@@ -163,6 +170,56 @@ const forbiddenDatabasePackages = new Set([
 for (const section of ['dependencies', 'devDependencies', 'optionalDependencies']) {
   for (const name of Object.keys(uiPackage[section] ?? {})) {
     assert(!forbiddenDatabasePackages.has(name), `UI must not depend on database package ${name}`);
+  }
+}
+
+const shadcnConfig = JSON.parse(readFileSync(`${root}/manager-ui/components.json`, 'utf8'));
+assert(shadcnConfig.style === 'nova', 'Manager UI must use the approved shadcn-svelte style');
+assert(
+  shadcnConfig.tailwind?.css === 'src/routes/layout.css',
+  'shadcn-svelte must use the Manager UI root stylesheet',
+);
+assert(
+  shadcnConfig.aliases?.ui === '$lib/components/ui',
+  'shadcn-svelte UI components must stay under the controlled $lib alias',
+);
+assert(shadcnConfig.iconLibrary === 'lucide', 'Manager UI must use the approved Lucide icon set');
+
+const viteConfig = readFileSync(`${root}/manager-ui/vite.config.ts`, 'utf8');
+assert(viteConfig.includes("from '@tailwindcss/vite'"), 'Manager UI lacks Tailwind Vite support');
+assert(
+  viteConfig.includes('tailwindcss()'),
+  'Manager UI does not install the Tailwind Vite plugin',
+);
+const uiStyles = readFileSync(`${root}/manager-ui/src/routes/layout.css`, 'utf8');
+for (const requiredImport of [
+  "@import 'tailwindcss'",
+  "@import 'shadcn-svelte/tailwind.css'",
+  "@import '@fontsource-variable/inter'",
+]) {
+  assert(uiStyles.includes(requiredImport), `Manager UI stylesheet lacks ${requiredImport}`);
+}
+
+function nestedFiles(directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = `${directory}/${entry.name}`;
+    return entry.isDirectory() ? nestedFiles(path) : [path];
+  });
+}
+
+const authoredUiFiles = [
+  ...nestedFiles(`${root}/manager-ui/src/routes`),
+  ...nestedFiles(`${root}/manager-ui/src/lib/components`),
+].filter((path) => path.endsWith('.svelte') && !path.includes('/components/ui/'));
+for (const path of authoredUiFiles) {
+  const source = readFileSync(path, 'utf8');
+  const relativePath = path.slice(root.length + 1);
+  assert(!/<style(?:\s|>)/.test(source), `${relativePath} must use the shared design system`);
+  for (const element of ['button', 'input', 'select', 'textarea', 'table']) {
+    assert(
+      !new RegExp(`<${element}(?:\\s|>)`).test(source),
+      `${relativePath} contains a handwritten <${element}> instead of a shadcn-svelte primitive`,
+    );
   }
 }
 

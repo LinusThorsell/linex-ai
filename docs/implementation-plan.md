@@ -207,8 +207,12 @@ The UI supplies no-access-to-administration navigation, organization listing
 and switching, an active/suspended landing shell, Owner member management,
 exact-email add forms without autocomplete, a platform list/create/detail
 flow, reason-gated audited administration, suspension/reactivation controls,
-and a persistent platform-context banner. Tenant-derived state is route-local
-and discarded on switch. Members see the explicit pre-M2.4 no-project state.
+and a persistent platform-context banner. ADR-0013 applies one official
+shadcn-svelte/Tailwind semantic design system to every Manager UI route,
+including M2.1/M2.2 authentication and no-access behavior; fonts and icons are
+bundled locally for the strict production CSP. Tenant-derived state is
+route-local and discarded on switch. Members see the explicit pre-M2.4
+no-project state.
 M2.3 deliberately adds no project capability, provider connection, deletion,
 purge product, worker/task/SSE/artifact behavior, audit export, invitation, or
 mutable administrator allowlist.
