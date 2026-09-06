@@ -47,6 +47,10 @@ function actionSteps(source) {
 
 export function validateWorkflowPolicy(source, name, policyPins = pins) {
   validateWorkflowSource(source, name);
+  const expectedNixPath = `nixpkgs=https://github.com/NixOS/nixpkgs/archive/${policyPins.nixpkgs.revision}.tar.gz`;
+  if (!source.includes(`  NIX_PATH: ${expectedNixPath}\n`)) {
+    throw new Error(`${name} must resolve the Nix build shell from the recorded Nixpkgs revision`);
+  }
   if (
     [...source.matchAll(/^permissions\s*:/gm)].length !== 1 ||
     !/^permissions:\n {2}contents: read\n(?:\n|$)/m.test(source)

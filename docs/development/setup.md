@@ -68,7 +68,7 @@ Stop without data loss using `make stop`. Read [the local stack guide](local-sta
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` separates attributable jobs for format/version checks, lint/repository policy, unit tests, generation drift/UI build, PostgreSQL integration, browser OAuth E2E, Compose success/failure smoke, dependency/licenses, and secret scanning. Every job enters the same immutable Nix shell and calls the documented Make targets with frozen Cargo/pnpm resolution; CI does not maintain a second toolchain. It deliberately uses no dependency cache or artifact transfer, trading repeated setup time for a smaller untrusted-PR state and poisoning surface.
+`.github/workflows/ci.yml` separates attributable jobs for format/version checks, lint/repository policy, unit tests, generation drift/UI build, PostgreSQL integration, browser OAuth E2E, Compose success/failure smoke, dependency/licenses, and secret scanning. Every job enters the same immutable Nix shell and calls the documented Make targets with frozen Cargo/pnpm resolution; CI does not maintain a second toolchain. The workflow's `NIX_PATH` points to the same recorded immutable Nixpkgs revision as `shell.nix`, so `nix-shell` resolves its build shell without an unpinned channel or host-Bash fallback. CI deliberately uses no dependency cache or artifact transfer, trading repeated setup time for a smaller untrusted-PR state and poisoning surface.
 
 The workflow is safe for fork pull requests: top-level permissions are only `contents: read`, job-level overrides are forbidden, checkout persistence is disabled, no job reads repository/provider secrets, `pull_request_target` is prohibited, and every nonlocal action must exactly match a reviewed source and commit in `tooling/pins.json`. Every job has a timeout, and concurrency cancels obsolete runs. It cannot publish/login to a registry, push commits, mutate a PR, or access production/provider credentials. Repository tests reject dot/bracket secret access, unrecorded full-SHA actions, persisted checkout credentials, and permission regressions. The Compose job uses only generated synthetic values and unique project resources.
 
@@ -90,7 +90,7 @@ Run the self-contained database suite with:
 make test-integration
 ```
 
-It pulls the digest-pinned PostgreSQL 18.6 image, generates an ephemeral certificate chain and synthetic credentials, invokes `make migrate`, runs the ignored Rust database contract, then removes only its uniquely named container, network, and temporary files. Docker unavailability, PostgreSQL startup failure, cleanup failure, or zero database cases is an error rather than a skip.
+It performs a bounded locked Manager build before starting its service-liveness deadline, pulls the digest-pinned PostgreSQL 18.6 image, generates an ephemeral certificate chain and synthetic credentials, invokes `make migrate`, runs the ignored Rust database contract, then removes only its uniquely named container, network, and temporary files. A real Manager startup failure includes bounded output only after credential-canary checks. Docker unavailability, PostgreSQL startup failure, cleanup failure, or zero database cases is an error rather than a skip.
 
 Production and shared environments must be provisioned by an operator before running:
 

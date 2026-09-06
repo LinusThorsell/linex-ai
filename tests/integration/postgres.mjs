@@ -41,6 +41,13 @@ function assertNoCanary(output, context) {
   }
 }
 
+function failWithServeOutput(message, output) {
+  const combined = output.join('');
+  assertNoCanary(combined, 'Manager serve output');
+  const detail = cleanOutput(combined).trim().slice(-4000);
+  fail(detail ? `${message}: ${detail}` : message);
+}
+
 function run(program, args, options = {}) {
   const result = spawnSync(program, args, {
     cwd: root,
@@ -300,9 +307,15 @@ async function waitForPostgres() {
   fail('PostgreSQL did not become ready within 60 seconds');
 }
 
-async function waitForHttp(port) {
+async function waitForHttp(port, process, output) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
+    if (process.exitCode !== null) {
+      const outcome = process.signalCode
+        ? `signal ${process.signalCode}`
+        : `exit ${process.exitCode}`;
+      failWithServeOutput(`Manager stopped during startup with ${outcome}`, output);
+    }
     try {
       const live = await fetch(`http://127.0.0.1:${port}/health/live`);
       if (live.status === 200) return;
@@ -311,7 +324,10 @@ async function waitForHttp(port) {
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  fail('Manager did not become live within 30 seconds');
+  failWithServeOutput(
+    'Manager did not become live within 30 seconds after its build completed',
+    output,
+  );
 }
 
 async function stopServe() {
@@ -362,6 +378,10 @@ async function main() {
   if (!image || !/@sha256:[0-9a-f]{64}$/.test(image)) {
     fail('the PostgreSQL integration image must be pinned by digest');
   }
+  // A cold CI job has fetched Cargo sources but has not compiled the Manager.
+  // Keep compilation outside the service-start deadline so that the liveness
+  // contract measures process startup rather than runner build performance.
+  run('cargo', ['build', '--locked', '-p', 'linex-manager'], { timeout: 300_000 });
   const certificates = generateCertificates();
   const envFile = join(temporary, 'postgres.env');
   writeFileSync(envFile, `POSTGRES_PASSWORD=${adminPassword}\nPGDATA=/var/lib/postgresql/data\n`);
@@ -451,7 +471,7 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   // and must leave both the schema and migration history absent.
   const managerPort = await freePort();
   const serveOutput = [];
-  serving = spawn('cargo', ['run', '--quiet', '-p', 'linex-manager', '--', 'serve'], {
+  serving = spawn('cargo', ['run', '--quiet', '--locked', '-p', 'linex-manager', '--', 'serve'], {
     cwd: root,
     env: {
       ...process.env,
@@ -464,7 +484,7 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   });
   serving.stdout.on('data', (chunk) => serveOutput.push(chunk.toString()));
   serving.stderr.on('data', (chunk) => serveOutput.push(chunk.toString()));
-  await waitForHttp(managerPort);
+  await waitForHttp(managerPort, serving, serveOutput);
   const live = await fetch(`http://127.0.0.1:${managerPort}/health/live`);
   const ready = await fetch(`http://127.0.0.1:${managerPort}/health/ready`);
   if (live.status !== 200 || ready.status !== 503) {
