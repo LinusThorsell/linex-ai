@@ -1,6 +1,6 @@
 # Development setup
 
-M1.5 completes the foundation milestone with a hardened local Compose stack and fork-safe CI around PostgreSQL persistence, explicit migration, fail-closed RLS, readiness, and generated API contracts. M2.1 adds GitHub OAuth identity, a deliberately minimal final-format server-side session, login/no-access UI, a behavioral provider fake, and a pinned browser test. Production S3 access, the full session lifecycle, business repositories, workers, and later product UI remain in their owning packages.
+M1.5 completes the foundation milestone with a hardened local Compose stack and fork-safe CI around PostgreSQL persistence, explicit migration, fail-closed RLS, readiness, and generated API contracts. M2.1 adds GitHub OAuth identity and the final opaque session format. M2.2 completes its server-side renewal, rotation/invalidation, synchronizer-CSRF, logout UI, and browser-header lifecycle. Production S3 access, tenant membership/authorization, business repositories, workers, and later product UI remain in their owning packages.
 
 ## Supported hosts
 
@@ -47,7 +47,7 @@ make test
 | `make reset-local`           | After an exact interactive or environment confirmation, remove only `linex-dev` resources/data and generated local credentials.       |
 | `make compose-smoke`         | Run the isolated migration, health, HMR, private S3, fake, proxy, OAuth availability, lifecycle, leak, and cleanup contract.          |
 | `make compose-smoke-failure` | Inject a bounded canary-file failure and prove safe diagnostics plus exact cleanup.                                                   |
-| `make test-e2e`              | Run the real cross-origin fake GitHub OAuth browser path, session completion, no-access UI, and accessibility checks.                 |
+| `make test-e2e`              | Generate fresh SvelteKit metadata, then run the real cross-origin OAuth/session/logout, keyboard, and accessibility checks.           |
 | `make check-license`         | Verify PolyForm text/notices and all resolved Cargo and pnpm dependency licenses and provenance.                                      |
 | `make check-secrets`         | Scan Git history and the working tree with digest-pinned Gitleaks.                                                                    |
 | `make test`                  | Run every meaningful verification above, including PostgreSQL integration, Compose/E2E, policy, scans, and generation drift.          |
@@ -68,7 +68,7 @@ Stop without data loss using `make stop`. Read [the local stack guide](local-sta
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` separates attributable jobs for format/version checks, lint/repository policy, unit tests, generation drift/UI build, PostgreSQL integration, browser OAuth E2E, Compose success/failure smoke, dependency/licenses, and secret scanning. Every job enters the same immutable Nix shell and calls the documented Make targets with frozen Cargo/pnpm resolution; CI does not maintain a second toolchain. It deliberately uses no dependency cache or artifact transfer, trading repeated setup time for a smaller untrusted-PR state and poisoning surface.
+`.github/workflows/ci.yml` separates attributable jobs for format/version checks, lint/repository policy, unit tests, generation drift/UI build, PostgreSQL integration, browser OAuth E2E, Compose success/failure smoke, dependency/licenses, and secret scanning. Every job enters the same immutable Nix shell and calls the documented Make targets with frozen Cargo/pnpm resolution; CI does not maintain a second toolchain. The workflow's `NIX_PATH` points to the same recorded immutable Nixpkgs revision as `shell.nix`, so `nix-shell` resolves its build shell without an unpinned channel or host-Bash fallback. CI deliberately uses no dependency cache or artifact transfer, trading repeated setup time for a smaller untrusted-PR state and poisoning surface.
 
 The workflow is safe for fork pull requests: top-level permissions are only `contents: read`, job-level overrides are forbidden, checkout persistence is disabled, no job reads repository/provider secrets, `pull_request_target` is prohibited, and every nonlocal action must exactly match a reviewed source and commit in `tooling/pins.json`. Every job has a timeout, and concurrency cancels obsolete runs. It cannot publish/login to a registry, push commits, mutate a PR, or access production/provider credentials. Repository tests reject dot/bracket secret access, unrecorded full-SHA actions, persisted checkout credentials, and permission regressions. The Compose job uses only generated synthetic values and unique project resources.
 
@@ -90,7 +90,7 @@ Run the self-contained database suite with:
 make test-integration
 ```
 
-It pulls the digest-pinned PostgreSQL 18.6 image, generates an ephemeral certificate chain and synthetic credentials, invokes `make migrate`, runs the ignored Rust database contract, then removes only its uniquely named container, network, and temporary files. Docker unavailability, PostgreSQL startup failure, cleanup failure, or zero database cases is an error rather than a skip.
+It performs a bounded locked Manager build before starting its service-liveness deadline, pulls the digest-pinned PostgreSQL 18.6 image, generates an ephemeral certificate chain and synthetic credentials, invokes `make migrate`, runs the ignored Rust database contract, then removes only its uniquely named container, network, and temporary files. A real Manager startup failure includes bounded output only after credential-canary checks. Docker unavailability, PostgreSQL startup failure, cleanup failure, or zero database cases is an error rather than a skip.
 
 Production and shared environments must be provisioned by an operator before running:
 
@@ -103,7 +103,9 @@ make migrate
 
 The URL files are examples of deployment-owned secret paths and are not repository files. See [PostgreSQL operations](../operations/postgresql.md) for the exact prerequisite role model and rollout order.
 
-See [the API contract guide](api-contract.md) for health, errors, correlation, and generation.
+See [the API contract guide](api-contract.md) for health, errors, correlation,
+and generation, and [browser sessions and request security](browser-security.md)
+for authenticated route composition, CSRF, cookies, failures, and headers.
 
 ## Troubleshooting
 

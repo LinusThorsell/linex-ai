@@ -10,11 +10,17 @@ import type {
   CreateAuthorizationData,
   CreateAuthorizationErrors,
   CreateAuthorizationResponses,
+  CsrfTokenData,
+  CsrfTokenErrors,
+  CsrfTokenResponses,
   GetLivenessData,
   GetLivenessResponses,
   GetReadinessData,
   GetReadinessErrors,
   GetReadinessResponses,
+  LogoutData,
+  LogoutErrors,
+  LogoutResponses,
   MeData,
   MeErrors,
   MeResponses,
@@ -37,6 +43,17 @@ export type Options<
    */
   meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
 };
+
+/**
+ * Return the current session's synchronizer token for in-memory browser use.
+ */
+export const csrfToken = <ThrowOnError extends boolean = false>(
+  options?: Options<CsrfTokenData, ThrowOnError>,
+): RequestResult<CsrfTokenResponses, CsrfTokenErrors, ThrowOnError> =>
+  (options?.client ?? client).get<CsrfTokenResponses, CsrfTokenErrors, ThrowOnError>({
+    url: '/api/v1/auth/csrf-token',
+    ...options,
+  });
 
 /**
  * Create a short-lived browser-bound GitHub OAuth authorization.
@@ -84,6 +101,21 @@ export const consumeCompletion = <ThrowOnError extends boolean = false>(
     ConsumeCompletionErrors,
     ThrowOnError
   >({ url: '/api/v1/auth/github/completion', ...options });
+
+/**
+ * Revoke the current session before clearing its browser cookie.
+ */
+export const logout = <ThrowOnError extends boolean = false>(
+  options: Options<LogoutData, ThrowOnError>,
+): RequestResult<LogoutResponses, LogoutErrors, ThrowOnError> =>
+  (options.client ?? client).post<LogoutResponses, LogoutErrors, ThrowOnError>({
+    url: '/api/v1/auth/logout',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
 
 /**
  * Return the authenticated no-organization-access projection.

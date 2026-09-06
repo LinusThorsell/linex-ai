@@ -57,6 +57,33 @@ fn parse_outcome(
     }
 }
 
+fn finalized_session_record(
+    row: &sqlx::postgres::PgRow,
+    finalization: &OAuthLoginFinalization,
+) -> Result<SessionRecord, AuthFailure> {
+    let inactivity_expires_at = UtcTimestamp::from_offset_datetime(
+        row.try_get("inactivity_expires_at")
+            .map_err(|_| AuthFailure::Internal)?,
+    )
+    .map_err(|_| AuthFailure::Internal)?;
+    let absolute_expires_at = UtcTimestamp::from_offset_datetime(
+        row.try_get("absolute_expires_at")
+            .map_err(|_| AuthFailure::Internal)?,
+    )
+    .map_err(|_| AuthFailure::Internal)?;
+    let cookie_max_age_seconds: i64 = row
+        .try_get("cookie_max_age_seconds")
+        .map_err(|_| AuthFailure::Internal)?;
+    Ok(SessionRecord {
+        id: finalization.session_id,
+        user_id: finalization.user_id,
+        inactivity_expires_at,
+        absolute_expires_at,
+        cookie_max_age_seconds: u64::try_from(cookie_max_age_seconds)
+            .map_err(|_| AuthFailure::Internal)?,
+    })
+}
+
 impl OAuthAttemptStore for PostgresPersistence {
     fn create(
         &self,
@@ -221,52 +248,59 @@ impl OAuthCallbackFinalizer for PostgresPersistence {
             if affected != 1 {
                 return Err(AuthFailure::InvalidFlow);
             }
-            if let Some(previous) = finalization.previous_session_verifier_hash {
-                sqlx::query(
-                    "UPDATE linex.sessions SET revoked_at = transaction_timestamp() \
-                     WHERE verifier_hash = $1 AND revoked_at IS NULL",
-                )
-                .bind(previous.as_slice())
-                .execute(&mut *transaction)
+            let user_exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
+                .bind(finalization.user_id.as_uuid())
+                .fetch_one(&mut *transaction)
                 .await
                 .map_err(|_| unavailable())?;
+            if !user_exists {
+                return Err(AuthFailure::Internal);
             }
             sqlx::query_scalar::<_, i32>("SELECT linex.purge_expired_sessions(1000)")
                 .fetch_one(&mut *transaction)
                 .await
                 .map_err(|_| unavailable())?;
             let inactivity_seconds =
-                i64::try_from(self.session_policy.inactivity_timeout.as_secs())
+                i32::try_from(self.session_policy.inactivity_timeout.as_secs())
                     .map_err(|_| AuthFailure::Internal)?;
             let absolute_seconds = i64::try_from(self.session_policy.absolute_lifetime.as_secs())
                 .map_err(|_| AuthFailure::Internal)?;
             let row = sqlx::query(
                 "INSERT INTO linex.sessions (\
                     id, user_id, verifier_hash, created_at, last_seen_at, \
-                    inactivity_expires_at, absolute_expires_at\
+                    inactivity_expires_at, absolute_expires_at, \
+                    inactivity_timeout_seconds, csrf_token\
                  ) VALUES ($1, $2, $3, transaction_timestamp(), transaction_timestamp(), \
                     transaction_timestamp() + make_interval(secs => $4), \
-                    transaction_timestamp() + make_interval(secs => $5)) \
-                 RETURNING inactivity_expires_at, absolute_expires_at",
+                    transaction_timestamp() + make_interval(secs => $5), $4, $6) \
+                 RETURNING inactivity_expires_at, absolute_expires_at, \
+                    GREATEST(0, EXTRACT(EPOCH FROM \
+                        (absolute_expires_at - transaction_timestamp()))::bigint) \
+                        AS cookie_max_age_seconds",
             )
             .bind(finalization.session_id.as_uuid())
             .bind(finalization.user_id.as_uuid())
-            .bind(finalization.session_verifier_hash.as_slice())
+            .bind(finalization.session_verifier_hash.expose().as_slice())
             .bind(inactivity_seconds)
             .bind(absolute_seconds)
+            .bind(finalization.session_csrf_token.expose())
             .fetch_one(&mut *transaction)
             .await
             .map_err(|_| unavailable())?;
-            let inactivity_expires_at = UtcTimestamp::from_offset_datetime(
-                row.try_get("inactivity_expires_at")
-                    .map_err(|_| AuthFailure::Internal)?,
-            )
-            .map_err(|_| AuthFailure::Internal)?;
-            let absolute_expires_at = UtcTimestamp::from_offset_datetime(
-                row.try_get("absolute_expires_at")
-                    .map_err(|_| AuthFailure::Internal)?,
-            )
-            .map_err(|_| AuthFailure::Internal)?;
+            if let Some(previous) = finalization.previous_session_verifier_hash {
+                sqlx::query(
+                    "UPDATE linex.sessions \
+                     SET revoked_at = transaction_timestamp(), revocation_reason = 'rotation', \
+                         replaced_by_session_id = $2 \
+                     WHERE verifier_hash = $1 AND revoked_at IS NULL",
+                )
+                .bind(previous.expose().as_slice())
+                .bind(finalization.session_id.as_uuid())
+                .execute(&mut *transaction)
+                .await
+                .map_err(|_| unavailable())?;
+            }
+            let session = finalized_session_record(&row, &finalization)?;
             sqlx::query(
                 "DELETE FROM linex.oauth_completion_results WHERE completion_hash IN (\
                     SELECT completion_hash FROM linex.oauth_completion_results \
@@ -288,13 +322,7 @@ impl OAuthCallbackFinalizer for PostgresPersistence {
             .await
             .map_err(|_| unavailable())?;
             transaction.commit().await.map_err(|_| unavailable())?;
-            Ok(SessionRecord {
-                id: finalization.session_id,
-                user_id: finalization.user_id,
-                inactivity_expires_at,
-                absolute_expires_at,
-                revoked: false,
-            })
+            Ok(session)
         })
     }
 

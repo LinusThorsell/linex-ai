@@ -4,13 +4,15 @@ use std::collections::BTreeMap;
 
 use axum::{
     Extension, Json,
-    extract::{RawQuery, State},
+    extract::{RawQuery, State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use linex_application::{
-    AuthFailure, AuthenticatedIdentity, OAuthAttemptClaim, OAuthAttemptCreate,
+    AuthFailure, AuthenticatedIdentity, CsrfToken, OAuthAttemptClaim, OAuthAttemptCreate,
     OAuthCompletionOutcome, OAuthFailureFinalization, OAuthLoginFinalization, ProtocolSecret,
+    SessionFailure,
 };
 use linex_domain::{CorrelationId, ErrorCode, OAuthAttemptId, SessionId, VerifiedEmailStatus};
 use serde::{Deserialize, Serialize};
@@ -18,7 +20,14 @@ use utoipa::ToSchema;
 
 use crate::auth::{AuthState, decode_cookie_secret, encode_secret, hash_secret, pkce_challenge};
 
-use super::{error::ApiError, request_context::RequestMetadata};
+use super::{
+    browser_session::{
+        AuthenticatedBrowser, BrowserAuthenticationFailure, append_clear_session_cookie,
+        authenticate_headers, session_cookie,
+    },
+    error::ApiError,
+    request_context::RequestMetadata,
+};
 
 const OAUTH_COOKIE: &str = "linex_oauth";
 const OAUTH_COOKIE_PRODUCTION: &str = "__Host-linex_oauth";
@@ -94,6 +103,8 @@ pub enum OrganizationAccessDto {
                 ("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"),
                 ("Retry-After" = u32, description = "Seconds until another attempt can be made")
             )),
+        (status = 503, description = "Authorization persistence unavailable", body = super::error::ApiErrorEnvelope,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
         (status = 500, description = "Safe internal failure", body = super::error::ApiErrorEnvelope,
             headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier")))
     )
@@ -317,20 +328,24 @@ async fn callback_inner(
     };
 
     let session_raw = state.random.bytes(32)?;
+    let csrf_raw = state.random.bytes(32)?;
     let completion_raw = state.random.bytes(32)?;
     let session_hash = hash_secret(b"human-session", session_raw.expose());
     let previous_hash = cookie_value(headers, &state.session_cookie_name)
         .and_then(|value| decode_cookie_secret(&value))
         .ok()
         .map(|value| hash_secret(b"human-session", value.expose()));
-    state
+    let session = state
         .callback_finalizer
         .finalize_login(OAuthLoginFinalization {
             attempt_id,
             user_id: identity.user_id,
             session_id: SessionId::generate(),
-            session_verifier_hash: session_hash,
-            previous_session_verifier_hash: previous_hash,
+            session_verifier_hash: linex_application::SessionVerifierHash::new(session_hash),
+            session_csrf_token: CsrfToken::from_slice(csrf_raw.expose())
+                .map_err(|_| AuthFailure::Internal)?,
+            previous_session_verifier_hash: previous_hash
+                .map(linex_application::SessionVerifierHash::new),
             completion_verifier_hash: hash_secret(b"oauth-completion", completion_raw.expose()),
             request_id,
         })
@@ -338,7 +353,7 @@ async fn callback_inner(
     Ok(completion_response(
         state,
         &completion_raw,
-        Some(&session_raw),
+        Some((&session_raw, session.cookie_max_age_seconds)),
     ))
 }
 
@@ -426,7 +441,7 @@ async fn finalize_failure_redirect(
 fn completion_response(
     state: &AuthState,
     completion_raw: &ProtocolSecret,
-    session_raw: Option<&ProtocolSecret>,
+    session_raw: Option<(&ProtocolSecret, u64)>,
 ) -> Response {
     let completion_cookie = encode_secret(completion_raw);
     let mut response = (
@@ -445,16 +460,16 @@ fn completion_response(
             state.session_cookie_secure,
         ),
     );
-    if let Some(session_raw) = session_raw {
-        let session_cookie = encode_secret(session_raw);
+    if let Some((session_raw, max_age)) = session_raw {
+        let encoded_session = encode_secret(session_raw);
         response.headers_mut().append(
             header::SET_COOKIE,
-            protocol_cookie(
+            session_cookie(
                 &state.session_cookie_name,
-                session_cookie
+                encoded_session
                     .expose_text()
                     .expect("base64url session secret is UTF-8"),
-                state.session_cookie_max_age,
+                max_age,
                 state.session_cookie_secure,
             ),
         );
@@ -480,7 +495,7 @@ fn clean_completion_redirect(state: &AuthState) -> Response {
             headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
         (status = 400, description = "Invalid or consumed completion", body = super::error::ApiErrorEnvelope,
             headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
-        (status = 401, description = "GitHub sign-in denied or session unavailable", body = super::error::ApiErrorEnvelope,
+        (status = 401, description = "GitHub sign-in denied or no valid authenticated session", body = super::error::ApiErrorEnvelope,
             headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
         (status = 403, description = "Granted OAuth scopes invalid", body = super::error::ApiErrorEnvelope,
             headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
@@ -490,6 +505,8 @@ fn clean_completion_redirect(state: &AuthState) -> Response {
                 ("Retry-After" = u32, description = "Seconds until another attempt can be made")
             )),
         (status = 502, description = "Provider unavailable", body = super::error::ApiErrorEnvelope,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
+        (status = 503, description = "Authoritative session or OAuth store unavailable", body = super::error::ApiErrorEnvelope,
             headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
         (status = 500, description = "Safe internal failure", body = super::error::ApiErrorEnvelope,
             headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier")))
@@ -503,7 +520,20 @@ pub async fn consume_completion(
     let result = consume_completion_inner(&state, &headers).await;
     let mut response = match result {
         Ok(response) => response,
-        Err(failure) => api_error(failure, request_id).into_response(),
+        Err(CompletionFailure::Auth(failure)) => api_error(failure, request_id).into_response(),
+        Err(CompletionFailure::Browser(failure)) => {
+            let clear_session = matches!(
+                failure,
+                BrowserAuthenticationFailure::Malformed
+                    | BrowserAuthenticationFailure::Session(SessionFailure::Invalid)
+            );
+            let mut response =
+                browser_authentication_api_error(failure, request_id).into_response();
+            if clear_session {
+                append_clear_session_cookie(&mut response, &state);
+            }
+            response
+        }
     };
     clear_cookie(
         &mut response,
@@ -517,14 +547,14 @@ pub async fn consume_completion(
 async fn consume_completion_inner(
     state: &AuthState,
     headers: &HeaderMap,
-) -> Result<Response, AuthFailure> {
+) -> Result<Response, CompletionFailure> {
     verify_ui_origin(headers, state)?;
     if headers
         .get(COMPLETION_HEADER)
         .and_then(|value| value.to_str().ok())
         != Some("1")
     {
-        return Err(AuthFailure::InvalidFlow);
+        return Err(AuthFailure::InvalidFlow.into());
     }
     let completion = cookie_value(headers, completion_cookie_name(state.session_cookie_secure))
         .and_then(|value| decode_cookie_secret(&value))?;
@@ -534,22 +564,24 @@ async fn consume_completion_inner(
         .await?;
     match completion.outcome {
         OAuthCompletionOutcome::Authenticated => {
-            authenticate_session(state, headers).await?;
+            authenticate_headers(state, headers)
+                .await
+                .map_err(CompletionFailure::Browser)?;
             Ok(Json(LoginCompletionResponse {
                 status: LoginCompletionStatus::Authenticated,
                 next_path: "/no-access",
             })
             .into_response())
         }
-        OAuthCompletionOutcome::InvalidFlow => Err(AuthFailure::InvalidFlow),
-        OAuthCompletionOutcome::ProviderDenied => Err(AuthFailure::ProviderDenied),
+        OAuthCompletionOutcome::InvalidFlow => Err(AuthFailure::InvalidFlow.into()),
+        OAuthCompletionOutcome::ProviderDenied => Err(AuthFailure::ProviderDenied.into()),
         OAuthCompletionOutcome::EmailVerificationRequired => {
-            Err(AuthFailure::EmailVerificationRequired)
+            Err(AuthFailure::EmailVerificationRequired.into())
         }
-        OAuthCompletionOutcome::InvalidScope => Err(AuthFailure::InvalidScope),
-        OAuthCompletionOutcome::ProviderUnavailable => Err(AuthFailure::ProviderUnavailable),
+        OAuthCompletionOutcome::InvalidScope => Err(AuthFailure::InvalidScope.into()),
+        OAuthCompletionOutcome::ProviderUnavailable => Err(AuthFailure::ProviderUnavailable.into()),
         OAuthCompletionOutcome::RateLimited(retry_after) => {
-            Err(AuthFailure::RateLimited(retry_after))
+            Err(AuthFailure::RateLimited(retry_after).into())
         }
     }
 }
@@ -569,6 +601,8 @@ async fn consume_completion_inner(
             headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
         (status = 401, description = "No valid session", body = super::error::ApiErrorEnvelope,
             headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
+        (status = 503, description = "Authoritative session or identity store unavailable", body = super::error::ApiErrorEnvelope,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
         (status = 500, description = "Safe internal failure", body = super::error::ApiErrorEnvelope,
             headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier")))
     )
@@ -576,14 +610,11 @@ async fn consume_completion_inner(
 pub async fn me(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
-    headers: HeaderMap,
+    Extension(browser): Extension<AuthenticatedBrowser>,
 ) -> Result<Response, ApiError> {
-    let session = authenticate_session(&state, &headers)
-        .await
-        .map_err(|_| ApiError::new(ErrorCode::AuthenticationRequired, request_id))?;
     let identity = state
         .identities
-        .get(session.user_id)
+        .get(browser.0.user_id)
         .await
         .map_err(|failure| api_error(failure, request_id))?;
     let invitation_eligible = identity.verified_email_status == VerifiedEmailStatus::Available;
@@ -604,23 +635,115 @@ pub async fn me(
     .into_response())
 }
 
-async fn authenticate_session(
-    state: &AuthState,
-    headers: &HeaderMap,
-) -> Result<linex_application::SessionRecord, AuthFailure> {
-    let value = cookie_value(headers, &state.session_cookie_name)
-        .and_then(|value| decode_cookie_secret(&value))?;
-    state
-        .sessions
-        .authenticate(hash_secret(b"human-session", value.expose()))
-        .await
+#[derive(Serialize, ToSchema)]
+pub struct CsrfTokenResponse {
+    csrf_token: String,
+}
+
+/// Return the current session's synchronizer token for in-memory browser use.
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/csrf-token",
+    tag = "authentication",
+    responses(
+        (status = 200, description = "Session-bound CSRF token", body = CsrfTokenResponse,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
+        (status = 401, description = "No valid session", body = super::error::ApiErrorEnvelope,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
+        (status = 503, description = "Authoritative session store unavailable", body = super::error::ApiErrorEnvelope,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
+        (status = 500, description = "Safe internal failure", body = super::error::ApiErrorEnvelope,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier")))
+    )
+)]
+pub async fn csrf_token(
+    Extension(browser): Extension<AuthenticatedBrowser>,
+) -> Json<CsrfTokenResponse> {
+    Json(CsrfTokenResponse {
+        csrf_token: URL_SAFE_NO_PAD.encode(browser.0.csrf_token.expose()),
+    })
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LogoutRequest {}
+
+/// Revoke the current session before clearing its browser cookie.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/logout",
+    tag = "authentication",
+    request_body = LogoutRequest,
+    params(
+        ("X-CSRF-Token" = String, Header,
+            description = "Canonical session-bound synchronizer token",
+            min_length = 43,
+            max_length = 43,
+            pattern = "^[A-Za-z0-9_-]{43}$")
+    ),
+    responses(
+        (status = 204, description = "Current session authoritatively revoked",
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
+        (status = 401, description = "No valid current session", body = super::error::ApiErrorEnvelope,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
+        (status = 403, description = "Browser request validation failed", body = super::error::ApiErrorEnvelope,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
+        (status = 400, description = "Invalid JSON request", body = super::error::ApiErrorEnvelope,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
+        (status = 503, description = "Authoritative session store unavailable", body = super::error::ApiErrorEnvelope,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier"))),
+        (status = 500, description = "Safe internal failure", body = super::error::ApiErrorEnvelope,
+            headers(("X-Request-ID" = String, description = "Authoritative UUIDv7 request correlation identifier")))
+    )
+)]
+pub async fn logout(
+    State(state): State<AuthState>,
+    Extension(request_id): Extension<CorrelationId>,
+    Extension(browser): Extension<AuthenticatedBrowser>,
+    payload: Result<Json<LogoutRequest>, JsonRejection>,
+) -> Response {
+    if payload.is_err() {
+        return ApiError::new(ErrorCode::InvalidRequest, request_id).into_response();
+    }
+    let result = state
+        .current_session_invalidator
+        .revoke_current(browser.0.id)
+        .await;
+    let mut response = match result {
+        Ok(()) => {
+            tracing::info!(
+                target: "linex_manager",
+                request_id = %request_id,
+                session_id = %browser.0.id,
+                user_id = %browser.0.user_id,
+                revocation_reason = "current_logout",
+                "browser_session_revoked"
+            );
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(SessionFailure::Invalid) => {
+            ApiError::new(ErrorCode::AuthenticationRequired, request_id).into_response()
+        }
+        Err(SessionFailure::Unavailable) => {
+            return ApiError::new(ErrorCode::ServiceUnavailable, request_id).into_response();
+        }
+        Err(SessionFailure::Internal) => {
+            return ApiError::new(ErrorCode::InternalError, request_id).into_response();
+        }
+    };
+    append_clear_session_cookie(&mut response, &state);
+    response
 }
 
 fn verify_ui_origin(headers: &HeaderMap, state: &AuthState) -> Result<(), AuthFailure> {
-    let origin = headers
-        .get(header::ORIGIN)
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    let origin = origins
+        .next()
         .and_then(|value| value.to_str().ok())
         .ok_or(AuthFailure::InvalidFlow)?;
+    if origins.next().is_some() {
+        return Err(AuthFailure::InvalidFlow);
+    }
     if origin != state.ui_origin {
         return Err(AuthFailure::InvalidFlow);
     }
@@ -714,9 +837,40 @@ const fn api_error(failure: AuthFailure, request_id: CorrelationId) -> ApiError 
                 retry_after.get(),
             );
         }
-        AuthFailure::PersistenceUnavailable | AuthFailure::Internal => ErrorCode::InternalError,
+        AuthFailure::PersistenceUnavailable => ErrorCode::ServiceUnavailable,
+        AuthFailure::Internal => ErrorCode::InternalError,
     };
     ApiError::new(code, request_id)
+}
+
+const fn browser_authentication_api_error(
+    failure: BrowserAuthenticationFailure,
+    request_id: CorrelationId,
+) -> ApiError {
+    match failure {
+        BrowserAuthenticationFailure::Missing
+        | BrowserAuthenticationFailure::Malformed
+        | BrowserAuthenticationFailure::Session(SessionFailure::Invalid) => {
+            ApiError::new(ErrorCode::AuthenticationRequired, request_id)
+        }
+        BrowserAuthenticationFailure::Session(SessionFailure::Unavailable) => {
+            ApiError::new(ErrorCode::ServiceUnavailable, request_id)
+        }
+        BrowserAuthenticationFailure::Session(SessionFailure::Internal) => {
+            ApiError::new(ErrorCode::InternalError, request_id)
+        }
+    }
+}
+
+enum CompletionFailure {
+    Auth(AuthFailure),
+    Browser(BrowserAuthenticationFailure),
+}
+
+impl From<AuthFailure> for CompletionFailure {
+    fn from(value: AuthFailure) -> Self {
+        Self::Auth(value)
+    }
 }
 
 const fn callback_failure_category(failure: AuthFailure) -> &'static str {

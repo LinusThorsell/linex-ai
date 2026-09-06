@@ -4,9 +4,9 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use linex_application::{
-    AuthFailure, ExternalIdentityProvider, IdentityRepository, OAuthAttemptStore,
-    OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter, ProtocolSecret, SecureRandom,
-    SessionStore,
+    AuthFailure, CurrentSessionInvalidator, ExternalIdentityProvider, IdentityRepository,
+    OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter,
+    ProtocolSecret, SecureRandom, SessionAuthenticator,
 };
 use sha2::{Digest, Sha256};
 
@@ -18,7 +18,8 @@ pub struct AuthState {
     pub callback_finalizer: Arc<dyn OAuthCallbackFinalizer>,
     pub completions: Arc<dyn OAuthCompletionStore>,
     pub identities: Arc<dyn IdentityRepository>,
-    pub sessions: Arc<dyn SessionStore>,
+    pub sessions: Arc<dyn SessionAuthenticator>,
+    pub current_session_invalidator: Arc<dyn CurrentSessionInvalidator>,
     pub rate_limiter: Arc<dyn PreAuthRateLimiter>,
     pub provider: Arc<dyn ExternalIdentityProvider>,
     pub random: Arc<dyn SecureRandom>,
@@ -27,7 +28,6 @@ pub struct AuthState {
     pub ui_origin: String,
     pub session_cookie_name: String,
     pub session_cookie_secure: bool,
-    pub session_cookie_max_age: u64,
     pub platform_admin_github_ids: Arc<BTreeSet<i64>>,
 }
 
@@ -71,6 +71,7 @@ impl AuthState {
             completions: persistence.clone(),
             identities: persistence.clone(),
             sessions: persistence.clone(),
+            current_session_invalidator: persistence.clone(),
             rate_limiter: persistence,
             provider,
             random: Arc::new(OsSecureRandom),
@@ -79,7 +80,6 @@ impl AuthState {
             ui_origin,
             session_cookie_name: session.cookie_name.clone(),
             session_cookie_secure: session.cookie_secure,
-            session_cookie_max_age: session.absolute_lifetime.as_secs(),
             platform_admin_github_ids: Arc::new(admin_ids),
         })
     }
@@ -125,10 +125,17 @@ pub fn pkce_challenge(verifier: &ProtocolSecret) -> String {
 /// Returns [`AuthFailure::InvalidFlow`] for malformed encoding or any decoded
 /// length other than 32 bytes.
 pub fn decode_cookie_secret(value: &str) -> Result<ProtocolSecret, AuthFailure> {
+    if value.len() != 43
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(AuthFailure::InvalidFlow);
+    }
     let bytes = URL_SAFE_NO_PAD
         .decode(value)
         .map_err(|_| AuthFailure::InvalidFlow)?;
-    if bytes.len() != 32 {
+    if bytes.len() != 32 || URL_SAFE_NO_PAD.encode(&bytes) != value {
         return Err(AuthFailure::InvalidFlow);
     }
     Ok(ProtocolSecret::new(bytes))

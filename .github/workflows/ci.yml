@@ -14,6 +14,7 @@ concurrency:
 
 env:
   COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+  NIX_PATH: nixpkgs=https://github.com/NixOS/nixpkgs/archive/9387b3fcc0c23c86661636da63faabad4235a0a6.tar.gz
 
 jobs:
   format:

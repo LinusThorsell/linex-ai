@@ -334,7 +334,8 @@ async fn verify_effective_privileges(
          AND pg_catalog.has_function_privilege(current_user, 'linex.context_organization_id()', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.context_is_valid()', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.can_access_organization(uuid)', 'EXECUTE') \
-         AND pg_catalog.has_function_privilege(current_user, 'linex.purge_expired_sessions(integer)', 'EXECUTE')",
+         AND pg_catalog.has_function_privilege(current_user, 'linex.purge_expired_sessions(integer)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.lock_session_user(uuid)', 'EXECUTE')",
     )
     .fetch_one(&mut *connection)
     .await
@@ -393,7 +394,7 @@ async fn verify_acl_contract(
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND attribute.attnum > 0 \
                  AND NOT attribute.attisdropped AND attribute.attacl IS NOT NULL) \
-         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 5 \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 6 \
                  AND bool_and(acl.grantee = proc.proowner \
                      OR (acl.grantee = capability.oid \
                          AND acl.privilege_type = 'EXECUTE' AND NOT acl.is_grantable)) \
@@ -436,7 +437,7 @@ async fn verify_acl_contract(
 async fn verify_structure(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let structure: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 27 AND bool_and( \
+         (SELECT count(*) = 29 AND bool_and( \
                  (class.relkind = 'r' AND class.relname IN (\
                      '_sqlx_migrations', 'users', 'organizations', 'github_identities', \
                      'github_verified_emails', 'oauth_authorization_attempts', \
@@ -448,12 +449,13 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                      'oauth_authorization_attempts_pkey', 'oauth_authorization_attempts_state_hash', \
                      'oauth_authorization_attempts_expiry', 'oauth_completion_results_pkey', \
                      'oauth_completion_results_expiry', 'sessions_pkey', \
-                     'sessions_verifier_hash_key', 'sessions_user_id', 'sessions_expiry', \
+                     'sessions_verifier_hash_key', 'sessions_user_id', 'sessions_cleanup', \
+                     'sessions_active_user', 'sessions_replacement', \
                      'oauth_rate_limit_buckets_pkey', 'oauth_rate_limit_buckets_expiry'))) \
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 48 AND bool_and(NOT attribute.atthasdef) \
+         AND (SELECT count(*) = 52 AND bool_and(NOT attribute.atthasdef) \
              FROM pg_catalog.pg_attribute attribute \
              JOIN pg_catalog.pg_class class ON class.oid = attribute.attrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -475,7 +477,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
              FROM pg_catalog.pg_constraint cst \
              WHERE cst.conrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass) \
              AND cst.contype = 'c') \
-         AND (SELECT count(*) = 18 AND bool_and(index.indisvalid AND index.indisready) \
+         AND (SELECT count(*) = 20 AND bool_and(index.indisvalid AND index.indisready) \
              FROM pg_catalog.pg_index index \
              JOIN pg_catalog.pg_class class ON class.oid = index.indrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -484,10 +486,12 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
              JOIN pg_catalog.pg_class class ON class.oid = cst.conrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND NOT cst.convalidated) \
-         AND (SELECT count(*) = 5 \
-                 AND count(*) FILTER (WHERE proc.proname = 'purge_expired_sessions' \
-                     AND proc.prosecdef AND proc.provolatile = 'v') = 1 \
-                 AND count(*) FILTER (WHERE proc.proname <> 'purge_expired_sessions' \
+         AND (SELECT count(*) = 6 \
+                 AND count(*) FILTER (WHERE proc.proname IN (\
+                        'purge_expired_sessions', 'lock_session_user') \
+                     AND proc.prosecdef AND proc.provolatile = 'v') = 2 \
+                 AND count(*) FILTER (WHERE proc.proname NOT IN (\
+                        'purge_expired_sessions', 'lock_session_user') \
                      AND NOT proc.prosecdef) = 4 \
                  AND bool_and(NOT proc.proleakproof \
                      AND proc.proconfig = ARRAY['search_path=pg_catalog']::text[]) \
@@ -711,7 +715,9 @@ mod unit {
                 &[
                     (1, true, sums[0].clone()),
                     (2, true, sums[1].clone()),
-                    (3, true, sums[2].clone())
+                    (3, true, sums[2].clone()),
+                    (4, true, sums[3].clone()),
+                    (5, true, sums[4].clone())
                 ]
             )
             .is_ok()
@@ -724,7 +730,18 @@ mod unit {
             vec![(1, false, sums[0].clone())],
             vec![(1, true, vec![0; 48]), (2, true, sums[1].clone())],
             vec![(1, true, sums[0].clone()), (2, true, sums[1].clone())],
-            vec![(1, true, sums[0].clone()), (4, true, vec![0; 48])],
+            vec![
+                (1, true, sums[0].clone()),
+                (2, true, sums[1].clone()),
+                (3, true, sums[2].clone()),
+            ],
+            vec![
+                (1, true, sums[0].clone()),
+                (2, true, sums[1].clone()),
+                (3, true, sums[2].clone()),
+                (4, true, sums[3].clone()),
+            ],
+            vec![(1, true, sums[0].clone()), (6, true, vec![0; 48])],
         ] {
             assert!(history_is_compatible(&migrator, &history).is_err());
         }

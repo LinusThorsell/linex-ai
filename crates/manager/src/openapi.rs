@@ -4,9 +4,9 @@ use utoipa::OpenApi;
 
 use crate::http::{
     auth::{
-        CreateGitHubAuthorizationRequest, CreateGitHubAuthorizationResponse, CurrentUserResponse,
-        LoginCompletionResponse, LoginCompletionStatus, OrganizationAccessDto,
-        VerifiedEmailStatusDto,
+        CreateGitHubAuthorizationRequest, CreateGitHubAuthorizationResponse, CsrfTokenResponse,
+        CurrentUserResponse, LoginCompletionResponse, LoginCompletionStatus, LogoutRequest,
+        OrganizationAccessDto, VerifiedEmailStatusDto,
     },
     error::{ApiErrorBody, ApiErrorEnvelope},
     health::{HealthResponse, HealthStatus},
@@ -26,7 +26,9 @@ use crate::http::{
         crate::http::auth::create_authorization,
         crate::http::auth::callback,
         crate::http::auth::consume_completion,
-        crate::http::auth::me
+        crate::http::auth::me,
+        crate::http::auth::csrf_token,
+        crate::http::auth::logout
     ),
     components(schemas(
         ApiErrorBody,
@@ -38,6 +40,8 @@ use crate::http::{
         LoginCompletionResponse,
         LoginCompletionStatus,
         CurrentUserResponse,
+        CsrfTokenResponse,
+        LogoutRequest,
         VerifiedEmailStatusDto,
         OrganizationAccessDto
     )),

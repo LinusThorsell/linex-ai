@@ -598,6 +598,31 @@ async function main() {
   await waitFor(`http://127.0.0.1:${managerPort}/health/ready`);
   await waitFor(`http://127.0.0.1:${uiPort}/@vite/client`);
   await waitFor(`http://127.0.0.1:${githubOAuthPort}/health`);
+  for (const path of ['/login', '/not-found']) {
+    const response = await fetch(`http://127.0.0.1:${uiPort}${path}`);
+    const csp = response.headers.get('content-security-policy') ?? '';
+    assert(csp.includes("frame-ancestors 'none'"), `${path} lacks frame denial in CSP`);
+    assert(csp.includes("script-src 'self' 'unsafe-eval'"), `${path} lacks development script CSP`);
+    assert(csp.includes("style-src 'self' 'unsafe-inline'"), `${path} lacks development style CSP`);
+    assert(csp.includes('ws://127.0.0.1:*'), `${path} lacks scoped HMR WebSocket allowance`);
+    assert(response.headers.get('x-frame-options') === 'DENY', `${path} lacks X-Frame-Options`);
+    assert(response.headers.get('x-content-type-options') === 'nosniff', `${path} lacks nosniff`);
+    assert(response.headers.get('referrer-policy') === 'no-referrer', `${path} leaks referrers`);
+    assert(response.headers.get('permissions-policy'), `${path} lacks Permissions-Policy`);
+    assert(
+      response.headers.get('cross-origin-opener-policy') === 'same-origin',
+      `${path} lacks COOP`,
+    );
+    assert(
+      response.headers.get('cross-origin-resource-policy') === 'same-site',
+      `${path} lacks CORP`,
+    );
+    assert(response.headers.get('cache-control') === 'no-store', `${path} is cacheable`);
+    assert(
+      !response.headers.has('strict-transport-security'),
+      `${path} enables HSTS in development`,
+    );
+  }
   await assertHmrUpdate();
 
   const manager = inspectService('manager');
@@ -740,7 +765,7 @@ async function main() {
   assertNoCanary(logs, 'Compose logs');
   assertNoCanariesOutsideSecrets(workspace);
   console.log(
-    `Compose smoke passed for ${project}: migration v3, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
+    `Compose smoke passed for ${project}: migration v5, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
   );
 }
 

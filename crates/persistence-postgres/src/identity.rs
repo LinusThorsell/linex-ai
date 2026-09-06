@@ -80,8 +80,8 @@ impl IdentityRepository for PostgresPersistence {
             } else {
                 sqlx::query(
                     "UPDATE linex.github_identities SET login = $2, display_name = $3, \
-                        verified_email_status = $4, profile_refreshed_at = transaction_timestamp(), \
-                        email_snapshot_refreshed_at = transaction_timestamp() WHERE user_id = $1",
+                        verified_email_status = $4, profile_refreshed_at = statement_timestamp(), \
+                        email_snapshot_refreshed_at = statement_timestamp() WHERE user_id = $1",
                 )
                 .bind(user_id.as_uuid())
                 .bind(identity.login.as_str())

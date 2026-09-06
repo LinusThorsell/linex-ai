@@ -37,6 +37,8 @@ export function safeApiFailure(value: unknown): SafeApiFailure {
     oauth_provider_unavailable: 'GitHub sign-in is temporarily unavailable. Please try again.',
     oauth_scope_invalid: 'GitHub did not grant the exact permissions Linex requires.',
     rate_limited: 'There have been too many sign-in attempts. Please wait and try again.',
+    csrf_validation_failed: 'The secure browser check failed. Please try again.',
+    service_unavailable: 'Linex is temporarily unavailable. Your session has not been discarded.',
   };
   return { code, message: messages[code] ?? fallback.message, requestId };
 }

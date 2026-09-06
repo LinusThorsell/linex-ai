@@ -68,6 +68,11 @@ for (const [name, fixture] of [
 
 for (const [name, workflow, message] of [
   [
+    'missing pinned Nix build shell',
+    canonicalWorkflow.replace(/^ {2}NIX_PATH:.*\n/m, ''),
+    /must resolve the Nix build shell from the recorded Nixpkgs revision/,
+  ],
+  [
     'job-level write permission',
     canonicalWorkflow.replace(
       '  format:\n',

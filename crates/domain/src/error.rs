@@ -14,6 +14,7 @@ use crate::CorrelationId;
 pub enum ErrorCode {
     InvalidRequest,
     AuthenticationRequired,
+    CsrfValidationFailed,
     Forbidden,
     TenantContextRequired,
     NotFound,
@@ -37,14 +38,16 @@ pub enum ErrorCode {
     OAuthProviderUnavailable,
     RateLimited,
     MethodNotAllowed,
+    ServiceUnavailable,
     InternalError,
 }
 
 impl ErrorCode {
     /// Every stable code known to this version, in compatibility order.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 28] = [
         Self::InvalidRequest,
         Self::AuthenticationRequired,
+        Self::CsrfValidationFailed,
         Self::Forbidden,
         Self::TenantContextRequired,
         Self::NotFound,
@@ -68,6 +71,7 @@ impl ErrorCode {
         Self::OAuthProviderUnavailable,
         Self::RateLimited,
         Self::MethodNotAllowed,
+        Self::ServiceUnavailable,
         Self::InternalError,
     ];
 
@@ -77,6 +81,7 @@ impl ErrorCode {
         match self {
             Self::InvalidRequest => "invalid_request",
             Self::AuthenticationRequired => "authentication_required",
+            Self::CsrfValidationFailed => "csrf_validation_failed",
             Self::Forbidden => "forbidden",
             Self::TenantContextRequired => "tenant_context_required",
             Self::NotFound => "not_found",
@@ -100,6 +105,7 @@ impl ErrorCode {
             Self::OAuthProviderUnavailable => "oauth_provider_unavailable",
             Self::RateLimited => "rate_limited",
             Self::MethodNotAllowed => "method_not_allowed",
+            Self::ServiceUnavailable => "service_unavailable",
             Self::InternalError => "internal_error",
         }
     }
@@ -110,6 +116,7 @@ impl ErrorCode {
         match self {
             Self::InvalidRequest => "The request is invalid.",
             Self::AuthenticationRequired => "Authentication is required.",
+            Self::CsrfValidationFailed => "The browser request could not be validated.",
             Self::Forbidden => "This operation is not permitted.",
             Self::TenantContextRequired => "An organization context is required.",
             Self::NotFound => "The requested resource was not found.",
@@ -135,6 +142,7 @@ impl ErrorCode {
             Self::OAuthProviderUnavailable => "GitHub sign-in is temporarily unavailable.",
             Self::RateLimited => "Too many requests were received; try again later.",
             Self::MethodNotAllowed => "The request method is not allowed.",
+            Self::ServiceUnavailable => "The service is temporarily unavailable.",
             Self::InternalError => "The operation could not be completed.",
         }
     }

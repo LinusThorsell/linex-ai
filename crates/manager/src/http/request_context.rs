@@ -11,6 +11,7 @@ use axum::{
 use ipnet::IpNet;
 use linex_domain::{CorrelationId, ErrorCode};
 
+use super::browser_security::{self, BrowserSecurityPolicy};
 use super::error::ApiError;
 use crate::auth::AuthState;
 
@@ -27,13 +28,19 @@ pub struct ProxyPolicy {
 pub(crate) struct OAuthRequestContextState {
     proxy_policy: ProxyPolicy,
     auth_state: Option<AuthState>,
+    browser_security: BrowserSecurityPolicy,
 }
 
 impl OAuthRequestContextState {
-    pub(crate) fn new(proxy_policy: ProxyPolicy, auth_state: Option<AuthState>) -> Self {
+    pub(crate) fn new(
+        proxy_policy: ProxyPolicy,
+        auth_state: Option<AuthState>,
+        browser_security: BrowserSecurityPolicy,
+    ) -> Self {
         Self {
             proxy_policy,
             auth_state,
+            browser_security,
         }
     }
 }
@@ -78,7 +85,14 @@ pub async fn middleware(
     request: Request,
     next: Next,
 ) -> Response {
-    middleware_inner(&proxy_policy, None, request, next).await
+    middleware_inner(
+        &proxy_policy,
+        None,
+        BrowserSecurityPolicy::development(),
+        request,
+        next,
+    )
+    .await
 }
 
 pub(crate) async fn oauth_middleware(
@@ -89,6 +103,7 @@ pub(crate) async fn oauth_middleware(
     middleware_inner(
         &state.proxy_policy,
         state.auth_state.as_ref(),
+        state.browser_security,
         request,
         next,
     )
@@ -98,6 +113,7 @@ pub(crate) async fn oauth_middleware(
 async fn middleware_inner(
     proxy_policy: &ProxyPolicy,
     auth_state: Option<&AuthState>,
+    browser_security_policy: BrowserSecurityPolicy,
     mut request: Request,
     next: Next,
 ) -> Response {
@@ -172,6 +188,7 @@ async fn middleware_inner(
         axum::http::header::CACHE_CONTROL,
         HeaderValue::from_static("no-store"),
     );
+    browser_security::apply_manager_headers(&mut response, browser_security_policy);
     tracing::info!(
         target: "linex_manager",
         request_id = %request_id,

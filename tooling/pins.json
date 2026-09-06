@@ -213,6 +213,15 @@
       "kind": "normal",
       "crates": ["linex-manager"]
     },
+    "subtle": {
+      "version": "2.6.1",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/dalek-cryptography/subtle",
+      "defaultFeatures": false,
+      "features": [],
+      "kind": "normal",
+      "crates": ["linex-manager"]
+    },
     "sqlx": {
       "version": "0.9.0",
       "license": "MIT OR Apache-2.0",

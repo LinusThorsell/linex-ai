@@ -18,9 +18,11 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
     assert_eq!(
         paths.keys().cloned().collect::<BTreeSet<_>>(),
         BTreeSet::from([
+            "/api/v1/auth/csrf-token".to_owned(),
             "/api/v1/auth/github/authorizations".to_owned(),
             "/api/v1/auth/github/callback".to_owned(),
             "/api/v1/auth/github/completion".to_owned(),
+            "/api/v1/auth/logout".to_owned(),
             "/api/v1/me".to_owned(),
             "/health/live".to_owned(),
             "/health/ready".to_owned(),
@@ -42,6 +44,24 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             &document["paths"][path.as_str()]["post"]["responses"]["429"]["headers"]["Retry-After"];
         assert_eq!(retry["schema"]["type"], "integer");
     }
+    assert!(
+        document["paths"]["/api/v1/auth/github/authorizations"]["post"]["responses"]
+            .get("503")
+            .is_some()
+    );
+
+    let logout_parameters = document["paths"]["/api/v1/auth/logout"]["post"]["parameters"]
+        .as_array()
+        .unwrap();
+    assert_eq!(logout_parameters.len(), 1);
+    let csrf = &logout_parameters[0];
+    assert_eq!(csrf["name"], "X-CSRF-Token");
+    assert_eq!(csrf["in"], "header");
+    assert_eq!(csrf["required"], true);
+    assert_eq!(csrf["schema"]["type"], "string");
+    assert_eq!(csrf["schema"]["minLength"], 43);
+    assert_eq!(csrf["schema"]["maxLength"], 43);
+    assert_eq!(csrf["schema"]["pattern"], "^[A-Za-z0-9_-]{43}$");
 
     let mut operation_ids = BTreeSet::new();
     for path in paths.values() {

@@ -377,7 +377,7 @@ fn production_requires_database_and_encryption_material() {
 }
 
 #[test]
-fn insecure_production_cookie_combinations_fail_closed() {
+fn session_cookies_are_host_only_in_every_environment() {
     let insecure = MapEnvironment::production().with("LINEX_SESSION_COOKIE_SECURE", "false");
     assert_error(
         &insecure,
@@ -392,8 +392,8 @@ fn insecure_production_cookie_combinations_fail_closed() {
     assert_error(
         &host_prefix_with_domain,
         &production_reader(),
-        "LINEX_SESSION_COOKIE_NAME",
-        ConfigErrorKind::InsecureProductionValue,
+        "LINEX_SESSION_COOKIE_DOMAIN",
+        ConfigErrorKind::InvalidValue,
     );
 
     let mismatched_domain =
@@ -401,8 +401,8 @@ fn insecure_production_cookie_combinations_fail_closed() {
     assert_error(
         &mismatched_domain,
         &production_reader(),
-        "LINEX_SESSION_COOKIE_NAME",
-        ConfigErrorKind::InsecureProductionValue,
+        "LINEX_SESSION_COOKIE_DOMAIN",
+        ConfigErrorKind::InvalidValue,
     );
 
     let ui_only_domain =
@@ -410,8 +410,8 @@ fn insecure_production_cookie_combinations_fail_closed() {
     assert_error(
         &ui_only_domain,
         &production_reader(),
-        "LINEX_SESSION_COOKIE_NAME",
-        ConfigErrorKind::InsecureProductionValue,
+        "LINEX_SESSION_COOKIE_DOMAIN",
+        ConfigErrorKind::InvalidValue,
     );
 
     let shared_origin_with_domain = MapEnvironment::production()
@@ -421,8 +421,17 @@ fn insecure_production_cookie_combinations_fail_closed() {
     assert_error(
         &shared_origin_with_domain,
         &production_reader(),
-        "LINEX_SESSION_COOKIE_NAME",
-        ConfigErrorKind::InsecureProductionValue,
+        "LINEX_SESSION_COOKIE_DOMAIN",
+        ConfigErrorKind::InvalidValue,
+    );
+
+    let development_domain =
+        MapEnvironment::test().with("LINEX_SESSION_COOKIE_DOMAIN", "127.0.0.1");
+    assert_error(
+        &development_domain,
+        &MockSecretReader::default(),
+        "LINEX_SESSION_COOKIE_DOMAIN",
+        ConfigErrorKind::InvalidValue,
     );
 }
 

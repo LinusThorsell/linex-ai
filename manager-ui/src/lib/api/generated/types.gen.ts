@@ -29,6 +29,10 @@ export type CreateGitHubAuthorizationResponse = {
   expires_at: string;
 };
 
+export type CsrfTokenResponse = {
+  csrf_token: string;
+};
+
 export type CurrentUserResponse = {
   display_name?: string | null;
   github_login: string;
@@ -58,9 +62,46 @@ export type LoginCompletionResponse = {
 
 export type LoginCompletionStatus = 'authenticated';
 
+export type LogoutRequest = {
+  [key: string]: never;
+};
+
 export type OrganizationAccessDto = 'none';
 
 export type VerifiedEmailStatusDto = 'available' | 'missing';
+
+export type CsrfTokenData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/v1/auth/csrf-token';
+};
+
+export type CsrfTokenErrors = {
+  /**
+   * No valid session
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Safe internal failure
+   */
+  500: ApiErrorEnvelope;
+  /**
+   * Authoritative session store unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type CsrfTokenError = CsrfTokenErrors[keyof CsrfTokenErrors];
+
+export type CsrfTokenResponses = {
+  /**
+   * Session-bound CSRF token
+   */
+  200: CsrfTokenResponse;
+};
+
+export type CsrfTokenResponse2 = CsrfTokenResponses[keyof CsrfTokenResponses];
 
 export type CreateAuthorizationData = {
   body: CreateGitHubAuthorizationRequest;
@@ -82,6 +123,10 @@ export type CreateAuthorizationErrors = {
    * Safe internal failure
    */
   500: ApiErrorEnvelope;
+  /**
+   * Authorization persistence unavailable
+   */
+  503: ApiErrorEnvelope;
 };
 
 export type CreateAuthorizationError = CreateAuthorizationErrors[keyof CreateAuthorizationErrors];
@@ -116,7 +161,7 @@ export type ConsumeCompletionErrors = {
    */
   400: ApiErrorEnvelope;
   /**
-   * GitHub sign-in denied or session unavailable
+   * GitHub sign-in denied or no valid authenticated session
    */
   401: ApiErrorEnvelope;
   /**
@@ -135,6 +180,10 @@ export type ConsumeCompletionErrors = {
    * Provider unavailable
    */
   502: ApiErrorEnvelope;
+  /**
+   * Authoritative session or OAuth store unavailable
+   */
+  503: ApiErrorEnvelope;
 };
 
 export type ConsumeCompletionError = ConsumeCompletionErrors[keyof ConsumeCompletionErrors];
@@ -148,6 +197,53 @@ export type ConsumeCompletionResponses = {
 
 export type ConsumeCompletionResponse =
   ConsumeCompletionResponses[keyof ConsumeCompletionResponses];
+
+export type LogoutData = {
+  body: LogoutRequest;
+  headers: {
+    /**
+     * Canonical session-bound synchronizer token
+     */
+    'X-CSRF-Token': string;
+  };
+  path?: never;
+  query?: never;
+  url: '/api/v1/auth/logout';
+};
+
+export type LogoutErrors = {
+  /**
+   * Invalid JSON request
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * No valid current session
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Browser request validation failed
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * Safe internal failure
+   */
+  500: ApiErrorEnvelope;
+  /**
+   * Authoritative session store unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type LogoutError = LogoutErrors[keyof LogoutErrors];
+
+export type LogoutResponses = {
+  /**
+   * Current session authoritatively revoked
+   */
+  204: void;
+};
+
+export type LogoutResponse = LogoutResponses[keyof LogoutResponses];
 
 export type MeData = {
   body?: never;
@@ -165,6 +261,10 @@ export type MeErrors = {
    * Safe internal failure
    */
   500: ApiErrorEnvelope;
+  /**
+   * Authoritative session or identity store unavailable
+   */
+  503: ApiErrorEnvelope;
 };
 
 export type MeError = MeErrors[keyof MeErrors];

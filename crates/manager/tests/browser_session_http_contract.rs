@@ -1,0 +1,698 @@
+use std::{
+    collections::BTreeSet,
+    future::Future,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
+
+use axum::{
+    body::{Body, to_bytes},
+    extract::ConnectInfo,
+    http::{Request, StatusCode, header},
+};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use linex_application::{
+    AuthFailure, AuthenticatedIdentity, AuthenticatedSession, BoxFuture, CsrfToken,
+    CurrentSessionInvalidator, ExternalIdentityProvider, IdentityRepository,
+    NormalizedProviderIdentity, OAuthAttemptClaim, OAuthAttemptCreate, OAuthAttemptStore,
+    OAuthCallbackFinalizer, OAuthCompletion, OAuthCompletionOutcome, OAuthCompletionStore,
+    OAuthFailureFinalization, OAuthLoginFinalization, PreAuthRateLimiter, ProtocolSecret,
+    SecureRandom, SessionAuthenticator, SessionFailure, SessionRecord, SessionVerifierHash,
+};
+use linex_domain::{
+    CorrelationId, GitHubUserId, SessionId, UserId, UtcTimestamp, VerifiedEmailStatus,
+};
+use linex_manager::{
+    auth::AuthState,
+    http::{
+        browser_security::BrowserSecurityPolicy,
+        health::{ProbeStatus, ReadinessProbe},
+        request_context::ProxyPolicy,
+        router_with_auth, router_with_auth_and_security,
+    },
+};
+use tower::ServiceExt as _;
+
+const SESSION_COOKIE_VALUE: &str = "paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaU";
+const UI_ORIGIN: &str = "http://127.0.0.1:3000";
+
+struct HealthyProbe;
+
+impl ReadinessProbe for HealthyProbe {
+    fn check(&self) -> Pin<Box<dyn Future<Output = ProbeStatus> + Send + '_>> {
+        Box::pin(async { ProbeStatus::Healthy })
+    }
+}
+
+struct BrowserBackend {
+    session_id: SessionId,
+    user_id: UserId,
+    session_failure: Mutex<Option<SessionFailure>>,
+    revocation_failure: Mutex<Option<SessionFailure>>,
+    active: AtomicBool,
+    revocations: AtomicUsize,
+}
+
+impl BrowserBackend {
+    fn new() -> Self {
+        Self {
+            session_id: SessionId::generate(),
+            user_id: UserId::generate(),
+            session_failure: Mutex::new(None),
+            revocation_failure: Mutex::new(None),
+            active: AtomicBool::new(true),
+            revocations: AtomicUsize::new(0),
+        }
+    }
+
+    fn csrf_value() -> String {
+        URL_SAFE_NO_PAD.encode([0xC3; 32])
+    }
+
+    fn auth_state(self: &Arc<Self>, secure: bool) -> AuthState {
+        AuthState {
+            attempts: self.clone(),
+            callback_finalizer: self.clone(),
+            completions: self.clone(),
+            identities: self.clone(),
+            sessions: self.clone(),
+            current_session_invalidator: self.clone(),
+            rate_limiter: self.clone(),
+            provider: self.clone(),
+            random: self.clone(),
+            callback_url: "http://127.0.0.1:8080/api/v1/auth/github/callback".to_owned(),
+            ui_completion_url: "http://127.0.0.1:3000/auth/complete".to_owned(),
+            ui_origin: UI_ORIGIN.to_owned(),
+            session_cookie_name: if secure {
+                "__Host-linex_session".to_owned()
+            } else {
+                "linex_session".to_owned()
+            },
+            session_cookie_secure: secure,
+            platform_admin_github_ids: Arc::new(BTreeSet::new()),
+        }
+    }
+}
+
+impl SessionAuthenticator for BrowserBackend {
+    fn authenticate_and_renew(
+        &self,
+        _verifier_hash: SessionVerifierHash,
+    ) -> BoxFuture<'_, Result<AuthenticatedSession, SessionFailure>> {
+        let failure = *self.session_failure.lock().unwrap();
+        let active = self.active.load(Ordering::SeqCst);
+        let session_id = self.session_id;
+        let user_id = self.user_id;
+        Box::pin(async move {
+            if let Some(failure) = failure {
+                return Err(failure);
+            }
+            if !active {
+                return Err(SessionFailure::Invalid);
+            }
+            Ok(AuthenticatedSession {
+                id: session_id,
+                user_id,
+                inactivity_expires_at: "2026-09-13T12:00:00Z".parse().unwrap(),
+                absolute_expires_at: "2026-10-06T12:00:00Z".parse().unwrap(),
+                csrf_token: CsrfToken::new([0xC3; 32]),
+                renewed: false,
+            })
+        })
+    }
+}
+
+impl CurrentSessionInvalidator for BrowserBackend {
+    fn revoke_current(&self, session_id: SessionId) -> BoxFuture<'_, Result<(), SessionFailure>> {
+        let failure = *self.revocation_failure.lock().unwrap();
+        let expected = self.session_id;
+        let was_active = self.active.swap(false, Ordering::SeqCst);
+        if failure.is_some() {
+            self.active.store(was_active, Ordering::SeqCst);
+        }
+        if failure.is_none() && was_active && session_id == expected {
+            self.revocations.fetch_add(1, Ordering::SeqCst);
+        }
+        Box::pin(async move {
+            if let Some(failure) = failure {
+                return Err(failure);
+            }
+            if !was_active || session_id != expected {
+                return Err(SessionFailure::Invalid);
+            }
+            Ok(())
+        })
+    }
+}
+
+impl IdentityRepository for BrowserBackend {
+    fn resolve_and_refresh(
+        &self,
+        _identity: NormalizedProviderIdentity,
+    ) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>> {
+        Box::pin(async { Err(AuthFailure::Internal) })
+    }
+
+    fn get(&self, user_id: UserId) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>> {
+        Box::pin(async move {
+            Ok(AuthenticatedIdentity {
+                user_id,
+                github_user_id: GitHubUserId::new(42).unwrap(),
+                login: "browser-user".to_owned(),
+                display_name: Some("Browser User".to_owned()),
+                verified_email_status: VerifiedEmailStatus::Available,
+            })
+        })
+    }
+}
+
+impl OAuthAttemptStore for BrowserBackend {
+    fn create(
+        &self,
+        _attempt: OAuthAttemptCreate,
+    ) -> BoxFuture<'_, Result<UtcTimestamp, AuthFailure>> {
+        Box::pin(async { Err(AuthFailure::Internal) })
+    }
+
+    fn claim(
+        &self,
+        _state_hash: [u8; 32],
+        _browser_binding_hash: [u8; 32],
+    ) -> BoxFuture<'_, Result<OAuthAttemptClaim, AuthFailure>> {
+        Box::pin(async { Err(AuthFailure::InvalidFlow) })
+    }
+}
+
+impl OAuthCallbackFinalizer for BrowserBackend {
+    fn finalize_login(
+        &self,
+        _finalization: OAuthLoginFinalization,
+    ) -> BoxFuture<'_, Result<SessionRecord, AuthFailure>> {
+        Box::pin(async { Err(AuthFailure::Internal) })
+    }
+
+    fn finalize_failure(
+        &self,
+        _finalization: OAuthFailureFinalization,
+    ) -> BoxFuture<'_, Result<(), AuthFailure>> {
+        Box::pin(async { Err(AuthFailure::Internal) })
+    }
+}
+
+impl OAuthCompletionStore for BrowserBackend {
+    fn create(
+        &self,
+        _verifier_hash: [u8; 32],
+        _outcome: OAuthCompletionOutcome,
+        _request_id: CorrelationId,
+    ) -> BoxFuture<'_, Result<(), AuthFailure>> {
+        Box::pin(async { Err(AuthFailure::Internal) })
+    }
+
+    fn consume(
+        &self,
+        _verifier_hash: [u8; 32],
+    ) -> BoxFuture<'_, Result<OAuthCompletion, AuthFailure>> {
+        Box::pin(async { Err(AuthFailure::InvalidFlow) })
+    }
+}
+
+impl PreAuthRateLimiter for BrowserBackend {
+    fn check(
+        &self,
+        _client_ip: &str,
+        _kind: &'static str,
+    ) -> BoxFuture<'_, Result<(), AuthFailure>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl ExternalIdentityProvider for BrowserBackend {
+    fn authorization_url(
+        &self,
+        _state: &ProtocolSecret,
+        _pkce_challenge: &str,
+        _callback_url: &str,
+    ) -> Result<String, AuthFailure> {
+        Err(AuthFailure::Internal)
+    }
+
+    fn discover<'a>(
+        &'a self,
+        _authorization_code: ProtocolSecret,
+        _pkce_verifier: ProtocolSecret,
+        _callback_url: &'a str,
+    ) -> BoxFuture<'a, Result<NormalizedProviderIdentity, AuthFailure>> {
+        Box::pin(async { Err(AuthFailure::Internal) })
+    }
+}
+
+impl SecureRandom for BrowserBackend {
+    fn bytes(&self, _length: usize) -> Result<ProtocolSecret, AuthFailure> {
+        Err(AuthFailure::Internal)
+    }
+}
+
+fn app(backend: &Arc<BrowserBackend>) -> axum::Router {
+    router_with_auth(
+        Arc::new(HealthyProbe),
+        ProxyPolicy::default(),
+        Some(backend.auth_state(false)),
+    )
+}
+
+fn production_app(backend: &Arc<BrowserBackend>) -> axum::Router {
+    router_with_auth_and_security(
+        Arc::new(HealthyProbe),
+        ProxyPolicy::default(),
+        Some(backend.auth_state(true)),
+        BrowserSecurityPolicy::production(),
+    )
+}
+
+fn request(method: &str, uri: &str, headers: &[(&str, &str)], body: &str) -> Request<Body> {
+    let mut builder = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let mut request = builder.body(Body::from(body.to_owned())).unwrap();
+    request.extensions_mut().insert(ConnectInfo(SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        43_210,
+    )));
+    request
+}
+
+fn session_cookie_header(secure: bool) -> String {
+    format!(
+        "{}={SESSION_COOKIE_VALUE}",
+        if secure {
+            "__Host-linex_session"
+        } else {
+            "linex_session"
+        }
+    )
+}
+
+async fn error_code(response: axum::response::Response) -> String {
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    value["error"]["code"].as_str().unwrap().to_owned()
+}
+
+async fn assert_csrf_rejected(
+    backend: &Arc<BrowserBackend>,
+    method: &str,
+    headers: &[(&str, &str)],
+) {
+    let response = app(backend)
+        .oneshot(request(method, "/api/v1/auth/logout", headers, "{}"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(error_code(response).await, "csrf_validation_failed");
+}
+
+#[tokio::test]
+async fn authenticated_reads_reuse_one_authoritative_boundary_and_return_csrf_no_store() {
+    let backend = Arc::new(BrowserBackend::new());
+    let cookie = session_cookie_header(false);
+    let me = app(&backend)
+        .oneshot(request("GET", "/api/v1/me", &[("cookie", &cookie)], ""))
+        .await
+        .unwrap();
+    assert_eq!(me.status(), StatusCode::OK);
+
+    let csrf = app(&backend)
+        .oneshot(request(
+            "GET",
+            "/api/v1/auth/csrf-token",
+            &[("cookie", &cookie)],
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(csrf.status(), StatusCode::OK);
+    assert_eq!(csrf.headers()[header::CACHE_CONTROL], "no-store");
+    let body = to_bytes(csrf.into_body(), 4096).await.unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["csrf_token"], BrowserBackend::csrf_value());
+}
+
+#[tokio::test]
+async fn invalid_and_malformed_sessions_clear_but_missing_and_outage_sessions_do_not() {
+    let backend = Arc::new(BrowserBackend::new());
+    *backend.session_failure.lock().unwrap() = Some(SessionFailure::Invalid);
+    let invalid_cookie = session_cookie_header(false);
+    let invalid = app(&backend)
+        .oneshot(request(
+            "GET",
+            "/api/v1/me",
+            &[("cookie", &invalid_cookie)],
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        invalid.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    );
+
+    *backend.session_failure.lock().unwrap() = Some(SessionFailure::Unavailable);
+    let unavailable = app(&backend)
+        .oneshot(request(
+            "GET",
+            "/api/v1/me",
+            &[("cookie", &invalid_cookie)],
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(unavailable.headers().get(header::SET_COOKIE).is_none());
+    assert_eq!(error_code(unavailable).await, "service_unavailable");
+
+    *backend.session_failure.lock().unwrap() = None;
+    let missing = app(&backend)
+        .oneshot(request("GET", "/api/v1/me", &[], ""))
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    assert!(missing.headers().get(header::SET_COOKIE).is_none());
+
+    for malformed in [
+        "linex_session=short".to_owned(),
+        format!("linex_session={SESSION_COOKIE_VALUE}; linex_session={SESSION_COOKIE_VALUE}"),
+        format!("other={}", "a".repeat(8 * 1024)),
+    ] {
+        let response = app(&backend)
+            .oneshot(request("GET", "/api/v1/me", &[("cookie", &malformed)], ""))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(response.headers().get(header::SET_COOKIE).is_some());
+    }
+}
+
+#[tokio::test]
+async fn csrf_attack_shapes_share_one_non_oracular_failure() {
+    let backend = Arc::new(BrowserBackend::new());
+    let cookie = session_cookie_header(false);
+    let csrf = BrowserBackend::csrf_value();
+    let other_session_csrf = URL_SAFE_NO_PAD.encode([0xD4; 32]);
+    let attacks: Vec<Vec<(&str, String)>> = vec![
+        vec![
+            ("cookie", cookie.clone()),
+            ("origin", UI_ORIGIN.to_owned()),
+            ("content-type", "application/json".to_owned()),
+        ],
+        vec![
+            ("cookie", cookie.clone()),
+            ("origin", UI_ORIGIN.to_owned()),
+            ("content-type", "application/json".to_owned()),
+            ("x-csrf-token", other_session_csrf),
+        ],
+        vec![
+            ("cookie", cookie.clone()),
+            ("origin", "https://hostile.invalid".to_owned()),
+            ("content-type", "application/json".to_owned()),
+            ("x-csrf-token", csrf.clone()),
+        ],
+        vec![
+            ("cookie", cookie.clone()),
+            ("origin", "null".to_owned()),
+            ("content-type", "application/json".to_owned()),
+            ("x-csrf-token", csrf.clone()),
+        ],
+        vec![
+            ("cookie", cookie.clone()),
+            ("content-type", "application/json".to_owned()),
+            ("x-csrf-token", csrf.clone()),
+        ],
+        vec![
+            ("cookie", cookie.clone()),
+            ("origin", UI_ORIGIN.to_owned()),
+            ("content-type", "text/plain".to_owned()),
+            ("x-csrf-token", csrf.clone()),
+        ],
+        vec![
+            ("cookie", cookie.clone()),
+            ("origin", UI_ORIGIN.to_owned()),
+            ("content-type", "application/json".to_owned()),
+            ("sec-fetch-site", "cross-site".to_owned()),
+            ("x-csrf-token", csrf.clone()),
+        ],
+        vec![
+            ("cookie", cookie.clone()),
+            ("origin", UI_ORIGIN.to_owned()),
+            ("content-type", "application/json".to_owned()),
+            ("x-csrf-token", format!("{csrf}A")),
+        ],
+    ];
+    for headers in attacks {
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        assert_csrf_rejected(&backend, "POST", &borrowed).await;
+    }
+
+    assert_csrf_rejected(
+        &backend,
+        "POST",
+        &[
+            ("cookie", &cookie),
+            ("origin", UI_ORIGIN),
+            ("content-type", "application/json"),
+            ("x-csrf-token", &csrf),
+            ("x-csrf-token", &csrf),
+        ],
+    )
+    .await;
+    assert_csrf_rejected(
+        &backend,
+        "POST",
+        &[
+            ("cookie", &cookie),
+            ("origin", UI_ORIGIN),
+            ("origin", UI_ORIGIN),
+            ("content-type", "application/json"),
+            ("x-csrf-token", &csrf),
+        ],
+    )
+    .await;
+    assert_csrf_rejected(
+        &backend,
+        "PUT",
+        &[
+            ("cookie", &cookie),
+            ("origin", UI_ORIGIN),
+            ("content-type", "application/json"),
+            ("x-csrf-token", "wrong"),
+        ],
+    )
+    .await;
+    assert_eq!(backend.revocations.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn logout_rejects_invalid_json_without_revoking() {
+    let backend = Arc::new(BrowserBackend::new());
+    let cookie = session_cookie_header(false);
+    let csrf = BrowserBackend::csrf_value();
+    for body in ["{", r#"{"unexpected":true}"#] {
+        let response = app(&backend)
+            .oneshot(request(
+                "POST",
+                "/api/v1/auth/logout",
+                &[
+                    ("cookie", &cookie),
+                    ("origin", UI_ORIGIN),
+                    ("content-type", "application/json"),
+                    ("x-csrf-token", &csrf),
+                ],
+                body,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(error_code(response).await, "invalid_request");
+    }
+    assert_eq!(backend.revocations.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn logout_reports_success_only_after_commit_and_clears_the_exact_cookie() {
+    let backend = Arc::new(BrowserBackend::new());
+    let cookie = session_cookie_header(true);
+    let csrf = BrowserBackend::csrf_value();
+    let valid_headers = [
+        ("cookie", cookie.as_str()),
+        ("origin", UI_ORIGIN),
+        ("content-type", "application/json"),
+        ("sec-fetch-site", "same-site"),
+        ("x-csrf-token", csrf.as_str()),
+    ];
+    let response = production_app(&backend)
+        .oneshot(request("POST", "/api/v1/auth/logout", &valid_headers, "{}"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(backend.revocations.load(Ordering::SeqCst), 1);
+    let clearing = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(clearing.starts_with("__Host-linex_session=; Path=/; Max-Age=0;"));
+    assert!(clearing.contains("HttpOnly; SameSite=Lax; Secure"));
+    assert!(!clearing.contains("Domain="));
+
+    let repeated = production_app(&backend)
+        .oneshot(request("POST", "/api/v1/auth/logout", &valid_headers, "{}"))
+        .await
+        .unwrap();
+    assert_eq!(repeated.status(), StatusCode::UNAUTHORIZED);
+    assert!(repeated.headers().get(header::SET_COOKIE).is_some());
+}
+
+#[tokio::test]
+async fn logout_database_failure_is_not_success_and_does_not_clear_the_cookie() {
+    let backend = Arc::new(BrowserBackend::new());
+    *backend.revocation_failure.lock().unwrap() = Some(SessionFailure::Unavailable);
+    let cookie = session_cookie_header(false);
+    let csrf = BrowserBackend::csrf_value();
+    let response = app(&backend)
+        .oneshot(request(
+            "POST",
+            "/api/v1/auth/logout",
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("x-csrf-token", &csrf),
+            ],
+            "{}",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(response.headers().get(header::SET_COOKIE).is_none());
+    assert!(backend.active.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn credentialed_cors_preflight_is_exact_and_runs_before_authentication() {
+    let backend = Arc::new(BrowserBackend::new());
+    let response = app(&backend)
+        .oneshot(request(
+            "OPTIONS",
+            "/api/v1/auth/logout",
+            &[
+                ("origin", UI_ORIGIN),
+                ("access-control-request-method", "POST"),
+                (
+                    "access-control-request-headers",
+                    "content-type,x-csrf-token",
+                ),
+            ],
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        UI_ORIGIN
+    );
+    assert_eq!(
+        response.headers()[header::ACCESS_CONTROL_ALLOW_CREDENTIALS],
+        "true"
+    );
+    assert!(response.headers().get(header::SET_COOKIE).is_none());
+
+    let hostile = app(&backend)
+        .oneshot(request(
+            "OPTIONS",
+            "/api/v1/auth/logout",
+            &[
+                ("origin", "https://hostile.invalid"),
+                ("access-control-request-method", "POST"),
+            ],
+            "",
+        ))
+        .await
+        .unwrap();
+    assert!(
+        hostile
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none(),
+        "hostile preflight response headers: {:?}",
+        hostile.headers()
+    );
+}
+
+#[tokio::test]
+async fn manager_security_headers_cover_success_error_redirect_and_not_found() {
+    let backend = Arc::new(BrowserBackend::new());
+    let cookie = session_cookie_header(true);
+    for response in [
+        production_app(&backend)
+            .oneshot(request("GET", "/api/v1/me", &[("cookie", &cookie)], ""))
+            .await
+            .unwrap(),
+        production_app(&backend)
+            .oneshot(request("GET", "/api/v1/me", &[], ""))
+            .await
+            .unwrap(),
+        production_app(&backend)
+            .oneshot(request("GET", "/api/v1/missing", &[], ""))
+            .await
+            .unwrap(),
+        production_app(&backend)
+            .oneshot(request("GET", "/api/v1/auth/github/callback", &[], ""))
+            .await
+            .unwrap(),
+    ] {
+        assert_eq!(
+            response.headers()[header::CONTENT_SECURITY_POLICY],
+            "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        );
+        assert_eq!(response.headers()[header::X_FRAME_OPTIONS], "DENY");
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
+        assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(response.headers()["x-xss-protection"], "0");
+        assert_eq!(
+            response.headers()["cross-origin-opener-policy"],
+            "same-origin"
+        );
+        assert_eq!(
+            response.headers()["cross-origin-resource-policy"],
+            "same-site"
+        );
+        assert_eq!(
+            response.headers()[header::STRICT_TRANSPORT_SECURITY],
+            "max-age=31536000"
+        );
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(response.headers().get("permissions-policy").is_some());
+    }
+
+    let development = app(&backend)
+        .oneshot(request("GET", "/api/v1/me", &[("cookie", &cookie)], ""))
+        .await
+        .unwrap();
+    assert!(
+        development
+            .headers()
+            .get(header::STRICT_TRANSPORT_SECURITY)
+            .is_none()
+    );
+}

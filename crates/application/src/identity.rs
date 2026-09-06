@@ -133,13 +133,14 @@ pub struct OAuthCompletion {
 }
 
 /// Atomic successful OAuth-to-final-session handoff inputs.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct OAuthLoginFinalization {
     pub attempt_id: OAuthAttemptId,
     pub user_id: UserId,
     pub session_id: SessionId,
-    pub session_verifier_hash: [u8; 32],
-    pub previous_session_verifier_hash: Option<[u8; 32]>,
+    pub session_verifier_hash: SessionVerifierHash,
+    pub session_csrf_token: CsrfToken,
+    pub previous_session_verifier_hash: Option<SessionVerifierHash>,
     pub completion_verifier_hash: [u8; 32],
     pub request_id: CorrelationId,
 }
@@ -153,19 +154,150 @@ pub struct OAuthFailureFinalization {
     pub request_id: CorrelationId,
 }
 
-/// Minimal final-format server-side session projection.
+/// Recoverable session-bound CSRF proof.
+///
+/// This value cannot authenticate a request without the separate `HttpOnly`
+/// session credential. Debug output is deliberately redacted because the
+/// browser-visible proof remains sensitive request material.
+#[derive(Clone)]
+pub struct CsrfToken(Zeroizing<Vec<u8>>);
+
+impl CsrfToken {
+    pub const LENGTH: usize = 32;
+
+    #[must_use]
+    pub fn new(value: [u8; Self::LENGTH]) -> Self {
+        Self(Zeroizing::new(value.to_vec()))
+    }
+
+    /// Constructs a token from an exact database byte representation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionFailure::Internal`] for an invalid trusted-adapter
+    /// representation.
+    pub fn from_bytes(value: Vec<u8>) -> Result<Self, SessionFailure> {
+        let value = Zeroizing::new(value);
+        if value.len() != Self::LENGTH {
+            return Err(SessionFailure::Internal);
+        }
+        Ok(Self(value))
+    }
+
+    /// Copies an exact short-lived random source into zeroizing storage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionFailure::Internal`] if the source is not 32 bytes.
+    pub fn from_slice(value: &[u8]) -> Result<Self, SessionFailure> {
+        Self::from_bytes(value.to_vec())
+    }
+
+    #[must_use]
+    pub fn expose(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for CsrfToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("CsrfToken(<redacted>)")
+    }
+}
+
+/// Hash-only lookup value for an opaque browser session credential.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct SessionVerifierHash([u8; 32]);
+
+impl SessionVerifierHash {
+    #[must_use]
+    pub const fn new(value: [u8; 32]) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn expose(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SessionVerifierHash {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SessionVerifierHash(<redacted>)")
+    }
+}
+
+/// Stable internal reason recorded when a session is invalidated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionRevocationReason {
+    CurrentLogout,
+    Rotation,
+    UserWide,
+    SchemaUpgrade,
+}
+
+impl SessionRevocationReason {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CurrentLogout => "current_logout",
+            Self::Rotation => "rotation",
+            Self::UserWide => "user_wide",
+            Self::SchemaUpgrade => "schema_upgrade",
+        }
+    }
+}
+
+/// Stable session-specific failure categories crossing persistence seams.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionFailure {
+    Invalid,
+    Unavailable,
+    Internal,
+}
+
+/// Inputs for issuing one opaque session and its independent CSRF binding.
+#[derive(Clone, Debug)]
+pub struct SessionIssue {
+    pub id: SessionId,
+    pub user_id: UserId,
+    pub verifier_hash: SessionVerifierHash,
+    pub csrf_token: CsrfToken,
+}
+
+/// Inputs for atomically replacing one authenticated session.
+#[derive(Clone, Debug)]
+pub struct SessionRotation {
+    pub current_session_id: SessionId,
+    pub replacement_session_id: SessionId,
+    pub replacement_verifier_hash: SessionVerifierHash,
+    pub replacement_csrf_token: CsrfToken,
+}
+
+/// Final-format server-side session projection after issuance or rotation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SessionRecord {
     pub id: SessionId,
     pub user_id: UserId,
     pub inactivity_expires_at: UtcTimestamp,
     pub absolute_expires_at: UtcTimestamp,
-    pub revoked: bool,
+    pub cookie_max_age_seconds: u64,
+}
+
+/// Active authenticated session state loaded authoritatively from PostgreSQL.
+#[derive(Clone, Debug)]
+pub struct AuthenticatedSession {
+    pub id: SessionId,
+    pub user_id: UserId,
+    pub inactivity_expires_at: UtcTimestamp,
+    pub absolute_expires_at: UtcTimestamp,
+    pub csrf_token: CsrfToken,
+    pub renewed: bool,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ProtocolSecret;
+    use super::{CsrfToken, ProtocolSecret, SessionVerifierHash};
 
     #[test]
     fn protocol_secret_debug_is_always_redacted() {
@@ -173,5 +305,17 @@ mod tests {
         let rendered = format!("{secret:?}");
         assert_eq!(rendered, "ProtocolSecret(<redacted>)");
         assert!(!rendered.contains("canary"));
+    }
+
+    #[test]
+    fn session_security_values_have_redacted_debug_output() {
+        assert_eq!(
+            format!("{:?}", CsrfToken::new([0xA5; 32])),
+            "CsrfToken(<redacted>)"
+        );
+        assert_eq!(
+            format!("{:?}", SessionVerifierHash::new([0xB6; 32])),
+            "SessionVerifierHash(<redacted>)"
+        );
     }
 }

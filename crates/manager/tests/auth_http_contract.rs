@@ -15,11 +15,12 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use linex_application::{
-    AuthFailure, AuthenticatedIdentity, BoxFuture, ExternalIdentityProvider, IdentityRepository,
-    NormalizedProviderIdentity, OAuthAttemptClaim, OAuthAttemptCreate, OAuthAttemptStore,
-    OAuthCallbackFinalizer, OAuthCompletion, OAuthCompletionOutcome, OAuthCompletionStore,
-    OAuthFailureFinalization, OAuthLoginFinalization, PreAuthRateLimiter, ProtocolSecret,
-    RetryAfterSeconds, SecureRandom, SessionRecord, SessionStore,
+    AuthFailure, AuthenticatedIdentity, AuthenticatedSession, BoxFuture, CurrentSessionInvalidator,
+    ExternalIdentityProvider, IdentityRepository, NormalizedProviderIdentity, OAuthAttemptClaim,
+    OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletion,
+    OAuthCompletionOutcome, OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization,
+    PreAuthRateLimiter, ProtocolSecret, RetryAfterSeconds, SecureRandom, SessionAuthenticator,
+    SessionFailure, SessionRecord, SessionVerifierHash,
 };
 use linex_domain::{
     CorrelationId, GitHubLogin, GitHubUserId, OAuthAttemptId, SessionId, UserId, UtcTimestamp,
@@ -46,11 +47,19 @@ impl ReadinessProbe for HealthyProbe {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuthorizationPersistenceFailure {
+    None,
+    RateLimit,
+    AttemptCreate,
+}
+
 struct FakeBackend {
     claim_used: AtomicBool,
     completion_create_fails: bool,
     completion_outcome: OAuthCompletionOutcome,
     rate_limit: Option<RetryAfterSeconds>,
+    authorization_persistence_failure: AuthorizationPersistenceFailure,
     login_finalization_fails: bool,
     finalized_logins: Mutex<Vec<OAuthLoginFinalization>>,
     finalized_failures: Mutex<Vec<OAuthFailureFinalization>>,
@@ -63,6 +72,7 @@ impl FakeBackend {
             completion_create_fails: false,
             completion_outcome: OAuthCompletionOutcome::Authenticated,
             rate_limit: None,
+            authorization_persistence_failure: AuthorizationPersistenceFailure::None,
             login_finalization_fails: false,
             finalized_logins: Mutex::new(Vec::new()),
             finalized_failures: Mutex::new(Vec::new()),
@@ -76,6 +86,7 @@ impl FakeBackend {
             completions: self.clone(),
             identities: self.clone(),
             sessions: self.clone(),
+            current_session_invalidator: self.clone(),
             rate_limiter: self.clone(),
             provider: self.clone(),
             random: self.clone(),
@@ -84,7 +95,6 @@ impl FakeBackend {
             ui_origin: "http://127.0.0.1:3000".to_owned(),
             session_cookie_name: "linex_session".to_owned(),
             session_cookie_secure: false,
-            session_cookie_max_age: 2_592_000,
             platform_admin_github_ids: Arc::new(BTreeSet::new()),
         }
     }
@@ -95,7 +105,15 @@ impl OAuthAttemptStore for FakeBackend {
         &self,
         _attempt: OAuthAttemptCreate,
     ) -> BoxFuture<'_, Result<UtcTimestamp, AuthFailure>> {
-        Box::pin(async { Ok("2026-09-06T12:10:00Z".parse().unwrap()) })
+        let fails = self.authorization_persistence_failure
+            == AuthorizationPersistenceFailure::AttemptCreate;
+        Box::pin(async move {
+            if fails {
+                Err(AuthFailure::PersistenceUnavailable)
+            } else {
+                Ok("2026-09-06T12:10:00Z".parse().unwrap())
+            }
+        })
     }
 
     fn claim(
@@ -122,6 +140,8 @@ impl OAuthCallbackFinalizer for FakeBackend {
         &self,
         finalization: OAuthLoginFinalization,
     ) -> BoxFuture<'_, Result<SessionRecord, AuthFailure>> {
+        let session_id = finalization.session_id;
+        let user_id = finalization.user_id;
         self.finalized_logins.lock().unwrap().push(finalization);
         let fails = self.login_finalization_fails;
         Box::pin(async move {
@@ -129,11 +149,11 @@ impl OAuthCallbackFinalizer for FakeBackend {
                 Err(AuthFailure::PersistenceUnavailable)
             } else {
                 Ok(SessionRecord {
-                    id: finalization.session_id,
-                    user_id: finalization.user_id,
+                    id: session_id,
+                    user_id,
                     inactivity_expires_at: "2026-09-13T12:00:00Z".parse().unwrap(),
                     absolute_expires_at: "2026-10-06T12:00:00Z".parse().unwrap(),
-                    revoked: false,
+                    cookie_max_age_seconds: 2_592_000,
                 })
             }
         })
@@ -200,22 +220,18 @@ impl IdentityRepository for FakeBackend {
     }
 }
 
-impl SessionStore for FakeBackend {
-    fn issue(
+impl SessionAuthenticator for FakeBackend {
+    fn authenticate_and_renew(
         &self,
-        _id: SessionId,
-        _user_id: UserId,
-        _verifier_hash: [u8; 32],
-        _previous_verifier_hash: Option<[u8; 32]>,
-    ) -> BoxFuture<'_, Result<SessionRecord, AuthFailure>> {
-        Box::pin(async { Err(AuthFailure::Internal) })
+        _verifier_hash: SessionVerifierHash,
+    ) -> BoxFuture<'_, Result<AuthenticatedSession, SessionFailure>> {
+        Box::pin(async { Err(SessionFailure::Invalid) })
     }
+}
 
-    fn authenticate(
-        &self,
-        _verifier_hash: [u8; 32],
-    ) -> BoxFuture<'_, Result<SessionRecord, AuthFailure>> {
-        Box::pin(async { Err(AuthFailure::InvalidFlow) })
+impl CurrentSessionInvalidator for FakeBackend {
+    fn revoke_current(&self, _session_id: SessionId) -> BoxFuture<'_, Result<(), SessionFailure>> {
+        Box::pin(async { Err(SessionFailure::Invalid) })
     }
 }
 
@@ -226,7 +242,12 @@ impl PreAuthRateLimiter for FakeBackend {
         _kind: &'static str,
     ) -> BoxFuture<'_, Result<(), AuthFailure>> {
         let rate_limit = self.rate_limit;
+        let fails =
+            self.authorization_persistence_failure == AuthorizationPersistenceFailure::RateLimit;
         Box::pin(async move {
+            if fails {
+                return Err(AuthFailure::PersistenceUnavailable);
+            }
             rate_limit.map_or(Ok(()), |retry_after| {
                 Err(AuthFailure::RateLimited(retry_after))
             })
@@ -521,6 +542,42 @@ async fn completion_exposes_verified_email_and_rate_limit_failures_safely() {
 }
 
 #[tokio::test]
+async fn authenticated_completion_rejects_and_clears_a_confirmed_invalid_session() {
+    let backend = Arc::new(FakeBackend::new());
+    let response = app(&backend)
+        .oneshot(request(
+            "POST",
+            "/api/v1/auth/github/completion",
+            &[
+                ("origin", "http://127.0.0.1:3000"),
+                ("x-linex-auth-completion", "1"),
+                (
+                    "cookie",
+                    &format!("linex_oauth_completion={BINDING}; linex_session={BINDING}"),
+                ),
+            ],
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let cookies = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        cookies
+            .iter()
+            .any(|value| value.starts_with("linex_session=;"))
+    );
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["error"]["code"], "authentication_required");
+}
+
+#[tokio::test]
 async fn authorization_rate_limit_has_retry_metadata_and_exact_cors_origin() {
     let backend = Arc::new(FakeBackend {
         rate_limit: Some(RetryAfterSeconds::new(23).unwrap()),
@@ -555,4 +612,60 @@ async fn authorization_rate_limit_has_retry_metadata_and_exact_cors_origin() {
         .unwrap();
     assert!(exposed.contains("retry-after"));
     assert!(exposed.contains("x-request-id"));
+
+    let duplicate_origin = app(&Arc::new(FakeBackend::new()))
+        .oneshot(request(
+            "POST",
+            "/api/v1/auth/github/authorizations",
+            &[
+                ("origin", "http://127.0.0.1:3000"),
+                ("origin", "http://127.0.0.1:3000"),
+                ("content-type", "application/json"),
+            ],
+            "{}",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(duplicate_origin.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn authorization_start_persistence_failures_are_safe_service_unavailable_responses() {
+    for backend in [
+        Arc::new(FakeBackend {
+            authorization_persistence_failure: AuthorizationPersistenceFailure::RateLimit,
+            ..FakeBackend::new()
+        }),
+        Arc::new(FakeBackend {
+            authorization_persistence_failure: AuthorizationPersistenceFailure::AttemptCreate,
+            ..FakeBackend::new()
+        }),
+    ] {
+        let response = app(&backend)
+            .oneshot(request(
+                "POST",
+                "/api/v1/auth/github/authorizations",
+                &[
+                    ("origin", "http://127.0.0.1:3000"),
+                    ("content-type", "application/json"),
+                ],
+                "{}",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(response.headers().get(header::RETRY_AFTER).is_none());
+        assert!(response.headers().get(header::SET_COOKIE).is_none());
+        let request_id = response
+            .headers()
+            .get("x-request-id")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["error"]["code"], "service_unavailable");
+        assert_eq!(value["error"]["request_id"], request_id);
+    }
 }

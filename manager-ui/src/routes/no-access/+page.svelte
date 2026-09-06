@@ -2,14 +2,25 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
+  import {
+    listenForCommittedLogout,
+    logoutCurrentSession,
+    publishCommittedLogout,
+  } from '$lib/api/browser-session';
   import { loadCurrentUser, safeApiFailure, type SafeApiFailure } from '$lib/api/client';
   import type { CurrentUserResponse } from '$lib/api/generated/types.gen';
 
   let user = $state<CurrentUserResponse | undefined>();
   let failure = $state<SafeApiFailure | undefined>();
+  let logoutFailure = $state<SafeApiFailure | undefined>();
+  let logoutState = $state<'idle' | 'pending' | 'already_inactive'>('idle');
 
   async function loadIdentity() {
-    const result = await loadCurrentUser();
+    const result = await loadCurrentUser().catch(() => undefined);
+    if (!result) {
+      failure = safeApiFailure(undefined);
+      return;
+    }
     if (result.data) {
       user = result.data;
       return;
@@ -21,8 +32,28 @@
     failure = safeApiFailure(result.error);
   }
 
+  async function signOut() {
+    logoutState = 'pending';
+    logoutFailure = undefined;
+    const result = await logoutCurrentSession();
+    if (result.kind === 'committed') {
+      publishCommittedLogout();
+      await goto(resolve('/login'), { replaceState: true });
+      return;
+    }
+    if (result.kind === 'already_inactive') {
+      logoutState = 'already_inactive';
+      return;
+    }
+    logoutFailure = result.failure;
+    logoutState = 'idle';
+  }
+
   onMount(() => {
     void loadIdentity();
+    return listenForCommittedLogout(() => {
+      void goto(resolve('/login'), { replaceState: true });
+    });
   });
 </script>
 
@@ -63,6 +94,32 @@
         <dd>{user.invitation_eligible ? 'Yes' : 'No'}</dd>
       </div>
     </dl>
+
+    <button
+      class="secondary-action"
+      type="button"
+      disabled={logoutState === 'pending'}
+      aria-busy={logoutState === 'pending'}
+      onclick={signOut}
+    >
+      {logoutState === 'pending' ? 'Signing out…' : 'Sign out'}
+    </button>
+    <div aria-live="polite" aria-atomic="true">
+      {#if logoutState === 'already_inactive'}
+        <p class="logout-status">
+          This session is already signed out. <a href={resolve('/login')}>Return to sign in</a>.
+        </p>
+      {:else if logoutFailure}
+        <p class="status-card" role="alert">
+          {logoutFailure.message}
+          {#if logoutFailure.requestId}
+            <span class="request-id">Request ID: {logoutFailure.requestId}</span>
+          {/if}
+        </p>
+      {:else if logoutState === 'pending'}
+        <p class="logout-status">Waiting for Linex to commit sign-out…</p>
+      {/if}
+    </div>
   {:else if failure}
     <p class="eyebrow">Linex identity</p>
     <h1 id="access-heading">We couldn’t load your access.</h1>
@@ -120,6 +177,39 @@
 
   dd {
     margin: 0;
+    font-weight: 700;
+  }
+
+  .secondary-action {
+    min-height: 2.75rem;
+    margin-top: 1.5rem;
+    padding: 0.65rem 1rem;
+    border: 1px solid #8d9891;
+    border-radius: 0.65rem;
+    color: #17221d;
+    background: #fff;
+    cursor: pointer;
+    font-weight: 700;
+  }
+
+  .secondary-action:hover:not(:disabled) {
+    border-color: #17221d;
+    background: #f1f4f1;
+  }
+
+  .secondary-action:disabled {
+    cursor: wait;
+    opacity: 0.65;
+  }
+
+  .logout-status {
+    margin: 1rem 0 0;
+    color: #526058;
+    line-height: 1.5;
+  }
+
+  .logout-status a {
+    color: #0a694a;
     font-weight: 700;
   }
 

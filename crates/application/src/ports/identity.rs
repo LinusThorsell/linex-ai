@@ -5,9 +5,10 @@ use core::{future::Future, pin::Pin};
 use linex_domain::{CorrelationId, SessionId, UserId, UtcTimestamp};
 
 use crate::identity::{
-    AuthFailure, AuthenticatedIdentity, NormalizedProviderIdentity, OAuthAttemptClaim,
-    OAuthAttemptCreate, OAuthCompletion, OAuthCompletionOutcome, OAuthFailureFinalization,
-    OAuthLoginFinalization, ProtocolSecret, SessionRecord,
+    AuthFailure, AuthenticatedIdentity, AuthenticatedSession, NormalizedProviderIdentity,
+    OAuthAttemptClaim, OAuthAttemptCreate, OAuthCompletion, OAuthCompletionOutcome,
+    OAuthFailureFinalization, OAuthLoginFinalization, ProtocolSecret, SessionFailure, SessionIssue,
+    SessionRecord, SessionRotation, SessionVerifierHash,
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -87,20 +88,35 @@ pub trait OAuthCompletionStore: Send + Sync {
     ) -> BoxFuture<'_, Result<OAuthCompletion, AuthFailure>>;
 }
 
-/// Minimal M2.1 server-side session boundary, extended by M2.2.
-pub trait SessionStore: Send + Sync {
-    fn issue(
-        &self,
-        id: SessionId,
-        user_id: UserId,
-        verifier_hash: [u8; 32],
-        previous_verifier_hash: Option<[u8; 32]>,
-    ) -> BoxFuture<'_, Result<SessionRecord, AuthFailure>>;
+/// Issues a new independently usable browser session.
+pub trait SessionIssuer: Send + Sync {
+    fn issue(&self, issue: SessionIssue) -> BoxFuture<'_, Result<SessionRecord, SessionFailure>>;
+}
 
-    fn authenticate(
+/// Authenticates and conditionally renews one browser session atomically.
+pub trait SessionAuthenticator: Send + Sync {
+    fn authenticate_and_renew(
         &self,
-        verifier_hash: [u8; 32],
-    ) -> BoxFuture<'_, Result<SessionRecord, AuthFailure>>;
+        verifier_hash: SessionVerifierHash,
+    ) -> BoxFuture<'_, Result<AuthenticatedSession, SessionFailure>>;
+}
+
+/// Commits invalidation of the current browser session.
+pub trait CurrentSessionInvalidator: Send + Sync {
+    fn revoke_current(&self, session_id: SessionId) -> BoxFuture<'_, Result<(), SessionFailure>>;
+}
+
+/// Revokes every active global identity session for one user.
+pub trait UserSessionInvalidator: Send + Sync {
+    fn revoke_all_for_user(&self, user_id: UserId) -> BoxFuture<'_, Result<u64, SessionFailure>>;
+}
+
+/// Atomically rotates one active session without extending its absolute life.
+pub trait SessionRotator: Send + Sync {
+    fn rotate(
+        &self,
+        rotation: SessionRotation,
+    ) -> BoxFuture<'_, Result<SessionRecord, SessionFailure>>;
 }
 
 /// Replica-safe rate limiting for public pre-authentication endpoints.

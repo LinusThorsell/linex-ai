@@ -1,6 +1,8 @@
 //! Axum transport composition.
 
 pub mod auth;
+pub mod browser_security;
+pub mod browser_session;
 pub mod error;
 pub mod health;
 pub mod request_context;
@@ -9,7 +11,7 @@ use std::sync::Arc;
 
 use axum::{
     Router,
-    extract::Extension,
+    extract::{DefaultBodyLimit, Extension},
     http::{
         HeaderValue, Method,
         header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE},
@@ -20,7 +22,7 @@ use axum::{
 use health::{HealthState, ReadinessProbe};
 use linex_domain::{CorrelationId, ErrorCode};
 use request_context::ProxyPolicy;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::sensitive_headers::{
     SetSensitiveRequestHeadersLayer, SetSensitiveResponseHeadersLayer,
 };
@@ -46,8 +48,32 @@ pub fn router_with_auth(
     proxy_policy: ProxyPolicy,
     auth_state: Option<AuthState>,
 ) -> Router {
-    let request_context_state =
-        request_context::OAuthRequestContextState::new(proxy_policy, auth_state.clone());
+    router_with_auth_and_security(
+        database_probe,
+        proxy_policy,
+        auth_state,
+        browser_security::BrowserSecurityPolicy::development(),
+    )
+}
+
+/// Build the complete HTTP service with an explicit environment header policy.
+///
+/// # Panics
+///
+/// Panics only if the already-validated UI origin cannot be represented as an
+/// HTTP header value, which indicates an internal configuration invariant was
+/// violated.
+pub fn router_with_auth_and_security(
+    database_probe: Arc<dyn ReadinessProbe>,
+    proxy_policy: ProxyPolicy,
+    auth_state: Option<AuthState>,
+    browser_security_policy: browser_security::BrowserSecurityPolicy,
+) -> Router {
+    let request_context_state = request_context::OAuthRequestContextState::new(
+        proxy_policy,
+        auth_state.clone(),
+        browser_security_policy,
+    );
     let health_state = HealthState::new(database_probe);
     let health_router = Router::new()
         .route("/live", get(health::liveness).fallback(method_not_allowed))
@@ -61,19 +87,29 @@ pub fn router_with_auth(
         let origin = HeaderValue::from_str(&auth_state.ui_origin)
             .expect("validated UI origin is an HTTP header value");
         let cors = CorsLayer::new()
-            .allow_origin(origin)
+            .allow_origin(AllowOrigin::list([origin]))
             .allow_credentials(true)
-            .allow_methods([Method::GET, Method::POST])
+            .allow_methods([
+                Method::GET,
+                Method::HEAD,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
             .allow_headers([
                 CONTENT_TYPE,
                 ORIGIN,
+                browser_security::CSRF_HEADER.clone(),
                 axum::http::HeaderName::from_static("x-linex-auth-completion"),
             ])
             .expose_headers([
                 axum::http::header::RETRY_AFTER,
                 axum::http::HeaderName::from_static("x-request-id"),
-            ]);
-        let auth_router = Router::new()
+            ])
+            .max_age(std::time::Duration::from_secs(600));
+        let public_auth_router = Router::new()
             .route(
                 "/auth/github/authorizations",
                 post(auth::create_authorization).fallback(method_not_allowed),
@@ -85,8 +121,26 @@ pub fn router_with_auth(
             .route(
                 "/auth/github/completion",
                 post(auth::consume_completion).fallback(method_not_allowed),
+            );
+        let logout_router = Router::new()
+            .route(
+                "/auth/logout",
+                post(auth::logout).fallback(method_not_allowed),
             )
+            .layer(DefaultBodyLimit::max(1024));
+        let authenticated_router = Router::new()
             .route("/me", get(auth::me).fallback(method_not_allowed))
+            .route(
+                "/auth/csrf-token",
+                get(auth::csrf_token).fallback(method_not_allowed),
+            )
+            .merge(logout_router)
+            .route_layer(middleware::from_fn_with_state(
+                auth_state.clone(),
+                browser_session::middleware,
+            ));
+        let auth_router = public_auth_router
+            .merge(authenticated_router)
             .layer(cors)
             .with_state(auth_state);
         api_router = api_router.merge(auth_router);
@@ -102,6 +156,7 @@ pub fn router_with_auth(
         .layer(SetSensitiveRequestHeadersLayer::new([
             AUTHORIZATION,
             COOKIE,
+            browser_security::CSRF_HEADER.clone(),
         ]))
         .layer(middleware::from_fn_with_state(
             request_context_state,
