@@ -4,6 +4,32 @@ export type ClientOptions = {
   baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type AddMembershipRequest = {
+  email: string;
+  role: OrganizationRoleDto;
+};
+
+export type AdminConfigurationResponse = {
+  platform_admin_allowlist_fingerprint: string;
+  platform_admin_count: number;
+};
+
+export type AdminMembershipPageResponse = {
+  items: Array<AdminMembershipResponse>;
+  next_cursor?: string | null;
+};
+
+export type AdminMembershipResponse = {
+  created_at: string;
+  display_name?: string | null;
+  github_login: string;
+  id: string;
+  revision: number;
+  role: OrganizationRoleDto;
+  suspended_user: boolean;
+  user_id: string;
+};
+
 /**
  * Safe inner public error payload.
  */
@@ -20,6 +46,10 @@ export type ApiErrorEnvelope = {
   error: ApiErrorBody;
 };
 
+export type ChangeMembershipRequest = {
+  role: OrganizationRoleDto;
+};
+
 export type CreateGitHubAuthorizationRequest = {
   [key: string]: unknown;
 };
@@ -29,8 +59,25 @@ export type CreateGitHubAuthorizationResponse = {
   expires_at: string;
 };
 
+export type CreateOrganizationRequest = {
+  display_name: string;
+  first_owner_email: string;
+};
+
 export type CsrfTokenResponse = {
   csrf_token: string;
+};
+
+export type CurrentOrganizationPageResponse = {
+  items: Array<CurrentOrganizationResponse>;
+  next_cursor?: string | null;
+};
+
+export type CurrentOrganizationResponse = OrganizationResponse & {
+  membership_created_at: string;
+  membership_id: string;
+  membership_revision: number;
+  role: OrganizationRoleDto;
 };
 
 export type CurrentUserResponse = {
@@ -66,9 +113,740 @@ export type LogoutRequest = {
   [key: string]: never;
 };
 
-export type OrganizationAccessDto = 'none';
+export type MembershipPageResponse = {
+  items: Array<MembershipResponse>;
+  next_cursor?: string | null;
+};
+
+export type MembershipResponse = {
+  created_at: string;
+  display_name?: string | null;
+  github_login: string;
+  id: string;
+  revision: number;
+  role: OrganizationRoleDto;
+  suspended_user: boolean;
+};
+
+export type OrganizationAccessDto = 'none' | 'available';
+
+export type OrganizationCreationResponse = {
+  first_owner: AdminMembershipResponse;
+  organization: OrganizationResponse;
+};
+
+export type OrganizationPageResponse = {
+  items: Array<OrganizationResponse>;
+  next_cursor?: string | null;
+};
+
+export type OrganizationResponse = {
+  created_at: string;
+  display_name: string;
+  id: string;
+  revision: number;
+  state: OrganizationStateDto;
+  suspended_at?: string | null;
+  updated_at: string;
+};
+
+export type OrganizationRoleDto = 'owner' | 'member';
+
+export type OrganizationStateDto = 'active' | 'suspended';
+
+export type RenameOrganizationRequest = {
+  display_name: string;
+};
+
+export type TransitionRequest = {
+  [key: string]: never;
+};
+
+export type UserResponse = {
+  created_at: string;
+  display_name?: string | null;
+  github_login: string;
+  id: string;
+  revision: number;
+  state: UserStateDto;
+  suspended_at?: string | null;
+  updated_at: string;
+};
+
+export type UserStateDto = 'active' | 'suspended';
 
 export type VerifiedEmailStatusDto = 'available' | 'missing';
+
+export type AdminConfigurationData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/v1/admin/configuration';
+};
+
+export type AdminConfigurationErrors = {
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminConfigurationError = AdminConfigurationErrors[keyof AdminConfigurationErrors];
+
+export type AdminConfigurationResponses = {
+  200: AdminConfigurationResponse;
+};
+
+export type AdminConfigurationResponse2 =
+  AdminConfigurationResponses[keyof AdminConfigurationResponses];
+
+export type ListAdminOrganizationsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/admin/organizations';
+};
+
+export type ListAdminOrganizationsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListAdminOrganizationsError =
+  ListAdminOrganizationsErrors[keyof ListAdminOrganizationsErrors];
+
+export type ListAdminOrganizationsResponses = {
+  200: OrganizationPageResponse;
+};
+
+export type ListAdminOrganizationsResponse =
+  ListAdminOrganizationsResponses[keyof ListAdminOrganizationsResponses];
+
+export type CreateOrganizationData = {
+  body: CreateOrganizationRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'Idempotency-Key': string;
+  };
+  path?: never;
+  query?: never;
+  url: '/api/v1/admin/organizations';
+};
+
+export type CreateOrganizationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type CreateOrganizationError = CreateOrganizationErrors[keyof CreateOrganizationErrors];
+
+export type CreateOrganizationResponses = {
+  201: OrganizationCreationResponse;
+};
+
+export type CreateOrganizationResponse =
+  CreateOrganizationResponses[keyof CreateOrganizationResponses];
+
+export type GetAdminOrganizationData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}';
+};
+
+export type GetAdminOrganizationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type GetAdminOrganizationError =
+  GetAdminOrganizationErrors[keyof GetAdminOrganizationErrors];
+
+export type GetAdminOrganizationResponses = {
+  200: OrganizationResponse;
+};
+
+export type GetAdminOrganizationResponse =
+  GetAdminOrganizationResponses[keyof GetAdminOrganizationResponses];
+
+export type RenameAdminOrganizationData = {
+  body: RenameOrganizationRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}';
+};
+
+export type RenameAdminOrganizationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RenameAdminOrganizationError =
+  RenameAdminOrganizationErrors[keyof RenameAdminOrganizationErrors];
+
+export type RenameAdminOrganizationResponses = {
+  200: OrganizationResponse;
+};
+
+export type RenameAdminOrganizationResponse =
+  RenameAdminOrganizationResponses[keyof RenameAdminOrganizationResponses];
+
+export type ListAdminMembersData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/members';
+};
+
+export type ListAdminMembersErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListAdminMembersError = ListAdminMembersErrors[keyof ListAdminMembersErrors];
+
+export type ListAdminMembersResponses = {
+  200: AdminMembershipPageResponse;
+};
+
+export type ListAdminMembersResponse = ListAdminMembersResponses[keyof ListAdminMembersResponses];
+
+export type AddAdminMemberData = {
+  body: AddMembershipRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'Idempotency-Key': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/members';
+};
+
+export type AddAdminMemberErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AddAdminMemberError = AddAdminMemberErrors[keyof AddAdminMemberErrors];
+
+export type AddAdminMemberResponses = {
+  201: AdminMembershipResponse;
+};
+
+export type AddAdminMemberResponse = AddAdminMemberResponses[keyof AddAdminMemberResponses];
+
+export type RemoveAdminMemberData = {
+  body?: never;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    membership_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/members/{membership_id}';
+};
+
+export type RemoveAdminMemberErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RemoveAdminMemberError = RemoveAdminMemberErrors[keyof RemoveAdminMemberErrors];
+
+export type RemoveAdminMemberResponses = {
+  204: void;
+};
+
+export type RemoveAdminMemberResponse =
+  RemoveAdminMemberResponses[keyof RemoveAdminMemberResponses];
+
+export type ChangeAdminMemberData = {
+  body: ChangeMembershipRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    membership_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/members/{membership_id}';
+};
+
+export type ChangeAdminMemberErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ChangeAdminMemberError = ChangeAdminMemberErrors[keyof ChangeAdminMemberErrors];
+
+export type ChangeAdminMemberResponses = {
+  200: AdminMembershipResponse;
+};
+
+export type ChangeAdminMemberResponse =
+  ChangeAdminMemberResponses[keyof ChangeAdminMemberResponses];
+
+export type ReactivateOrganizationData = {
+  body: TransitionRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/reactivate';
+};
+
+export type ReactivateOrganizationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReactivateOrganizationError =
+  ReactivateOrganizationErrors[keyof ReactivateOrganizationErrors];
+
+export type ReactivateOrganizationResponses = {
+  200: OrganizationResponse;
+};
+
+export type ReactivateOrganizationResponse =
+  ReactivateOrganizationResponses[keyof ReactivateOrganizationResponses];
+
+export type SuspendOrganizationData = {
+  body: TransitionRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/suspend';
+};
+
+export type SuspendOrganizationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type SuspendOrganizationError = SuspendOrganizationErrors[keyof SuspendOrganizationErrors];
+
+export type SuspendOrganizationResponses = {
+  200: OrganizationResponse;
+};
+
+export type SuspendOrganizationResponse =
+  SuspendOrganizationResponses[keyof SuspendOrganizationResponses];
+
+export type GetAdminUserData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    user_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/users/{user_id}';
+};
+
+export type GetAdminUserErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type GetAdminUserError = GetAdminUserErrors[keyof GetAdminUserErrors];
+
+export type GetAdminUserResponses = {
+  200: UserResponse;
+};
+
+export type GetAdminUserResponse = GetAdminUserResponses[keyof GetAdminUserResponses];
+
+export type ReactivateUserData = {
+  body: TransitionRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    user_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/users/{user_id}/reactivate';
+};
+
+export type ReactivateUserErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReactivateUserError = ReactivateUserErrors[keyof ReactivateUserErrors];
+
+export type ReactivateUserResponses = {
+  200: UserResponse;
+};
+
+export type ReactivateUserResponse = ReactivateUserResponses[keyof ReactivateUserResponses];
+
+export type SuspendUserData = {
+  body: TransitionRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    user_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/users/{user_id}/suspend';
+};
+
+export type SuspendUserErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type SuspendUserError = SuspendUserErrors[keyof SuspendUserErrors];
+
+export type SuspendUserResponses = {
+  200: UserResponse;
+};
+
+export type SuspendUserResponse = SuspendUserResponses[keyof SuspendUserResponses];
 
 export type CsrfTokenData = {
   body?: never;
@@ -277,6 +1055,308 @@ export type MeResponses = {
 };
 
 export type MeResponse = MeResponses[keyof MeResponses];
+
+export type ListCurrentOrganizationsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/me/organizations';
+};
+
+export type ListCurrentOrganizationsErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListCurrentOrganizationsError =
+  ListCurrentOrganizationsErrors[keyof ListCurrentOrganizationsErrors];
+
+export type ListCurrentOrganizationsResponses = {
+  200: CurrentOrganizationPageResponse;
+};
+
+export type ListCurrentOrganizationsResponse =
+  ListCurrentOrganizationsResponses[keyof ListCurrentOrganizationsResponses];
+
+export type GetOrganizationData = {
+  body?: never;
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}';
+};
+
+export type GetOrganizationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type GetOrganizationError = GetOrganizationErrors[keyof GetOrganizationErrors];
+
+export type GetOrganizationResponses = {
+  200: OrganizationResponse;
+};
+
+export type GetOrganizationResponse = GetOrganizationResponses[keyof GetOrganizationResponses];
+
+export type RenameOrganizationData = {
+  body: RenameOrganizationRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}';
+};
+
+export type RenameOrganizationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RenameOrganizationError = RenameOrganizationErrors[keyof RenameOrganizationErrors];
+
+export type RenameOrganizationResponses = {
+  200: OrganizationResponse;
+};
+
+export type RenameOrganizationResponse =
+  RenameOrganizationResponses[keyof RenameOrganizationResponses];
+
+export type ListMembersData = {
+  body?: never;
+  path: {
+    organization_id: string;
+  };
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/organizations/{organization_id}/members';
+};
+
+export type ListMembersErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListMembersError = ListMembersErrors[keyof ListMembersErrors];
+
+export type ListMembersResponses = {
+  200: MembershipPageResponse;
+};
+
+export type ListMembersResponse = ListMembersResponses[keyof ListMembersResponses];
+
+export type AddMemberData = {
+  body: AddMembershipRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'Idempotency-Key': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/members';
+};
+
+export type AddMemberErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AddMemberError = AddMemberErrors[keyof AddMemberErrors];
+
+export type AddMemberResponses = {
+  201: MembershipResponse;
+};
+
+export type AddMemberResponse = AddMemberResponses[keyof AddMemberResponses];
+
+export type RemoveMemberData = {
+  body?: never;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+  };
+  path: {
+    organization_id: string;
+    membership_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/members/{membership_id}';
+};
+
+export type RemoveMemberErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RemoveMemberError = RemoveMemberErrors[keyof RemoveMemberErrors];
+
+export type RemoveMemberResponses = {
+  204: void;
+};
+
+export type RemoveMemberResponse = RemoveMemberResponses[keyof RemoveMemberResponses];
+
+export type ChangeMemberData = {
+  body: ChangeMembershipRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+  };
+  path: {
+    organization_id: string;
+    membership_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/members/{membership_id}';
+};
+
+export type ChangeMemberErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ChangeMemberError = ChangeMemberErrors[keyof ChangeMemberErrors];
+
+export type ChangeMemberResponses = {
+  200: MembershipResponse;
+};
+
+export type ChangeMemberResponse = ChangeMemberResponses[keyof ChangeMemberResponses];
 
 export type GetLivenessData = {
   body?: never;

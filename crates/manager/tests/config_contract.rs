@@ -28,6 +28,7 @@ impl MapEnvironment {
             .with("LINEX_GITHUB_OAUTH_CLIENT_ID", "synthetic-client-id")
             .with("LINEX_GITHUB_OAUTH_CLIENT_SECRET", "synthetic-oauth-secret")
             .with("LINEX_GITHUB_API_VERSION", "2026-03-10")
+            .with("LINEX_PLATFORM_ADMIN_GITHUB_IDS", "9001")
             .with(
                 "LINEX_DATABASE_URL",
                 "postgresql://manager@database.example.invalid/linex?sslmode=verify-full",
@@ -221,6 +222,35 @@ fn complete_production_configuration_enables_only_required_oauth() {
     assert!(loaded.config.github_app.is_none());
     assert!(loaded.config.hetzner.is_none());
     assert!(loaded.warnings.is_empty());
+}
+
+#[test]
+fn platform_admin_allowlist_is_numeric_bounded_unique_and_sorted() {
+    let loaded = ManagerConfig::load(
+        &MapEnvironment::production().with("LINEX_PLATFORM_ADMIN_GITHUB_IDS", "9002,9001"),
+        &production_reader(),
+    )
+    .unwrap();
+    assert_eq!(loaded.config.platform_admin_github_ids, [9001, 9002]);
+
+    for value in ["", "0", "-1", "abc", "9001,9001", "9223372036854775808"] {
+        assert_error(
+            &MapEnvironment::production().with("LINEX_PLATFORM_ADMIN_GITHUB_IDS", value),
+            &production_reader(),
+            "LINEX_PLATFORM_ADMIN_GITHUB_IDS",
+            ConfigErrorKind::InvalidValue,
+        );
+    }
+    let too_many = (1..=33)
+        .map(|value| value.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    assert_error(
+        &MapEnvironment::production().with("LINEX_PLATFORM_ADMIN_GITHUB_IDS", &too_many),
+        &production_reader(),
+        "LINEX_PLATFORM_ADMIN_GITHUB_IDS",
+        ConfigErrorKind::InvalidValue,
+    );
 }
 
 #[test]
@@ -589,13 +619,15 @@ fn secret_canaries_never_appear_in_debug_or_configuration_errors() {
             &format!("postgresql://manager:{INLINE_CANARY}@db.invalid/linex"),
         )
         .with("LINEX_ENCRYPTION_ACTIVE_KEY_VERSION", "v1")
-        .with("LINEX_ENCRYPTION_ACTIVE_KEY_FILE", "/secret/encryption");
+        .with("LINEX_ENCRYPTION_ACTIVE_KEY_FILE", "/secret/encryption")
+        .with("LINEX_PLATFORM_ADMIN_GITHUB_IDS", "74198520");
     let reader = MockSecretReader::default().with("/secret/encryption", FILE_CANARY.as_bytes());
 
     let loaded = ManagerConfig::load(&environment, &reader).unwrap();
     let rendered = format!("{loaded:?}");
     assert!(!rendered.contains(INLINE_CANARY));
     assert!(!rendered.contains(FILE_CANARY));
+    assert!(!rendered.contains("74198520"));
     assert!(rendered.contains("<redacted>"));
 
     let conflict = environment.with("LINEX_DATABASE_URL_FILE", "/secret/path-canary");

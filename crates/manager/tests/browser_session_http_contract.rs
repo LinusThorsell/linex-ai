@@ -75,6 +75,8 @@ impl BrowserBackend {
 
     fn auth_state(self: &Arc<Self>, secure: bool) -> AuthState {
         AuthState {
+            platform_admin_allowlist_fingerprint: Arc::from("test-fingerprint"),
+            tenancy: None,
             attempts: self.clone(),
             callback_finalizer: self.clone(),
             completions: self.clone(),
@@ -582,6 +584,62 @@ async fn logout_database_failure_is_not_success_and_does_not_clear_the_cookie() 
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert!(response.headers().get(header::SET_COOKIE).is_none());
     assert!(backend.active.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn m2_3_routes_share_csrf_and_reestablish_numeric_admin_authority() {
+    let backend = Arc::new(BrowserBackend::new());
+    let cookie = session_cookie_header(false);
+    let organization_id = linex_domain::OrganizationId::generate();
+    let without_csrf = app(&backend)
+        .oneshot(request(
+            "PATCH",
+            &format!("/api/v1/organizations/{organization_id}"),
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("if-match", "\"rev-1\""),
+            ],
+            r#"{"display_name":"Changed"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(without_csrf.status(), StatusCode::FORBIDDEN);
+    assert_eq!(error_code(without_csrf).await, "csrf_validation_failed");
+
+    let csrf = BrowserBackend::csrf_value();
+    let valid_browser_proof = app(&backend)
+        .oneshot(request(
+            "PATCH",
+            &format!("/api/v1/organizations/{organization_id}"),
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("if-match", "\"rev-1\""),
+                ("x-csrf-token", &csrf),
+            ],
+            r#"{"display_name":"Changed"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        valid_browser_proof.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    let admin = app(&backend)
+        .oneshot(request(
+            "GET",
+            "/api/v1/admin/organizations",
+            &[("cookie", &cookie)],
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(admin.status(), StatusCode::FORBIDDEN);
+    assert_eq!(error_code(admin).await, "forbidden");
 }
 
 #[tokio::test]

@@ -17,15 +17,19 @@ const required = [
   'crates/application/src/lib.rs',
   'crates/application/src/ports/clock.rs',
   'crates/application/src/ports/identity.rs',
+  'crates/application/src/ports/tenancy.rs',
   'crates/application/src/ports/mod.rs',
+  'crates/application/src/tenancy.rs',
   'crates/domain/Cargo.toml',
   'crates/domain/src/actor.rs',
+  'crates/domain/src/audit.rs',
   'crates/domain/src/error.rs',
   'crates/domain/src/event.rs',
   'crates/domain/src/id.rs',
   'crates/domain/src/identity.rs',
   'crates/domain/src/lib.rs',
   'crates/domain/src/time.rs',
+  'crates/domain/src/tenancy.rs',
   'crates/manager/Cargo.toml',
   'crates/manager/src/database.rs',
   'crates/manager/src/auth.rs',
@@ -36,8 +40,10 @@ const required = [
   'crates/manager/src/http/auth.rs',
   'crates/manager/src/http/browser_security.rs',
   'crates/manager/src/http/browser_session.rs',
+  'crates/manager/src/http/conditional.rs',
   'crates/manager/src/http/mod.rs',
   'crates/manager/src/http/request_context.rs',
+  'crates/manager/src/http/organizations.rs',
   'crates/manager/src/lib.rs',
   'crates/manager/src/main.rs',
   'crates/manager/src/openapi.rs',
@@ -56,6 +62,7 @@ const required = [
   'crates/persistence-postgres/src/pool.rs',
   'crates/persistence-postgres/src/rate_limit.rs',
   'crates/persistence-postgres/src/session.rs',
+  'crates/persistence-postgres/src/tenancy.rs',
   'crates/persistence-postgres/src/tests.rs',
   'crates/provider-github/Cargo.toml',
   'crates/provider-github/src/lib.rs',
@@ -66,10 +73,12 @@ const required = [
   'migrations/00000000000003_github_oauth_identity.sql',
   'migrations/00000000000004_server_side_sessions.sql',
   'migrations/00000000000005_retain_session_rotation_lineage.sql',
+  'migrations/00000000000006_organization_membership_administration.sql',
   'deploy/compose/compose.yaml',
   'deploy/compose/compose.smoke.yaml',
   'docs/adr/0007-local-s3-development-service.md',
   'docs/adr/0011-m2-2-independent-review-remediation.md',
+  'docs/adr/0012-m2-3-organization-membership-administration.md',
   'tests/integration/postgres.mjs',
   'tests/compose/harness.mjs',
   'tests/compose/failure-contract.mjs',
@@ -86,7 +95,14 @@ const required = [
   'manager-ui/src/hooks.ts',
   'manager-ui/src/lib/api/browser-session.ts',
   'manager-ui/src/lib/api/client.ts',
+  'manager-ui/src/lib/api/organizations.ts',
   'manager-ui/src/lib/api/generated/index.ts',
+  'manager-ui/src/lib/components/OrganizationSwitcher.svelte',
+  'manager-ui/src/lib/components/SessionSignOut.svelte',
+  'manager-ui/src/routes/admin/organizations/+page.svelte',
+  'manager-ui/src/routes/admin/organizations/[organization_id]/+page.svelte',
+  'manager-ui/src/routes/organizations/+page.svelte',
+  'manager-ui/src/routes/organizations/[organization_id]/+page.svelte',
   'openapi/manager-v1.json',
   'pnpm-workspace.yaml',
   'rust-toolchain.toml',
@@ -109,7 +125,7 @@ assert(
   cargo.includes(
     'members = ["crates/application", "crates/domain", "crates/manager", "crates/persistence-postgres", "crates/provider-github"]',
   ),
-  'M2.2 Cargo workspace must contain exactly the approved application, domain, manager, persistence, and GitHub-provider crates',
+  'M2.3 Cargo workspace must contain exactly the approved application, domain, manager, persistence, and GitHub-provider crates',
 );
 assert(cargo.includes('resolver = "3"'), 'Cargo resolver 3 is required');
 
@@ -133,7 +149,7 @@ assert(tsconfig.compilerOptions.strict === true, 'manager UI TypeScript must be 
 const uiPackage = JSON.parse(readFileSync(`${root}/manager-ui/package.json`, 'utf8'));
 assert(uiPackage.devDependencies?.['@sveltejs/adapter-node'], 'adapter-node is required');
 assert(uiPackage.devDependencies?.svelte?.startsWith('5.'), 'Svelte 5 is required');
-assert(!uiPackage.dependencies, 'M2.2 manager UI must not declare runtime dependencies');
+assert(!uiPackage.dependencies, 'M2.3 manager UI must not declare runtime dependencies');
 
 const forbiddenDatabasePackages = new Set([
   '@neondatabase/serverless',
@@ -150,4 +166,4 @@ for (const section of ['dependencies', 'devDependencies', 'optionalDependencies'
   }
 }
 
-console.log('M2.2 infrastructure, Rust crate structure, and independent UI boundaries verified.');
+console.log('M2.3 infrastructure, Rust crate structure, and independent UI boundaries verified.');

@@ -7,13 +7,13 @@ GITLEAKS_IMAGE := docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071c
 .PHONY: help setup check-versions fmt fmt-check lint build-ui test test-unit check-license check-secrets check-targets generate generate-check dev stop reset-local test-integration test-e2e migrate compose-smoke compose-smoke-failure test-walking-skeleton
 
 help:
-	@echo "M2.2 supported targets:"
+	@echo "M2.3 supported targets:"
 	@echo "  setup          Fetch the pinned Cargo and pnpm dependency graphs"
 	@echo "  check-versions Verify Rust, Node.js, pnpm, Compose, Actionlint, and Chromium versions"
 	@echo "  fmt            Format repository-owned files"
 	@echo "  fmt-check      Check formatting without modifying files"
 	@echo "  lint           Compile and lint Rust, manifests, boundaries, JS, TS, and SvelteKit"
-	@echo "  build-ui       Build the SvelteKit login and no-access UI"
+	@echo "  build-ui       Build the SvelteKit identity, organization, and admin UI"
 	@echo "  generate       Regenerate canonical OpenAPI and the TypeScript Fetch client"
 	@echo "  generate-check Verify generated artifacts without rewriting them"
 	@echo "  test-unit      Run Rust unit/property/doc tests and repository policy tests"
@@ -23,11 +23,11 @@ help:
 	@echo "  reset-local    Remove only linex-dev data after an explicit confirmation"
 	@echo "  compose-smoke  Run the isolated Compose security and lifecycle contract"
 	@echo "  compose-smoke-failure Prove bounded failure diagnostics, canary detection, and cleanup"
-	@echo "  test-e2e       Run the browser-level fake GitHub OAuth and accessibility slice"
+	@echo "  test-e2e       Run the browser-level identity, tenancy, and accessibility slice"
 	@echo "  migrate        Apply and verify explicit PostgreSQL migrations"
 	@echo "  check-license  Verify project and dependency licenses"
 	@echo "  check-secrets  Scan Git history and the working tree with pinned Gitleaks"
-	@echo "  test           Run every meaningful M2.2 check"
+	@echo "  test           Run every meaningful M2.3 check"
 	@echo "The M4.7 walking skeleton target remains deliberately deferred."
 
 setup:

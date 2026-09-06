@@ -117,7 +117,7 @@
       "license": "MIT",
       "repository": "https://github.com/tokio-rs/axum",
       "defaultFeatures": false,
-      "features": ["http1", "json", "matched-path", "tokio"],
+      "features": ["http1", "json", "matched-path", "query", "tokio"],
       "kind": "normal",
       "kinds": {
         "linex-provider-github": "dev"
@@ -177,10 +177,16 @@
       "features": ["std"],
       "featureSets": {
         "linex-manager": ["derive", "std"],
+        "linex-persistence-postgres": ["derive", "std"],
         "linex-provider-github": ["derive", "std"]
       },
       "kind": "normal",
-      "crates": ["linex-domain", "linex-manager", "linex-provider-github"]
+      "crates": [
+        "linex-domain",
+        "linex-manager",
+        "linex-persistence-postgres",
+        "linex-provider-github"
+      ]
     },
     "serde_json": {
       "version": "1.0.151",
@@ -191,9 +197,16 @@
       "kind": "dev",
       "kinds": {
         "linex-manager": "normal",
+        "linex-persistence-postgres": "normal",
         "linex-provider-github": "normal"
       },
-      "crates": ["linex-application", "linex-domain", "linex-manager", "linex-provider-github"]
+      "crates": [
+        "linex-application",
+        "linex-domain",
+        "linex-manager",
+        "linex-persistence-postgres",
+        "linex-provider-github"
+      ]
     },
     "reqwest": {
       "version": "0.13.4",

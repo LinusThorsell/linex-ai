@@ -81,6 +81,8 @@ impl FakeBackend {
 
     fn auth_state(self: &Arc<Self>) -> AuthState {
         AuthState {
+            platform_admin_allowlist_fingerprint: Arc::from("test-fingerprint"),
+            tenancy: None,
             attempts: self.clone(),
             callback_finalizer: self.clone(),
             completions: self.clone(),

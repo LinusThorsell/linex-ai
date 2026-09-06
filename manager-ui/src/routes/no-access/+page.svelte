@@ -23,6 +23,9 @@
     }
     if (result.data) {
       user = result.data;
+      if (result.data.organization_access === 'available') {
+        await goto(resolve('/organizations'), { replaceState: true });
+      }
       return;
     }
     if (result.response?.status === 401) {
@@ -67,7 +70,8 @@
     <h1 id="access-heading">You’re in. Your workspace isn’t—yet.</h1>
     <p class="lede">
       Your GitHub identity is authenticated, but you do not currently have access to a Linex
-      organization. Ask an organization administrator for an invitation.
+      organization. Ask an organization Owner to add your existing Linex account using your exact
+      verified email.
     </p>
 
     {#if user.verified_email_status === 'missing'}
@@ -94,6 +98,12 @@
         <dd>{user.invitation_eligible ? 'Yes' : 'No'}</dd>
       </div>
     </dl>
+
+    {#if user.platform_administrator}
+      <a class="admin-action" href={resolve('/admin/organizations')}
+        >Open platform organization administration</a
+      >
+    {/if}
 
     <button
       class="secondary-action"
@@ -190,6 +200,13 @@
     background: #fff;
     cursor: pointer;
     font-weight: 700;
+  }
+
+  .admin-action {
+    display: inline-block;
+    margin-top: 1.5rem;
+    color: #0a694a;
+    font-weight: 750;
   }
 
   .secondary-action:hover:not(:disabled) {

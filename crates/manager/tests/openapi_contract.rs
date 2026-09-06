@@ -4,6 +4,10 @@ use linex_manager::openapi;
 use serde_json::Value;
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one generated-document contract verifies the exact complete public surface"
+)]
 fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
     let first = openapi::canonical_json().unwrap();
     let second = openapi::canonical_json().unwrap();
@@ -18,12 +22,26 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
     assert_eq!(
         paths.keys().cloned().collect::<BTreeSet<_>>(),
         BTreeSet::from([
+            "/api/v1/admin/configuration".to_owned(),
+            "/api/v1/admin/organizations".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/members".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/members/{membership_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/reactivate".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/suspend".to_owned(),
+            "/api/v1/admin/users/{user_id}".to_owned(),
+            "/api/v1/admin/users/{user_id}/reactivate".to_owned(),
+            "/api/v1/admin/users/{user_id}/suspend".to_owned(),
             "/api/v1/auth/csrf-token".to_owned(),
             "/api/v1/auth/github/authorizations".to_owned(),
             "/api/v1/auth/github/callback".to_owned(),
             "/api/v1/auth/github/completion".to_owned(),
             "/api/v1/auth/logout".to_owned(),
             "/api/v1/me".to_owned(),
+            "/api/v1/me/organizations".to_owned(),
+            "/api/v1/organizations/{organization_id}".to_owned(),
+            "/api/v1/organizations/{organization_id}/members".to_owned(),
+            "/api/v1/organizations/{organization_id}/members/{membership_id}".to_owned(),
             "/health/live".to_owned(),
             "/health/ready".to_owned(),
         ])
@@ -62,6 +80,48 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
     assert_eq!(csrf["schema"]["minLength"], 43);
     assert_eq!(csrf["schema"]["maxLength"], 43);
     assert_eq!(csrf["schema"]["pattern"], "^[A-Za-z0-9_-]{43}$");
+
+    let create_parameters = document["paths"]["/api/v1/admin/organizations"]["post"]["parameters"]
+        .as_array()
+        .unwrap();
+    assert!(
+        create_parameters
+            .iter()
+            .any(|value| value["name"] == "Idempotency-Key")
+    );
+    assert!(
+        create_parameters
+            .iter()
+            .any(|value| value["name"] == "X-CSRF-Token")
+    );
+    let transition_parameters = document["paths"]
+        ["/api/v1/admin/organizations/{organization_id}/suspend"]["post"]["parameters"]
+        .as_array()
+        .unwrap();
+    for required in ["If-Match", "X-CSRF-Token", "X-Linex-Admin-Reason"] {
+        assert!(
+            transition_parameters
+                .iter()
+                .any(|value| value["name"] == required)
+        );
+    }
+    for status in ["400", "401", "403", "409", "412", "428", "503"] {
+        assert!(
+            document["paths"]
+                ["/api/v1/admin/organizations/{organization_id}/suspend"]["post"]
+                ["responses"]
+                .get(status)
+                .is_some(),
+            "missing suspension response {status}"
+        );
+    }
+    assert_eq!(
+        document["components"]["schemas"]["AdminConfigurationResponse"]["required"],
+        serde_json::json!([
+            "platform_admin_allowlist_fingerprint",
+            "platform_admin_count"
+        ])
+    );
 
     let mut operation_ids = BTreeSet::new();
     for path in paths.values() {

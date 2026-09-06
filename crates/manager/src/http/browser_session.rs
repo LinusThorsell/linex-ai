@@ -17,8 +17,18 @@ use super::{browser_security, error::ApiError};
 const MAX_COOKIE_HEADER_BYTES: usize = 8 * 1024;
 const MAX_COOKIE_PAIRS: usize = 64;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AuthenticatedBrowser(pub AuthenticatedSession);
+
+impl std::fmt::Debug for AuthenticatedBrowser {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AuthenticatedBrowser")
+            .field("user_id", &self.0.user_id)
+            .field("renewed", &self.0.renewed)
+            .finish_non_exhaustive()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum BrowserAuthenticationFailure {
@@ -68,7 +78,6 @@ pub async fn middleware(
     tracing::info!(
         target: "linex_manager",
         request_id = %request_id,
-        session_id = %session.id,
         user_id = %session.user_id,
         renewed = session.renewed,
         "browser_session_authenticated"

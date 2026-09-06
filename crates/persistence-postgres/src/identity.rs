@@ -3,6 +3,8 @@
 use linex_application::{
     AuthFailure, AuthenticatedIdentity, BoxFuture, IdentityRepository, NormalizedProviderIdentity,
 };
+use std::collections::BTreeSet;
+
 use linex_domain::{DisplayName, GitHubLogin, UserId, VerifiedEmailStatus};
 use sqlx::Row;
 
@@ -28,6 +30,10 @@ fn parse_status(value: &str) -> Result<VerifiedEmailStatus, AuthFailure> {
 }
 
 impl IdentityRepository for PostgresPersistence {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "identity refresh and its sorted email-lock replacement must remain one transaction"
+    )]
     fn resolve_and_refresh(
         &self,
         identity: NormalizedProviderIdentity,
@@ -53,10 +59,46 @@ impl IdentityRepository for PostgresPersistence {
                 |id| UserId::from_uuid(id).map_err(|_| AuthFailure::Internal),
             )?;
 
+            let old_emails = if existing.is_some() {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT normalized_email FROM linex.github_verified_emails \
+                     WHERE user_id = $1 ORDER BY normalized_email",
+                )
+                .bind(user_id.as_uuid())
+                .fetch_all(&mut *transaction)
+                .await
+                .map_err(|_| unavailable())?
+            } else {
+                Vec::new()
+            };
+            let email_locks = old_emails
+                .into_iter()
+                .chain(
+                    identity
+                        .verified_emails
+                        .emails()
+                        .iter()
+                        .map(|email| email.normalized().to_owned()),
+                )
+                .collect::<BTreeSet<_>>();
+            for normalized in email_locks {
+                sqlx::query(
+                    "SELECT pg_catalog.pg_advisory_xact_lock(\
+                        pg_catalog.hashtextextended($1, 5497007652289077581))",
+                )
+                .bind(normalized)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|_| unavailable())?;
+            }
+
             if existing.is_none() {
                 sqlx::query(
-                    "INSERT INTO linex.users (id, created_at) \
-                     VALUES ($1, transaction_timestamp())",
+                    "INSERT INTO linex.users (\
+                        id, created_at, lifecycle_state, revision, updated_at\
+                     ) VALUES (\
+                        $1, transaction_timestamp(), 'active', 1, transaction_timestamp()\
+                     )",
                 )
                 .bind(user_id.as_uuid())
                 .execute(&mut *transaction)

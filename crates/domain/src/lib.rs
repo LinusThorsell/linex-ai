@@ -4,21 +4,28 @@
 //! runtime, or framework dependencies.
 
 pub mod actor;
+pub mod audit;
 pub mod error;
 pub mod event;
 pub mod id;
 pub mod identity;
+pub mod tenancy;
 pub mod time;
 
 pub use actor::{Actor, SystemActor};
+pub use audit::{AuditAction, AuditEvent, AuditScope, AuditState, AuditTargetType};
 pub use error::{ErrorCode, PublicError, UnknownErrorCode};
 pub use event::{DomainEvent, DomainEventPayload, TenantEventEnvelope};
 pub use id::{
-    CorrelationId, DomainEventId, ExecutionId, InvalidUuidV7, OAuthAttemptId, OrganizationId,
-    ProjectId, SessionId, TaskId, UserId,
+    AuditEventId, CorrelationId, DomainEventId, ExecutionId, IdempotencyRecordId, InvalidUuidV7,
+    MembershipId, OAuthAttemptId, OrganizationId, ProjectId, SessionId, TaskId, UserId,
 };
 pub use identity::{
-    DisplayName, GitHubLogin, GitHubUserId, IdentityValidationError, VerifiedEmail,
-    VerifiedEmailSnapshot, VerifiedEmailStatus,
+    DisplayName, GitHubLogin, GitHubUserId, IdentityValidationError, NormalizedEmail,
+    VerifiedEmail, VerifiedEmailSnapshot, VerifiedEmailStatus,
+};
+pub use tenancy::{
+    AdministrativeReason, Organization, OrganizationName, OrganizationRole, OrganizationState,
+    Revision, TenancyValidationError, UserState,
 };
 pub use time::{TimestampError, UtcTimestamp};

@@ -317,6 +317,10 @@ async fn verify_effective_privileges(
          AND pg_catalog.has_table_privilege(current_user, 'linex.users', 'INSERT') \
          AND NOT pg_catalog.has_table_privilege(current_user, 'linex.users', 'UPDATE') \
          AND NOT pg_catalog.has_table_privilege(current_user, 'linex.users', 'DELETE') \
+         AND pg_catalog.has_column_privilege(current_user, 'linex.users', 'lifecycle_state', 'UPDATE') \
+         AND pg_catalog.has_column_privilege(current_user, 'linex.users', 'revision', 'UPDATE') \
+         AND pg_catalog.has_column_privilege(current_user, 'linex.users', 'updated_at', 'UPDATE') \
+         AND pg_catalog.has_column_privilege(current_user, 'linex.users', 'suspended_at', 'UPDATE') \
          AND pg_catalog.has_table_privilege(current_user, 'linex.github_identities', 'SELECT') \
          AND pg_catalog.has_table_privilege(current_user, 'linex.github_identities', 'INSERT') \
          AND pg_catalog.has_table_privilege(current_user, 'linex.github_identities', 'UPDATE') \
@@ -330,12 +334,23 @@ async fn verify_effective_privileges(
          AND pg_catalog.has_table_privilege(current_user, 'linex.sessions', 'SELECT,INSERT,UPDATE') \
          AND NOT pg_catalog.has_table_privilege(current_user, 'linex.sessions', 'DELETE') \
          AND pg_catalog.has_table_privilege(current_user, 'linex.oauth_rate_limit_buckets', 'SELECT,INSERT,UPDATE,DELETE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.organization_memberships', 'SELECT,INSERT,UPDATE,DELETE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.audit_events', 'INSERT') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.audit_events', 'SELECT,UPDATE,DELETE,TRUNCATE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.platform_idempotency_records', 'SELECT,INSERT') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.platform_idempotency_records', 'UPDATE,DELETE,TRUNCATE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.organization_idempotency_records', 'SELECT,INSERT') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.organization_idempotency_records', 'UPDATE,DELETE,TRUNCATE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.try_uuid_v7(text)', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.context_organization_id()', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.context_is_valid()', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.can_access_organization(uuid)', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.purge_expired_sessions(integer)', 'EXECUTE') \
-         AND pg_catalog.has_function_privilege(current_user, 'linex.lock_session_user(uuid)', 'EXECUTE')",
+         AND pg_catalog.has_function_privilege(current_user, 'linex.lock_session_user(uuid)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.context_user_id()', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.current_user_is_member(uuid)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.purge_expired_platform_idempotency(integer)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.purge_expired_organization_idempotency(integer)', 'EXECUTE')",
     )
     .fetch_one(&mut *connection)
     .await
@@ -363,7 +378,7 @@ async fn verify_acl_contract(
              CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE( \
                  namespace.nspacl, pg_catalog.acldefault('n', namespace.nspowner))) acl \
              WHERE namespace.nspname = 'linex' AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 28 \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 37 \
                  AND bool_and(acl.grantee = class.relowner \
                      OR (acl.grantee = capability.oid AND NOT acl.is_grantable AND ( \
                          (class.relname = 'organizations' AND acl.privilege_type IN \
@@ -379,6 +394,13 @@ async fn verify_acl_contract(
                              AND acl.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')) \
                          OR (class.relname = 'sessions' AND acl.privilege_type IN \
                              ('SELECT', 'INSERT', 'UPDATE')) \
+                         OR (class.relname = 'organization_memberships' \
+                             AND acl.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')) \
+                         OR (class.relname = 'audit_events' \
+                             AND acl.privilege_type = 'INSERT') \
+                         OR (class.relname IN ('platform_idempotency_records', \
+                                 'organization_idempotency_records') \
+                             AND acl.privilege_type IN ('SELECT', 'INSERT')) \
                          OR (class.relname = '_sqlx_migrations' \
                              AND acl.privilege_type = 'SELECT')))) \
              FROM pg_catalog.pg_class class \
@@ -389,12 +411,20 @@ async fn verify_acl_contract(
              WHERE namespace.nspname = 'linex' \
                  AND class.relkind IN ('r', 'v', 'm', 'p', 'f') \
                  AND capability.rolname = 'linex_runtime') \
-         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute attribute \
+         AND (SELECT count(*) = 4 AND bool_and( \
+                 class.relname = 'users' \
+                 AND attribute.attname IN ('lifecycle_state', 'revision', 'updated_at', 'suspended_at') \
+                 AND acl.grantee = capability.oid \
+                 AND acl.privilege_type = 'UPDATE' AND NOT acl.is_grantable) \
+             FROM pg_catalog.pg_attribute attribute \
              JOIN pg_catalog.pg_class class ON class.oid = attribute.attrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+             CROSS JOIN pg_catalog.pg_roles capability \
+             CROSS JOIN LATERAL pg_catalog.aclexplode(attribute.attacl) acl \
              WHERE namespace.nspname = 'linex' AND attribute.attnum > 0 \
-                 AND NOT attribute.attisdropped AND attribute.attacl IS NOT NULL) \
-         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 6 \
+                 AND NOT attribute.attisdropped AND attribute.attacl IS NOT NULL \
+                 AND capability.rolname = 'linex_runtime') \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 10 \
                  AND bool_and(acl.grantee = proc.proowner \
                      OR (acl.grantee = capability.oid \
                          AND acl.privilege_type = 'EXECUTE' AND NOT acl.is_grantable)) \
@@ -434,14 +464,20 @@ async fn verify_acl_contract(
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one aggregate catalog query verifies the inseparable schema-6 structural contract"
+)]
 async fn verify_structure(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let structure: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 29 AND bool_and( \
+         (SELECT count(*) = 50 AND bool_and( \
                  (class.relkind = 'r' AND class.relname IN (\
                      '_sqlx_migrations', 'users', 'organizations', 'github_identities', \
                      'github_verified_emails', 'oauth_authorization_attempts', \
-                     'oauth_completion_results', 'sessions', 'oauth_rate_limit_buckets')) \
+                     'oauth_completion_results', 'sessions', 'oauth_rate_limit_buckets', \
+                     'organization_memberships', 'audit_events', \
+                     'platform_idempotency_records', 'organization_idempotency_records')) \
                  OR (class.relkind = 'i' AND class.relname IN (\
                      '_sqlx_migrations_pkey', 'users_pkey', 'organizations_pkey', \
                      'github_identities_pkey', 'github_identities_github_user_id_key', \
@@ -451,11 +487,21 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                      'oauth_completion_results_expiry', 'sessions_pkey', \
                      'sessions_verifier_hash_key', 'sessions_user_id', 'sessions_cleanup', \
                      'sessions_active_user', 'sessions_replacement', \
-                     'oauth_rate_limit_buckets_pkey', 'oauth_rate_limit_buckets_expiry'))) \
+                     'oauth_rate_limit_buckets_pkey', 'oauth_rate_limit_buckets_expiry', \
+                     'organizations_created_by_user', 'organizations_page', \
+                     'organization_memberships_pkey', 'organization_memberships_user_unique', \
+                     'organization_memberships_id_organization_unique', \
+                     'organization_memberships_user_page', \
+                     'organization_memberships_organization_page', \
+                     'organization_memberships_owners', 'audit_events_pkey', \
+                     'audit_events_organization_time', 'audit_events_actor_time', \
+                     'platform_idempotency_records_pkey', 'platform_idempotency_scope_unique', \
+                     'platform_idempotency_expiry', 'organization_idempotency_records_pkey', \
+                     'organization_idempotency_scope_unique', 'organization_idempotency_expiry'))) \
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 52 AND bool_and(NOT attribute.atthasdef) \
+         AND (SELECT count(*) = 105 AND bool_and(NOT attribute.atthasdef) \
              FROM pg_catalog.pg_attribute attribute \
              JOIN pg_catalog.pg_class class ON class.oid = attribute.attrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -467,6 +513,14 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
              FROM pg_catalog.pg_constraint cst \
              WHERE cst.conrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass) \
              AND cst.contype = 'p') \
+         AND (SELECT count(*) = 6 AND bool_and(cst.convalidated \
+                 AND pg_catalog.pg_get_constraintdef(cst.oid) = 'PRIMARY KEY (id)') \
+             FROM pg_catalog.pg_constraint cst \
+             WHERE cst.conrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass, \
+                 'linex.organization_memberships'::regclass, 'linex.audit_events'::regclass, \
+                 'linex.platform_idempotency_records'::regclass, \
+                 'linex.organization_idempotency_records'::regclass) \
+             AND cst.contype = 'p') \
          AND (SELECT count(*) = 2 AND bool_and(cst.convalidated \
                  AND pg_catalog.pg_get_constraintdef(cst.oid) = \
                      'CHECK ((NOT (uuid_extract_version(id) IS DISTINCT FROM (7)::smallint)))' \
@@ -476,8 +530,9 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                          AND cst.conname = 'organizations_id_uuid_v7'))) \
              FROM pg_catalog.pg_constraint cst \
              WHERE cst.conrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass) \
-             AND cst.contype = 'c') \
-         AND (SELECT count(*) = 20 AND bool_and(index.indisvalid AND index.indisready) \
+             AND cst.contype = 'c' \
+             AND cst.conname IN ('users_id_uuid_v7', 'organizations_id_uuid_v7')) \
+         AND (SELECT count(*) = 37 AND bool_and(index.indisvalid AND index.indisready) \
              FROM pg_catalog.pg_index index \
              JOIN pg_catalog.pg_class class ON class.oid = index.indrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -486,13 +541,21 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
              JOIN pg_catalog.pg_class class ON class.oid = cst.conrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND NOT cst.convalidated) \
-         AND (SELECT count(*) = 6 \
+         AND (SELECT count(*) = 10 \
                  AND count(*) FILTER (WHERE proc.proname IN (\
-                        'purge_expired_sessions', 'lock_session_user') \
-                     AND proc.prosecdef AND proc.provolatile = 'v') = 2 \
+                        'purge_expired_sessions', 'lock_session_user', \
+                        'purge_expired_platform_idempotency', \
+                        'purge_expired_organization_idempotency') \
+                     AND proc.prosecdef AND proc.provolatile = 'v') = 4 \
+                 AND count(*) FILTER (WHERE proc.proname IN (\
+                        'current_user_is_member') \
+                     AND proc.prosecdef AND proc.provolatile = 's') = 1 \
                  AND count(*) FILTER (WHERE proc.proname NOT IN (\
-                        'purge_expired_sessions', 'lock_session_user') \
-                     AND NOT proc.prosecdef) = 4 \
+                        'purge_expired_sessions', 'lock_session_user', \
+                        'current_user_is_member', \
+                        'purge_expired_platform_idempotency', \
+                        'purge_expired_organization_idempotency') \
+                     AND NOT proc.prosecdef) = 5 \
                  AND bool_and(NOT proc.proleakproof \
                      AND proc.proconfig = ARRAY['search_path=pg_catalog']::text[]) \
              FROM pg_catalog.pg_proc proc \
@@ -512,24 +575,50 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
 
 async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let rls: bool = sqlx::query_scalar(
-        "SELECT class.relrowsecurity AND class.relforcerowsecurity \
-         AND (SELECT count(*) = 1 AND bool_and( \
-                 policy.polname = 'organizations_context_policy' \
-                 AND policy.polpermissive AND policy.polcmd = '*' \
-                 AND policy.polroles = ARRAY[(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'linex_runtime')] \
-                 AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) \
-                     IN ('linex.can_access_organization(id)', 'can_access_organization(id)') \
-                 AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) \
-                     IN ('linex.can_access_organization(id)', 'can_access_organization(id)')) \
-             FROM pg_catalog.pg_policy policy WHERE policy.polrelid = class.oid) \
+        "SELECT \
+         (SELECT count(*) = 5 AND bool_and(class.relrowsecurity AND class.relforcerowsecurity) \
+             FROM pg_catalog.pg_class class \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+             WHERE namespace.nspname = 'linex' AND class.relname IN ( \
+                 'organizations', 'organization_memberships', 'audit_events', \
+                 'platform_idempotency_records', 'organization_idempotency_records')) \
+         AND (SELECT count(*) = 5 AND bool_and( \
+                 policy.polpermissive \
+                 AND CASE policy.polname \
+                     WHEN 'organizations_context_policy' THEN policy.polcmd = '*' \
+                         AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) LIKE '%lifecycle_state%' \
+                         AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) LIKE '%current_user_is_member%' \
+                         AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) LIKE '%lifecycle_state%' \
+                         AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) LIKE '%context_mode%' \
+                     WHEN 'organization_memberships_context_policy' THEN policy.polcmd = '*' \
+                         AND policy.polroles = ARRAY[0::oid] \
+                         AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) LIKE '%user_id%' \
+                         AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) LIKE '%organization_id%' \
+                         AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) LIKE '%organization_id%' \
+                     WHEN 'audit_events_insert_policy' THEN policy.polcmd = 'a' \
+                         AND policy.polqual IS NULL AND policy.polwithcheck IS NOT NULL \
+                     WHEN 'platform_idempotency_context_policy' THEN policy.polcmd = '*' \
+                        AND policy.polroles = ARRAY[0::oid] \
+                        AND policy.polqual IS NOT NULL AND policy.polwithcheck IS NOT NULL \
+                     WHEN 'organization_idempotency_context_policy' THEN policy.polcmd = '*' \
+                        AND policy.polroles = ARRAY[0::oid] \
+                        AND policy.polqual IS NOT NULL AND policy.polwithcheck IS NOT NULL \
+                     ELSE false END \
+                 AND (policy.polname IN ('organization_memberships_context_policy', \
+                         'platform_idempotency_context_policy', \
+                         'organization_idempotency_context_policy') \
+                     OR policy.polroles = ARRAY[(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'linex_runtime')])) \
+             FROM pg_catalog.pg_policy policy \
+             JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+             WHERE namespace.nspname = 'linex') \
          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class global_class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = global_class.relnamespace \
              WHERE namespace.nspname = 'linex' \
                AND global_class.relname IN ('users', 'github_identities', \
                    'github_verified_emails', 'oauth_authorization_attempts', \
                    'oauth_completion_results', 'sessions', 'oauth_rate_limit_buckets') \
-               AND (global_class.relrowsecurity OR global_class.relforcerowsecurity)) \
-         FROM pg_catalog.pg_class class WHERE class.oid = 'linex.organizations'::regclass",
+               AND (global_class.relrowsecurity OR global_class.relforcerowsecurity))",
     )
     .fetch_one(&mut *connection)
     .await
@@ -557,8 +646,12 @@ async fn verify_context_functions(connection: &mut PgConnection) -> Result<(), P
 
     for (values, expected) in [
         (
+            ("user_self", "", ACTOR, "", "", CORRELATION),
+            (true, false, false),
+        ),
+        (
             ("tenant", ORGANIZATION_A, ACTOR, "", "", CORRELATION),
-            (true, true, false),
+            (true, false, false),
         ),
         (
             (
@@ -717,7 +810,8 @@ mod unit {
                     (2, true, sums[1].clone()),
                     (3, true, sums[2].clone()),
                     (4, true, sums[3].clone()),
-                    (5, true, sums[4].clone())
+                    (5, true, sums[4].clone()),
+                    (6, true, sums[5].clone())
                 ]
             )
             .is_ok()
@@ -740,6 +834,7 @@ mod unit {
                 (2, true, sums[1].clone()),
                 (3, true, sums[2].clone()),
                 (4, true, sums[3].clone()),
+                (5, true, sums[4].clone()),
             ],
             vec![(1, true, sums[0].clone()), (6, true, vec![0; 48])],
         ] {

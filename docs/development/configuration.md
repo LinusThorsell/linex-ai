@@ -4,7 +4,7 @@
 
 ## Requiredness matrix
 
-“Typed, deferred” means the Manager validates the complete family if any member is supplied, but does not construct its later provider, object-store, worker, or scheduler subsystem. PostgreSQL, M2.1 GitHub OAuth, and the M2.2 session/browser-security configuration are active. The S3 and future provider families remain deferred.
+“Typed, deferred” means the Manager validates the complete family if any member is supplied, but does not construct its later provider, object-store, worker, or scheduler subsystem. PostgreSQL, GitHub OAuth, M2.2 session/browser security, and M2.3 platform administration are active. The S3 and future provider families remain deferred.
 
 | Variable                                   | Classification                   | Type, default, and owner                                                                             |
 | ------------------------------------------ | -------------------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -48,7 +48,7 @@
 | `LINEX_ENCRYPTION_ACTIVE_KEY_VERSION`      | Production required              | Bounded version identifier; M5.1 owns cryptographic use                                              |
 | `LINEX_ENCRYPTION_ACTIVE_KEY_FILE`         | Production required              | Bounded binary key file; no inline form                                                              |
 | `LINEX_ENCRYPTION_PREVIOUS_KEY_FILES`      | Typed, deferred                  | Up to 32 `version=path` entries and 64 KiB aggregate; M5.1                                           |
-| `LINEX_PLATFORM_ADMIN_GITHUB_IDS`          | Optional, secure default         | Empty by default; unique positive numeric-ID allowlist; M2.1 exposes only the self projection        |
+| `LINEX_PLATFORM_ADMIN_GITHUB_IDS`          | Active M2.3 authority            | 1–32 unique positive signed-64-bit GitHub IDs; production requires at least one                      |
 | `LINEX_CODEX_CLI_VERSION`                  | Typed, deferred                  | Complete with update source; M3/M6                                                                   |
 | `LINEX_CODEX_CLI_UPDATE_SOURCE`            | Typed, deferred                  | HTTP(S) URL, HTTPS in production; complete with CLI version                                          |
 | `LINEX_WORKER_PROTOCOL_VERSION`            | Typed, deferred                  | Positive integer; complete with image version; M6                                                    |
@@ -69,6 +69,7 @@
 - Bind addresses must be concrete `IP:port` socket addresses. Trusted proxy entries must be canonical, unique CIDRs; a literal or aggregate IPv4/IPv6 wildcard is rejected.
 - Forwarding metadata is used only when the immediate socket peer is in the configured trusted-proxy CIDRs. For RFC `Forwarded`, only the rightmost edge element supplies the scheme. A legacy scheme list must align one-to-one with its forwarded-for hops and only its final value is authoritative. RFC and legacy forms must agree when both are present; untrusted-peer values are ignored.
 - Booleans are exactly `true` or `false`; numeric IDs are positive base-10 integers; comma lists reject empty, malformed, and duplicate entries.
+- The platform-administrator list accepts at most 32 positive signed-64-bit GitHub numeric IDs. It is sorted before deriving a SHA-256 configuration fingerprint, its IDs are redacted from configuration `Debug` and logs, and production rejects an empty list. Username, email, display name, database state, or a client boolean never grants platform authority.
 - Production rejects unknown `LINEX_` names. Development/test logs a name-only warning, making typos visible without logging values.
 - Any partially supplied provider, Codex, worker, or encryption family fails startup instead of partially enabling a subsystem. GitHub OAuth and GitHub App are independent complete families; enabling OAuth does not require future App credentials.
 - Production `serve` requires one runtime database URL source, active encryption version/key file, and the complete OAuth family; rejects migration URL inputs without opening a migration secret file; and never constructs a migrator. `manager migrate` requires only the environment plus runtime and migration URLs. No setting bypasses database readiness.
@@ -87,6 +88,23 @@ is selected by the build/dev mode: production builds contain no
 `unsafe-inline` or `unsafe-eval`, while the Vite development server receives
 only the explicit loopback HMR allowances documented in
 [browser sessions and request security](browser-security.md).
+
+## Platform-administrator rollout and drift
+
+`LINEX_PLATFORM_ADMIN_GITHUB_IDS` is immutable for the lifetime of a Manager
+process. Change it only through deployment configuration and a coordinated
+restart of every Manager replica; there is no database, UI, or API mutation.
+Because replicas authorize each request from their own startup value, a partial
+rollout can create inconsistent authority and must not receive traffic.
+
+An authenticated configured administrator can read only the canonical
+allowlist SHA-256 fingerprint and count from
+`GET /api/v1/admin/configuration`. The endpoint is itself numerically
+authorized and durably audited. Compare these non-secret values across replicas
+to detect drift; the IDs are never returned or logged. Operators must retain an
+offline deployment-configuration recovery procedure. Online suspension rejects
+self-suspension and any transition that would leave no other active Linex
+account whose current GitHub numeric ID is in the configured list.
 
 ## Secret inputs
 

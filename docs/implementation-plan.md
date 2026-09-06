@@ -146,6 +146,109 @@ clearing, headers/exact-origin CSP/built asset caching/HMR, committed keyboard
 logout, token-free multi-tab notification, memory-only CSRF state, request-ID
 errors, and accessibility.
 
+### M2.3 implementation record
+
+M2.3 is represented by accepted ADR-0012, forward-only schema version 6,
+provider-neutral organization/membership/suspension/audit values, controlled
+authenticated/member/Owner/platform contexts, the PostgreSQL tenancy adapter,
+versioned Manager routes and generated client, and the first organization and
+platform-administration SvelteKit slice. It extends the M2.1/M2.2 global
+identity and session model; sessions still contain no organization, role, or
+administrator claim.
+
+Organizations use UUIDv7 identity, a trimmed NFC 1–120-byte non-unique display
+name, active/suspended lifecycle, positive revision, UTC timestamps, and
+creating user. Memberships use UUIDv7 identity, one Owner/Member role, one row
+per organization/user, positive revision, and UTC timestamps. Every membership
+mutation locks the organization before the target membership and owner count,
+so concurrent demotions/removals cannot eliminate the final Owner. Physical
+membership removal is preserved in append-only audit; re-admission gets a new
+membership ID.
+
+Platform authority is reconstructed on every request from the authenticated
+user's current GitHub numeric ID and the canonical immutable startup allowlist.
+Global and organization-scoped platform contexts are distinct. Cross-tenant
+reads commit a required audit row before returning data; administrative and
+membership mutations append audit in their authoritative transaction. Audit
+records contain UUIDv7 identity, typed actor/scope/action/target, safe bounded
+state, optional bounded reason, correlation ID, and UTC time, never email,
+credentials, tokens, source, or arbitrary bodies. M2.6 extends this foundation
+with the complete query/export and destructive-lifecycle product.
+
+Admission accepts one complete exact email, reuses the M2.1
+Unicode-casefold/NFC/IDNA normalized value, and selects no more than two current
+verified-email matches. Per-GitHub-user and sorted normalized-email advisory
+locks give snapshot refresh and admission a deterministic serial order. Zero,
+ambiguous, unverified, and suspended targets return the same safe result; no
+directory, prefix lookup, suggestion, merge, relink, or invitation is exposed.
+An email change cannot alter an existing membership.
+
+User suspension takes the existing one-user serialization lock, changes state,
+revokes every session through the M2.2 transaction-compatible seam, and appends
+audit before one commit. Authentication, issuance, rotation, and M2.3 request
+entry recheck active state under the same user-row serialization boundary.
+Reactivation never revives a credential. Organization suspension retains
+memberships and global sessions, immediately blocks ordinary tenant context,
+and leaves the same user's other active organizations accessible; an audited
+platform context can inspect/reactivate it.
+
+Schema 6 applies forced RLS to membership, organization idempotency, platform
+idempotency, and append-only audit tables and replaces the organization policy
+with explicit user-self, active tenant, platform-organization, and
+platform-global modes. Initial authorization uses a narrow user-self lookup;
+only a successful application authorization result can construct the typed
+tenant context installed for later repository work. Organization and
+membership creation require actor/operation/scope-bound 16–128-character
+idempotency keys and privacy-preserving request fingerprints with a 24-hour
+window. Mutable resources use strong `"rev-N"` ETags and `If-Match`; lists use
+canonical v1 cursors over `(created_at, UUID)`, default 25 and maximum 100.
+
+The UI supplies no-access-to-administration navigation, organization listing
+and switching, an active/suspended landing shell, Owner member management,
+exact-email add forms without autocomplete, a platform list/create/detail
+flow, reason-gated audited administration, suspension/reactivation controls,
+and a persistent platform-context banner. Tenant-derived state is route-local
+and discarded on switch. Members see the explicit pre-M2.4 no-project state.
+M2.3 deliberately adds no project capability, provider connection, deletion,
+purge product, worker/task/SSE/artifact behavior, audit export, invitation, or
+mutable administrator allowlist.
+
+M2.3 audit coverage is exact:
+
+| Operation                                 | Scope                 | Required action(s)                                                         | Commit rule                                                           |
+| ----------------------------------------- | --------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| read admin configuration                  | platform global       | `platform.configuration.read`                                              | commit before response                                                |
+| list admin organizations                  | platform global       | `platform.organizations.list`                                              | commit before response                                                |
+| create organization/first Owner           | platform global       | `organization.create`, `membership.add`                                    | same transaction as both rows and idempotency result                  |
+| read admin organization                   | platform organization | `organization.read_as_admin`                                               | commit before response                                                |
+| list admin members                        | platform organization | `organization.members.list_as_admin`                                       | commit before response                                                |
+| rename/suspend/reactivate organization    | platform organization | `organization.rename` / `organization.suspend` / `organization.reactivate` | same mutation transaction                                             |
+| add/change/remove member as Owner         | organization          | `membership.add` / `membership.role_change` / `membership.remove`          | same mutation transaction                                             |
+| add/change/remove member as administrator | platform organization | same membership actions                                                    | same mutation transaction                                             |
+| read/suspend/reactivate user              | platform global       | `user.read_as_admin` / `user.suspend` / `user.reactivate`                  | read commits before response; mutation includes state/session effects |
+
+All events use an authenticated internal user actor, explicit effective scope,
+typed target and internal target ID, safe before/after lifecycle or role/revision
+objects, optional required reason, request correlation ID, and database UTC
+time. The runtime role cannot read, update, or delete this table.
+
+The authoritative state transitions are:
+
+```text
+user active --admin reason + If-Match / revoke-all / audit--> suspended
+user suspended --admin reason + If-Match / audit------------> active
+                     (reactivation issues no session)
+
+organization active --admin reason + If-Match / audit--> suspended
+organization suspended --admin reason + If-Match / audit--> active
+                     (membership and global sessions remain)
+
+membership absent --exact eligible email + idempotency / audit--> Owner | Member
+Owner <---------------------- If-Match / audit ------------------> Member
+Owner | Member -------------- If-Match / audit ------------------> absent
+                     (demote/remove denied when Owner count would be zero)
+```
+
 ## Milestone 3 — Projects and connections
 
 | Package                                                                   | Relevant spec            | Dependencies    | Concrete deliverables                                                                                                                                                                                                   | Required tests                                                                                                     | Completion criteria                                                                                                                  | Security implications                                                                                                    |

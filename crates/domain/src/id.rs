@@ -175,3 +175,15 @@ uuid_v7_id!(
     /// Identifies one opaque server-side human session record.
     SessionId
 );
+uuid_v7_id!(
+    /// Identifies one organization membership lifecycle.
+    MembershipId
+);
+uuid_v7_id!(
+    /// Identifies one append-only audit event.
+    AuditEventId
+);
+uuid_v7_id!(
+    /// Identifies one persisted idempotency result.
+    IdempotencyRecordId
+);

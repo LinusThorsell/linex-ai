@@ -169,3 +169,11 @@ user-wide and current-session rotation primitives, and binds a synchronizer
 CSRF token to every new session. Schema-v3 sessions are invalidated during the
 version-4 migration and require a new login. See
 [browser sessions and request security](browser-security.md).
+
+M2.3 adds an active-user check to identity refresh and final session issuance
+under the same one-user serialization boundary used by user suspension. A
+login racing suspension either commits first and its new session is revoked by
+the suspension transaction, or observes the suspended account and returns the
+safe `account_suspended`/403 outcome without issuing a usable session. A later
+reactivation preserves identity and memberships but requires a fresh OAuth
+login; no prior session is revived.

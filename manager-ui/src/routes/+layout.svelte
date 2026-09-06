@@ -1,7 +1,15 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
+  import { page } from '$app/state';
+  import SessionSignOut from '$lib/components/SessionSignOut.svelte';
 
   let { children } = $props();
+  const authenticatedWorkspace = $derived(
+    page.url.pathname === '/organizations' ||
+      page.url.pathname.startsWith('/organizations/') ||
+      page.url.pathname === '/admin/organizations' ||
+      page.url.pathname.startsWith('/admin/organizations/'),
+  );
 </script>
 
 <svelte:head>
@@ -14,7 +22,11 @@
 <div class="page-shell">
   <header class="masthead" aria-label="Linex">
     <a class="wordmark" href={resolve('/login')} aria-label="Linex sign in">linex<span>.</span></a>
-    <p>Managed agent workspace</p>
+    {#if authenticatedWorkspace}
+      <SessionSignOut />
+    {:else}
+      <p>Managed agent workspace</p>
+    {/if}
   </header>
   <main>{@render children()}</main>
   <footer>GitHub identity is used only to sign you in.</footer>

@@ -7,9 +7,20 @@ const uiUrl = process.env.LINEX_E2E_UI_URL ?? 'http://127.0.0.1:5173';
 
 test('keyboard login completes through the behavioral OAuth fake', async ({ context, page }) => {
   let providerCookieHeader: string | undefined;
+  const unsafeOrganizationRequests: string[] = [];
   page.on('request', (request) => {
     if (request.url().startsWith(`${providerUrl}/authorize`)) {
       providerCookieHeader = request.headers().cookie;
+    }
+    const url = new URL(request.url());
+    if (
+      request.method() !== 'GET' &&
+      url.origin === managerUrl &&
+      (url.pathname.startsWith('/api/v1/admin/') ||
+        url.pathname.startsWith('/api/v1/organizations/'))
+    ) {
+      expect(request.headers()['x-csrf-token']).toBeTruthy();
+      unsafeOrganizationRequests.push(`${request.method()} ${url.pathname}`);
     }
   });
 
@@ -36,13 +47,71 @@ test('keyboard login completes through the behavioral OAuth fake', async ({ cont
   const accessibility = await new AxeBuilder({ page }).analyze();
   expect(accessibility.violations).toEqual([]);
 
-  const secondTab = await context.newPage();
-  await secondTab.goto('/no-access');
-  await expect(secondTab.getByText('Signed in as @linex-local-user')).toBeVisible();
+  await page.getByRole('link', { name: 'Open platform organization administration' }).click();
+  await expect(page).toHaveURL(/\/admin\/organizations$/);
+  await expect(page.getByRole('heading', { name: 'Organizations', exact: true })).toBeVisible();
 
   const csrfResponse = page.waitForResponse(
     (response) => response.url() === `${managerUrl}/api/v1/auth/csrf-token`,
   );
+  const createForm = page.locator('form').filter({ hasText: 'Create organization' });
+  await createForm.getByLabel('Display name').fill('Local Engineering');
+  await createForm
+    .getByLabel('First Owner’s exact verified email')
+    .fill('Local.User@EXAMPLE.invalid');
+  await createForm.getByRole('button', { name: 'Create organization' }).click();
+  await expect(page.getByText(/Created Local Engineering with @linex-local-user/)).toBeVisible();
+
+  await createForm.getByLabel('Display name').fill('Second Workspace');
+  await createForm
+    .getByLabel('First Owner’s exact verified email')
+    .fill('local.user@example.invalid');
+  await createForm.getByRole('button', { name: 'Create organization' }).click();
+  await expect(page.getByText(/Created Second Workspace with @linex-local-user/)).toBeVisible();
+
+  const firstOrganization = page.locator('li').filter({ hasText: 'Local Engineering' });
+  await firstOrganization.getByRole('link', { name: 'Administer' }).click();
+  await expect(page.getByRole('heading', { name: 'State your reason.' })).toBeVisible();
+  await page.getByLabel('Reason for organization access').fill('E2E lifecycle verification');
+  await page.getByRole('button', { name: 'Open audited administration' }).click();
+  await expect(page.getByRole('heading', { name: 'Local Engineering' })).toBeVisible();
+  await expect(page.getByLabel('Platform administrator context')).toBeVisible();
+  await page.getByRole('button', { name: 'Suspend organization' }).click();
+  await expect(page.getByText(/Local Engineering is now suspended/)).toBeVisible();
+
+  await page.getByRole('link', { name: 'All platform organizations' }).click();
+  await page.getByRole('link', { name: 'Your organizations' }).click();
+  await expect(page.getByRole('heading', { name: 'Your organizations' })).toBeVisible();
+  await page.getByRole('link', { name: /Local Engineering/ }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Local Engineering is unavailable.' }),
+  ).toBeVisible();
+  await expect(page.getByText(/Your Linex sign-in and access to other active/)).toBeVisible();
+
+  const organizationSwitcher = page.getByLabel('Organization', { exact: true });
+  await organizationSwitcher.focus();
+  await expect(organizationSwitcher).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('heading', { name: 'Second Workspace' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No project access yet' })).toBeVisible();
+  await expect(page.getByLabel('Platform administrator context')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Make Member' }).click();
+  await expect(page.getByRole('alert')).toContainText(
+    'An organization must retain at least one Owner.',
+  );
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByRole('heading', { name: 'Second Workspace' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  const workspaceAccessibility = await new AxeBuilder({ page }).analyze();
+  expect(workspaceAccessibility.violations).toEqual([]);
+  expect(unsafeOrganizationRequests.length).toBeGreaterThanOrEqual(4);
+
+  const secondTab = await context.newPage();
+  await secondTab.goto('/organizations');
+  await expect(secondTab.getByRole('heading', { name: 'Your organizations' })).toBeVisible();
+
   const logout = page.getByRole('button', { name: 'Sign out' });
   await logout.focus();
   await expect(logout).toBeFocused();

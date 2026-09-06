@@ -1,12 +1,12 @@
 //! OAuth application composition and cryptographic protocol helpers.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, fmt::Write as _, sync::Arc};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use linex_application::{
     AuthFailure, CurrentSessionInvalidator, ExternalIdentityProvider, IdentityRepository,
     OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter,
-    ProtocolSecret, SecureRandom, SessionAuthenticator,
+    ProtocolSecret, SecureRandom, SessionAuthenticator, TenancyRepository,
 };
 use sha2::{Digest, Sha256};
 
@@ -20,6 +20,7 @@ pub struct AuthState {
     pub identities: Arc<dyn IdentityRepository>,
     pub sessions: Arc<dyn SessionAuthenticator>,
     pub current_session_invalidator: Arc<dyn CurrentSessionInvalidator>,
+    pub tenancy: Option<Arc<dyn TenancyRepository>>,
     pub rate_limiter: Arc<dyn PreAuthRateLimiter>,
     pub provider: Arc<dyn ExternalIdentityProvider>,
     pub random: Arc<dyn SecureRandom>,
@@ -29,6 +30,7 @@ pub struct AuthState {
     pub session_cookie_name: String,
     pub session_cookie_secure: bool,
     pub platform_admin_github_ids: Arc<BTreeSet<i64>>,
+    pub platform_admin_allowlist_fingerprint: Arc<str>,
 }
 
 impl std::fmt::Debug for AuthState {
@@ -57,14 +59,21 @@ impl AuthState {
         ui_completion_url: String,
         ui_origin: String,
         session: &SessionConfig,
-        platform_admin_github_ids: &[u64],
+        platform_admin_github_ids: &[i64],
     ) -> Result<Self, AuthFailure> {
         let admin_ids = platform_admin_github_ids
             .iter()
             .copied()
-            .map(i64::try_from)
-            .collect::<Result<BTreeSet<_>, _>>()
-            .map_err(|_| AuthFailure::Internal)?;
+            .collect::<BTreeSet<_>>();
+        let mut canonical = b"linex-platform-admin-allowlist-v1\n".to_vec();
+        for id in &admin_ids {
+            canonical.extend_from_slice(id.to_string().as_bytes());
+            canonical.push(b'\n');
+        }
+        let mut fingerprint = String::with_capacity(64);
+        for byte in Sha256::digest(canonical) {
+            let _ = write!(&mut fingerprint, "{byte:02x}");
+        }
         Ok(Self {
             attempts: persistence.clone(),
             callback_finalizer: persistence.clone(),
@@ -72,6 +81,7 @@ impl AuthState {
             identities: persistence.clone(),
             sessions: persistence.clone(),
             current_session_invalidator: persistence.clone(),
+            tenancy: Some(persistence.clone()),
             rate_limiter: persistence,
             provider,
             random: Arc::new(OsSecureRandom),
@@ -81,6 +91,7 @@ impl AuthState {
             session_cookie_name: session.cookie_name.clone(),
             session_cookie_secure: session.cookie_secure,
             platform_admin_github_ids: Arc::new(admin_ids),
+            platform_admin_allowlist_fingerprint: Arc::from(fingerprint),
         })
     }
 }
