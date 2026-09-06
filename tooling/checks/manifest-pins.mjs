@@ -89,6 +89,11 @@ assert(
   'shell.nix Node pin does not match',
 );
 assert(shell.includes('pkgs.actionlint'), 'shell.nix lacks the pinned workflow validator');
+assert(shell.includes('pkgs.chromium'), 'shell.nix lacks the pinned browser engine');
+assert(
+  shell.includes('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH'),
+  'shell.nix does not expose the pinned browser to Playwright',
+);
 
 const makefile = read('Makefile');
 assert(makefile.includes(pins.containers.gitleaks), 'Makefile Gitleaks image does not match pins');
@@ -100,7 +105,7 @@ for (const [name, image] of Object.entries(pins.containers)) {
   assert(pins.containerMetadata[name].purpose, `${name} purpose is missing`);
 }
 for (const [name, tool] of Object.entries(pins.tools)) {
-  assert(/^\d+\.\d+\.\d+$/.test(tool.version), `${name} tool version is not exact`);
+  assert(/^\d+(?:\.\d+){2,3}$/.test(tool.version), `${name} tool version is not exact`);
   assert(tool.source.startsWith('https://'), `${name} tool source is invalid`);
   assert(tool.license, `${name} tool license is missing`);
   assert(tool.purpose, `${name} tool purpose is missing`);
@@ -133,6 +138,7 @@ for (const name of ['postgres', 'traefik', 'wiremock']) {
 for (const [directory, name] of [
   ['manager-dev', 'rustDevelopment'],
   ['ui-dev', 'nodeDevelopment'],
+  ['github-oauth-fake', 'nodeDevelopment'],
   ['s3-client', 'nodeDevelopment'],
   ['s3-dev', 'versitygw'],
 ]) {

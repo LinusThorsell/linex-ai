@@ -71,7 +71,7 @@ services:
     environment:
       HOME: /tmp
     command: [node, /opt/linex/stack-probe.mjs]
-    networks: [edge, providers]
+    networks: [edge, providers, github-oauth]
     tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=8m']
     depends_on:
       manager:
@@ -85,6 +85,8 @@ services:
       fake-hetzner:
         condition: service_healthy
       fake-codex:
+        condition: service_healthy
+      github-oauth-fake:
         condition: service_healthy
 
 configs:

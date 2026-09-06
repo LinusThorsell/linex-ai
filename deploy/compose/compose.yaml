@@ -109,7 +109,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/compose/images/manager-dev/Dockerfile
-    image: linex/manager-dev:m1.5
+    image: linex/manager-dev:m2.1
     user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
     environment:
       CARGO_BUILD_JOBS: '2'
@@ -144,7 +144,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/compose/images/manager-dev/Dockerfile
-    image: linex/manager-dev:m1.5
+    image: linex/manager-dev:m2.1
     user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
     environment:
       CARGO_BUILD_JOBS: '2'
@@ -156,6 +156,13 @@ services:
       LINEX_DATABASE_MAX_CONNECTIONS: '10'
       LINEX_DATABASE_URL_FILE: /run/secrets/database_runtime_url
       LINEX_ENVIRONMENT: development
+      LINEX_GITHUB_API_VERSION: '2026-03-10'
+      LINEX_GITHUB_OAUTH_API_URL: http://github-oauth-fake:8080/
+      LINEX_GITHUB_OAUTH_AUTHORIZE_URL: http://github-oauth.localhost:${LINEX_GITHUB_OAUTH_PORT:-18081}/authorize
+      LINEX_GITHUB_OAUTH_CLIENT_ID: linex-local-oauth-client
+      LINEX_GITHUB_OAUTH_CLIENT_SECRET_FILE: /run/secrets/github_oauth_client_secret
+      LINEX_GITHUB_OAUTH_MODE: fake
+      LINEX_GITHUB_OAUTH_TOKEN_URL: http://github-oauth-fake:8080/token
       LINEX_LOG_FILTER: linex_manager=info
       LINEX_PUBLIC_URL: http://127.0.0.1:${LINEX_MANAGER_PORT:-8080}
       LINEX_SESSION_COOKIE_SECURE: 'false'
@@ -164,10 +171,12 @@ services:
       RUSTUP_HOME: /usr/local/rustup
     secrets:
       - database_runtime_url
+      - github_oauth_client_secret
     entrypoint: [/usr/local/bin/linex-manager-watch]
     networks:
       - database
       - edge
+      - github-oauth
     ports:
       - 127.0.0.1:${LINEX_MANAGER_PORT:-8080}:8080
     volumes:
@@ -180,6 +189,8 @@ services:
     depends_on:
       manager-migrate:
         condition: service_completed_successfully
+      github-oauth-fake:
+        condition: service_healthy
     healthcheck:
       test: [CMD, curl, --fail, --silent, --show-error, http://127.0.0.1:8080/health/ready]
       interval: 2s
@@ -192,10 +203,11 @@ services:
     build:
       context: ../..
       dockerfile: deploy/compose/images/ui-dev/Dockerfile
-    image: linex/manager-ui-dev:m1.5
+    image: linex/manager-ui-dev:m2.1
     user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
     environment:
       HOME: /tmp
+      LINEX_PUBLIC_MANAGER_URL: http://127.0.0.1:${LINEX_MANAGER_PORT:-8080}
     entrypoint: [/usr/local/bin/linex-ui-dev]
     networks:
       - edge
@@ -340,6 +352,35 @@ services:
     tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=32m']
     healthcheck: *fake-health
 
+  github-oauth-fake:
+    <<: *service-security
+    build:
+      context: ../..
+      dockerfile: deploy/compose/images/github-oauth-fake/Dockerfile
+    image: linex/github-oauth-fake:m2.1
+    user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
+    environment:
+      HOME: /tmp
+      LINEX_FAKE_GITHUB_CALLBACK_URL: http://127.0.0.1:${LINEX_MANAGER_PORT:-8080}/api/v1/auth/github/callback
+      LINEX_FAKE_GITHUB_CLIENT_ID: linex-local-oauth-client
+      LINEX_FAKE_GITHUB_CLIENT_SECRET_FILE: /run/secrets/github_oauth_client_secret
+    secrets:
+      - github_oauth_client_secret
+    networks: [github-oauth, github-oauth-browser]
+    ports:
+      - 127.0.0.1:${LINEX_GITHUB_OAUTH_PORT:-18081}:8080
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=8m']
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
   traefik:
     <<: *service-security
     profiles: [proxy]
@@ -376,6 +417,9 @@ networks:
     internal: true
   providers:
     internal: true
+  github-oauth:
+    internal: true
+  github-oauth-browser:
   edge:
     ipam:
       config:
@@ -406,6 +450,8 @@ secrets:
     file: ../../.local/compose/secrets/s3_access_key
   s3_secret_key:
     file: ../../.local/compose/secrets/s3_secret_key
+  github_oauth_client_secret:
+    file: ../../.local/compose/secrets/github_oauth_client_secret
 
 configs:
   postgres_bootstrap:

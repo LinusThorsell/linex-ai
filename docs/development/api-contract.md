@@ -1,6 +1,6 @@
 # Manager API contract shell
 
-ADR-0004 defines the public compatibility and generation policy. M1.3 reserves `/api/v1` with a public-safe JSON fallback but intentionally adds no placeholder business resources. Its only real operations are operational health endpoints.
+ADR-0004 defines the public compatibility and generation policy. M1.3 established `/api/v1` and the operational health endpoints. M2.1 adds the first product operations: GitHub OAuth initiation/completion and a read-only authenticated identity projection.
 
 ## Health endpoints
 
@@ -13,6 +13,43 @@ ADR-0004 defines the public compatibility and generation policy. M1.3 reserves `
 M1.4 uses the real PostgreSQL probe whenever a runtime URL is configured. It performs a fresh bounded connection, role, session, schema, RLS, privilege, and migration-history check. An absent local-development URL, unavailable database, pending/failed/drifted/newer schema, or unsafe installation returns the same public 503 without private detail. There is no production override that fakes readiness. Liveness remains 200 when readiness is 503.
 
 Unsupported health methods return 405 through the safe error envelope. Unknown `/api/v1` paths return 404. Every response has `Cache-Control: no-store` and a Manager-generated UUIDv7 `X-Request-ID`.
+
+## GitHub OAuth and current identity
+
+| Endpoint                                  | Status | Response / behavior                                                                                                                                            |
+| ----------------------------------------- | -----: | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/auth/github/authorizations` |    201 | `{authorization_url, expires_at}`; sets a ten-minute HttpOnly, host-only, SameSite=Lax browser-binding cookie                                                  |
+| `GET /api/v1/auth/github/callback`        |    303 | Consumes the state/binding attempt exactly once and redirects only to the configured UI `/auth/complete` path                                                  |
+| `POST /api/v1/auth/github/completion`     |    200 | Consumes the five-minute result cookie exactly once; returns `{status:"authenticated", next_path:"/no-access"}` only when the final session also authenticates |
+| `GET /api/v1/me`                          |    200 | Returns the bounded identity/no-organization projection for a valid server-side session                                                                        |
+
+The two browser-initiated POSTs require the exact configured UI `Origin`.
+Completion additionally requires `X-Linex-Auth-Completion: 1`. Credentialed
+CORS allows only that exact origin and the named methods/headers; there is no
+wildcard or reflected-origin fallback.
+
+The callback query is closed to `code`, `state`, and GitHub's three error
+fields, rejects duplicates/unknowns/oversized values, and never reflects an
+input. All terminal callback outcomes clear the browser-binding cookie and use
+a fixed clean UI redirect, including failures to persist a completion result.
+Successful callback attempt/session/completion state commits atomically before
+the final session and completion cookies are emitted. The authorization URL necessarily carries the
+short-lived OAuth state and PKCE challenge; no code, state, token, provider
+error, email, or other PII enters a Linex redirect or completion DTO.
+
+The self projection contains `id`, mutable `github_login`/`display_name`,
+`verified_email_status`, `invitation_eligible`, `organization_access:"none"`,
+and `platform_administrator`. The final field is derived only from the
+configured numeric GitHub-ID allowlist. It is informational in M2.1 and grants
+no platform-admin API path.
+
+OAuth failures use only the stable codes `oauth_flow_invalid` (400),
+`oauth_provider_denied` (401), `oauth_email_verification_required` (403), `oauth_scope_invalid` (403),
+`oauth_provider_unavailable` (502), and `rate_limited` (429). An invalid session
+uses `authentication_required` (401); control-plane failures use the existing
+safe `internal_error` (500). Every response carries the authoritative
+`X-Request-ID`, and error bodies use the same value. Local 429 responses also
+carry a bounded numeric `Retry-After` seconds value.
 
 ## Public errors and request correlation
 

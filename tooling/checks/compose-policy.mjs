@@ -140,7 +140,7 @@ function validateRendered(config, expectedEdge) {
   ]) {
     assert((services[name].ports ?? []).length === 0, `${name} publishes an internal port`);
   }
-  for (const name of ['manager', 'manager-ui', 'traefik']) {
+  for (const name of ['manager', 'manager-ui', 'github-oauth-fake', 'traefik']) {
     assert(
       (services[name].ports ?? []).length === 1,
       `${name} lacks its one reviewed loopback port`,
@@ -159,9 +159,14 @@ function validateRendered(config, expectedEdge) {
     'Manager service receives migration configuration',
   );
   assert(
+    managerEnvironment.LINEX_GITHUB_API_VERSION === '2026-03-10',
+    'GitHub REST API version was not preserved as an exact string',
+  );
+  assert(
     Object.hasOwn(services.manager.networks, 'database') &&
-      Object.hasOwn(services.manager.networks, 'edge'),
-    'Manager lacks its database/edge networks',
+      Object.hasOwn(services.manager.networks, 'edge') &&
+      Object.hasOwn(services.manager.networks, 'github-oauth'),
+    'Manager lacks its database, edge, or narrowly scoped OAuth network',
   );
   assert(
     !Object.hasOwn(services.manager.networks, 'providers'),
@@ -171,16 +176,33 @@ function validateRendered(config, expectedEdge) {
     !Object.hasOwn(services.manager.networks, 'storage'),
     'Manager can reach local object storage before its adapter exists',
   );
+  assert(
+    Object.hasOwn(services['github-oauth-fake'].networks, 'github-oauth') &&
+      Object.hasOwn(services['github-oauth-fake'].networks, 'github-oauth-browser'),
+    'OAuth fake lacks its internal Manager path or isolated browser ingress',
+  );
+  for (const [name, service] of Object.entries(services)) {
+    if (name !== 'github-oauth-fake') {
+      assert(
+        !Object.hasOwn(service.networks ?? {}, 'github-oauth-browser'),
+        `${name} joined the OAuth browser-ingress network`,
+      );
+    }
+  }
   const migratorEnvironment = services['manager-migrate'].environment ?? {};
   assert(migratorEnvironment.LINEX_DATABASE_URL_FILE, 'migrator lacks runtime verification URL');
   assert(migratorEnvironment.LINEX_DATABASE_MIGRATION_URL_FILE, 'migrator lacks migration URL');
 
-  for (const name of ['database', 'storage', 'providers']) {
+  for (const name of ['database', 'storage', 'providers', 'github-oauth']) {
     assert(config.networks[name].internal === true, `${name} network must be internal`);
   }
   assert(
     config.networks.edge.internal !== true,
     'edge network cannot reach published development clients',
+  );
+  assert(
+    config.networks['github-oauth-browser'].internal !== true,
+    'OAuth browser-ingress network must support its reviewed loopback port',
   );
   assert(
     config.networks.edge.ipam.config.some((entry) => entry.subnet === expectedEdge.subnet),
@@ -217,7 +239,7 @@ validateRendered(
   },
 );
 
-for (const directory of ['manager-dev', 'ui-dev', 's3-dev', 's3-client']) {
+for (const directory of ['manager-dev', 'ui-dev', 's3-dev', 's3-client', 'github-oauth-fake']) {
   const dockerfile = readFileSync(
     join(root, 'deploy/compose/images', directory, 'Dockerfile'),
     'utf8',

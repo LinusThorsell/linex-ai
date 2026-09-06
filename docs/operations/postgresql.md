@@ -67,8 +67,9 @@ The initial forward-only versions are:
 
 1. `identity_tenant_foundation`: `linex.users`, `linex.organizations`, UUIDv7 checks, `timestamptz`, and forced default-deny organization RLS.
 2. `rls_context_and_runtime_grants`: safe context functions, the organization policy, migration-history read access, and exact runtime grants.
+3. `github_oauth_identity`: numeric GitHub identities, verified-email snapshots, one-time authorization/completion records, minimum sessions, pre-authentication rate limits, bounded expired/revoked-session cleanup, constraints, indexes, and exact runtime grants.
 
-Version 1 is a migratable upgrade boundary but not serve-compatible. The M1.4 binary supports exactly version 2. SQLx embeds the files, records SHA-384 checksums in `linex._sqlx_migrations`, wraps both files in transactions, rejects dirty/missing/checksum-drifted history, and uses a PostgreSQL advisory lock. A second migration invocation waits and then validates the converged history.
+Versions 1 and 2 are migratable upgrade boundaries but are not serve-compatible with the M2.1 binary, which supports exactly version 3. SQLx embeds the files, records SHA-384 checksums in `linex._sqlx_migrations`, wraps each file in a transaction, rejects dirty/missing/checksum-drifted history, and uses a PostgreSQL advisory lock. A second migration invocation waits and then validates the converged history.
 
 Deployment order is:
 
@@ -82,11 +83,11 @@ Normal startup never invokes the migrator and never repairs, rewrites, skips, or
 
 ## Local Compose sequence
 
-M1.5 reuses the exact PostgreSQL 18.6 tag/digest and schema version 2 from ADR-0006. The local-only sequence is:
+The local stack reuses the exact PostgreSQL 18.6 tag/digest from ADR-0006 and applies schema version 3. The local-only sequence is:
 
 1. the official image initializes `linex_local` with a generated operator password on the internal `database` network;
 2. `postgres-bootstrap` waits for database health, idempotently creates/rotates only `linex_local_migrator` and `linex_local_manager`, establishes the fixed `linex_runtime` role and exact membership/grants, and exits successfully;
-3. `manager-migrate` mounts separate runtime and migration URL secrets, waits for bootstrap success, runs the normal embedded migrator, and exits only after schema version 2 and the complete role/schema contract verify;
+3. `manager-migrate` mounts separate runtime and migration URL secrets, waits for bootstrap success, runs the normal embedded migrator, and exits only after schema version 3 and the complete role/schema contract verify;
 4. every Manager instance waits for migration success, mounts only the runtime URL, starts through the ordinary `serve` path, and must pass readiness before the stack is ready.
 
 The bootstrap never models production provisioning: production owners, databases, login roles, passwords, and TLS roots remain operator-owned. Local PostgreSQL traffic is plaintext only inside the Compose-internal network and no database port is published. The M1.4 disposable integration suite remains the decisive runtime/migration `verify-full`, certificate-chain, and hostname test.
@@ -106,7 +107,7 @@ all linex.* authorization settings empty
 
 Adapter repository code begins a transaction and installs one complete typed context with transaction-local `set_config(..., true)` before tenant SQL. Valid modes are tenant, platform organization, and platform global. Missing, malformed, mixed, or stale settings reveal no organization rows and reject writes. Context returns to the empty session baseline on commit, rollback, statement failure, cancellation, and pooled reuse.
 
-RLS is defense in depth. Application RBAC and audited creation of `TenantContext`/`PlatformAdminContext` remain mandatory in M2.4. Code outside `linex-persistence-postgres` has no raw pool, transaction, or arbitrary SQL access.
+RLS is defense in depth. Application RBAC and audited creation of `TenantContext`/`PlatformAdminContext` remain mandatory in M2.4. M2.1's OAuth/identity/session/rate-limit tables are intentionally global because login precedes organization selection and a user can later belong to multiple organizations; they have exact runtime grants and are reachable only through narrow adapter methods. Runtime has no direct `DELETE` on `linex.sessions`; it can execute only `linex.purge_expired_sessions(integer)`, a migration-owned, fixed-search-path, `SECURITY DEFINER` function that rejects bounds outside 1–1000 and deletes only already expired or revoked rows. Session issuance invokes it with the fixed maximum bound. Code outside `linex-persistence-postgres` has no raw pool, transaction, or arbitrary SQL access.
 
 ## Readiness failures
 
@@ -136,4 +137,4 @@ Any future destructive migration requires a separate ADR, a verified recovery po
 
 `make test-integration` requires Docker and OpenSSL from the Nix shell. It uses the digest-pinned official PostgreSQL 18.6 image, creates unique synthetic roles/database/container/network/temp files, runs a blank-database `serve` check, invokes `make migrate`, and executes the Rust migration/role/RLS/history/TLS contract. It fails if Docker/PostgreSQL is unavailable or if exactly one aggregate contract entry point does not run. Its cleanup removes only that run's exact container, network, and temporary directory; it performs no prune or broad deletion.
 
-`make compose-smoke` separately verifies the local bootstrap identities, exact ownership/grants/RLS catalog, schema version 2, migration-service gating, runtime-only Manager environment, readiness, zero-exit graceful PostgreSQL stop, restart without crash recovery, persistence, and exact isolated cleanup. It never substitutes for the TLS integration suite.
+`make compose-smoke` separately verifies the local bootstrap identities, exact ownership/grants/RLS catalog, schema version 3, migration-service gating, runtime-only Manager environment, readiness, zero-exit graceful PostgreSQL stop, restart without crash recovery, persistence, and exact isolated cleanup. It never substitutes for the TLS integration suite.

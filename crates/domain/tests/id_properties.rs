@@ -2,8 +2,8 @@ use core::{fmt::Debug, str::FromStr};
 use std::collections::HashSet;
 
 use linex_domain::{
-    CorrelationId, DomainEventId, ExecutionId, InvalidUuidV7, OrganizationId, ProjectId, TaskId,
-    UserId,
+    CorrelationId, DomainEventId, ExecutionId, InvalidUuidV7, OAuthAttemptId, OrganizationId,
+    ProjectId, SessionId, TaskId, UserId,
 };
 use proptest::prelude::*;
 use serde::{Serialize, de::DeserializeOwned};
@@ -33,6 +33,8 @@ fn every_m1_2_identifier_has_the_same_canonical_contract() {
     assert_contract::<ExecutionId>();
     assert_contract::<DomainEventId>();
     assert_contract::<CorrelationId>();
+    assert_contract::<OAuthAttemptId>();
+    assert_contract::<SessionId>();
 }
 
 #[test]

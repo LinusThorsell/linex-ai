@@ -12,6 +12,7 @@ use ipnet::IpNet;
 use linex_domain::{CorrelationId, ErrorCode};
 
 use super::error::ApiError;
+use crate::auth::AuthState;
 
 static X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
@@ -19,6 +20,22 @@ static X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 #[derive(Clone, Debug, Default)]
 pub struct ProxyPolicy {
     networks: Vec<IpNet>,
+}
+
+/// Router-owned request-context state with the configured OAuth clean fallback.
+#[derive(Clone)]
+pub(crate) struct OAuthRequestContextState {
+    proxy_policy: ProxyPolicy,
+    auth_state: Option<AuthState>,
+}
+
+impl OAuthRequestContextState {
+    pub(crate) fn new(proxy_policy: ProxyPolicy, auth_state: Option<AuthState>) -> Self {
+        Self {
+            proxy_policy,
+            auth_state,
+        }
+    }
 }
 
 impl ProxyPolicy {
@@ -58,6 +75,29 @@ pub enum ForwardedScheme {
 /// header value, which its fixed ASCII representation guarantees cannot occur.
 pub async fn middleware(
     State(proxy_policy): State<ProxyPolicy>,
+    request: Request,
+    next: Next,
+) -> Response {
+    middleware_inner(&proxy_policy, None, request, next).await
+}
+
+pub(crate) async fn oauth_middleware(
+    State(state): State<OAuthRequestContextState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    middleware_inner(
+        &state.proxy_policy,
+        state.auth_state.as_ref(),
+        request,
+        next,
+    )
+    .await
+}
+
+async fn middleware_inner(
+    proxy_policy: &ProxyPolicy,
+    auth_state: Option<&AuthState>,
     mut request: Request,
     next: Next,
 ) -> Response {
@@ -70,7 +110,7 @@ pub async fn middleware(
         .extensions()
         .get::<ConnectInfo<std::net::SocketAddr>>()
         .map(|connect| connect.0.ip());
-    let metadata = peer.map(|peer_ip| derive_metadata(peer_ip, request.headers(), &proxy_policy));
+    let metadata = peer.map(|peer_ip| derive_metadata(peer_ip, request.headers(), proxy_policy));
     for name in [
         "forwarded",
         "x-forwarded-for",
@@ -88,13 +128,40 @@ pub async fn middleware(
         .map_or("<unmatched>", MatchedPath::as_str)
         .to_owned();
 
+    let callback_fallback = || {
+        auth_state
+            .filter(|_| route == "/api/v1/auth/github/callback")
+            .map(super::auth::callback_context_failure_response)
+    };
     let mut response = match metadata {
         Some(Ok(metadata)) => {
             request.extensions_mut().insert(metadata);
             next.run(request).await
         }
-        Some(Err(())) => ApiError::new(ErrorCode::InvalidRequest, request_id).into_response(),
-        None => ApiError::new(ErrorCode::InternalError, request_id).into_response(),
+        Some(Err(())) => callback_fallback().map_or_else(
+            || ApiError::new(ErrorCode::InvalidRequest, request_id).into_response(),
+            |response| {
+                tracing::warn!(
+                    target: "linex_manager",
+                    request_id = %request_id,
+                    failure_category = "invalid_request_metadata",
+                    "OAuth callback used its clean context-failure redirect"
+                );
+                response
+            },
+        ),
+        None => callback_fallback().map_or_else(
+            || ApiError::new(ErrorCode::InternalError, request_id).into_response(),
+            |response| {
+                tracing::warn!(
+                    target: "linex_manager",
+                    request_id = %request_id,
+                    failure_category = "missing_peer_metadata",
+                    "OAuth callback used its clean context-failure redirect"
+                );
+                response
+            },
+        ),
     };
     let request_id_header = HeaderValue::from_str(&request_id.to_string())
         .expect("a canonical UUID is always an HTTP header value");

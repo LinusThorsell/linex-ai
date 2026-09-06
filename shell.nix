@@ -51,6 +51,7 @@ pkgs.mkShell {
     pkgs.actionlint
     nodejsPinned
     pkgs.cacert
+    pkgs.chromium
     pkgs.docker-client
     pkgs.docker-compose
     pkgs.git
@@ -64,5 +65,6 @@ pkgs.mkShell {
     export COREPACK_HOME="$PWD/.cache/corepack"
     export PNPM_HOME="$PWD/.cache/pnpm"
     export PATH="$PNPM_HOME:$PATH"
+    export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="${pkgs.chromium}/bin/chromium"
   '';
 }

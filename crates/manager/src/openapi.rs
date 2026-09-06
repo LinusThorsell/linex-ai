@@ -3,6 +3,11 @@
 use utoipa::OpenApi;
 
 use crate::http::{
+    auth::{
+        CreateGitHubAuthorizationRequest, CreateGitHubAuthorizationResponse, CurrentUserResponse,
+        LoginCompletionResponse, LoginCompletionStatus, OrganizationAccessDto,
+        VerifiedEmailStatusDto,
+    },
     error::{ApiErrorBody, ApiErrorEnvelope},
     health::{HealthResponse, HealthStatus},
 };
@@ -15,14 +20,31 @@ use crate::http::{
         description = "Versioned public Manager contract and operational health endpoints",
         license(name = "PolyForm Shield License 1.0.0", url = "https://polyformproject.org/licenses/shield/1.0.0/")
     ),
-    paths(crate::http::health::liveness, crate::http::health::readiness),
+    paths(
+        crate::http::health::liveness,
+        crate::http::health::readiness,
+        crate::http::auth::create_authorization,
+        crate::http::auth::callback,
+        crate::http::auth::consume_completion,
+        crate::http::auth::me
+    ),
     components(schemas(
         ApiErrorBody,
         ApiErrorEnvelope,
         HealthResponse,
-        HealthStatus
+        HealthStatus,
+        CreateGitHubAuthorizationRequest,
+        CreateGitHubAuthorizationResponse,
+        LoginCompletionResponse,
+        LoginCompletionStatus,
+        CurrentUserResponse,
+        VerifiedEmailStatusDto,
+        OrganizationAccessDto
     )),
-    tags((name = "health", description = "Manager process and traffic-admission health"))
+    tags(
+        (name = "health", description = "Manager process and traffic-admission health"),
+        (name = "authentication", description = "Browser-bound GitHub OAuth identity")
+    )
 )]
 struct ManagerApi;
 

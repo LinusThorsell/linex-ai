@@ -122,8 +122,8 @@ All internal IDs MUST be UUIDv7. All persisted timestamps MUST be UTC with timez
 - OAuth login and GitHub App installation are separate integrations.
 - Request only `read:user` and `user:email` (plus OAuth defaults) for stable GitHub numeric identity, profile, and verified email discovery. Human login MUST NOT request repository access; repository operations use the GitHub App.
 - GitHub numeric user ID is the permanent external identity key. Email is not an identity key.
-- Anyone MAY authenticate. A user with no organization memberships sees an authenticated no-access screen.
-- A user without a verified GitHub email MAY authenticate but MUST NOT be added to an organization or linked to a Plane identity until the identity requirement is satisfied.
+- Anyone whose GitHub account satisfies GitHub's verified-primary-email prerequisite MAY authenticate. Linex MUST surface that provider prerequisite as a safe, actionable error rather than retrying or weakening identity discovery. A user with no organization memberships sees an authenticated no-access screen.
+- If GitHub issues a token but the subsequent complete email snapshot contains no verified address, the user MAY authenticate but MUST NOT be added to an organization or linked to a Plane identity until the identity requirement is satisfied.
 - Adding a member means selecting an already-existing Linex account using an exact verified-email match. V1 does not send invitation emails and MUST NOT expose a global user directory or partial-email search.
 - If a user's GitHub email changes, an existing explicitly verified Plane identity link remains until an authorized person removes it.
 - After retrieving and normalizing numeric ID/profile/verified emails during login, discard the GitHub OAuth access token in v1; Linex does not need a durable human repository token. A later login repeats OAuth.

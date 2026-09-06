@@ -12,7 +12,9 @@ linex-application = { path = "../application", version = "=0.1.0" }
 linex-domain = { path = "../domain", version = "=0.1.0" }
 sqlx.workspace = true
 thiserror.workspace = true
+time.workspace = true
 tokio.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

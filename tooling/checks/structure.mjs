@@ -16,20 +16,24 @@ const required = [
   'crates/application/src/error.rs',
   'crates/application/src/lib.rs',
   'crates/application/src/ports/clock.rs',
+  'crates/application/src/ports/identity.rs',
   'crates/application/src/ports/mod.rs',
   'crates/domain/Cargo.toml',
   'crates/domain/src/actor.rs',
   'crates/domain/src/error.rs',
   'crates/domain/src/event.rs',
   'crates/domain/src/id.rs',
+  'crates/domain/src/identity.rs',
   'crates/domain/src/lib.rs',
   'crates/domain/src/time.rs',
   'crates/manager/Cargo.toml',
   'crates/manager/src/database.rs',
+  'crates/manager/src/auth.rs',
   'crates/manager/src/config/mod.rs',
   'crates/manager/src/config/secret.rs',
   'crates/manager/src/http/error.rs',
   'crates/manager/src/http/health.rs',
+  'crates/manager/src/http/auth.rs',
   'crates/manager/src/http/mod.rs',
   'crates/manager/src/http/request_context.rs',
   'crates/manager/src/lib.rs',
@@ -44,10 +48,19 @@ const required = [
   'crates/persistence-postgres/src/context.rs',
   'crates/persistence-postgres/src/compatibility.rs',
   'crates/persistence-postgres/src/error.rs',
+  'crates/persistence-postgres/src/identity.rs',
+  'crates/persistence-postgres/src/oauth.rs',
   'crates/persistence-postgres/src/pool.rs',
+  'crates/persistence-postgres/src/rate_limit.rs',
+  'crates/persistence-postgres/src/session.rs',
   'crates/persistence-postgres/src/tests.rs',
+  'crates/provider-github/Cargo.toml',
+  'crates/provider-github/src/lib.rs',
+  'crates/provider-github/src/oauth.rs',
+  'crates/provider-github/tests/oauth_contract.rs',
   'migrations/00000000000001_identity_tenant_foundation.sql',
   'migrations/00000000000002_rls_context_and_runtime_grants.sql',
+  'migrations/00000000000003_github_oauth_identity.sql',
   'deploy/compose/compose.yaml',
   'deploy/compose/compose.smoke.yaml',
   'docs/adr/0007-local-s3-development-service.md',
@@ -57,11 +70,14 @@ const required = [
   'tests/e2e/local-stack.mjs',
   'manager-ui/package.json',
   'manager-ui/openapi-ts.config.mjs',
+  'manager-ui/playwright.config.ts',
   'manager-ui/svelte.config.js',
   'manager-ui/tsconfig.json',
   'manager-ui/vite.config.ts',
   'manager-ui/src/app.d.ts',
   'manager-ui/src/app.html',
+  'manager-ui/src/hooks.server.ts',
+  'manager-ui/src/lib/api/client.ts',
   'manager-ui/src/lib/api/generated/index.ts',
   'openapi/manager-v1.json',
   'pnpm-workspace.yaml',
@@ -73,7 +89,7 @@ const required = [
 for (const path of required)
   assert(existsSync(`${root}/${path}`), `required path missing: ${path}`);
 
-const deferredDirectories = ['manager-ui/src/routes', 'worker-image'];
+const deferredDirectories = ['worker-image'];
 for (const path of deferredDirectories) {
   assert(!existsSync(`${root}/${path}`), `${path} belongs to a later work package`);
 }
@@ -81,13 +97,19 @@ for (const path of deferredDirectories) {
 const cargo = readFileSync(`${root}/Cargo.toml`, 'utf8');
 assert(
   cargo.includes(
-    'members = ["crates/application", "crates/domain", "crates/manager", "crates/persistence-postgres"]',
+    'members = ["crates/application", "crates/domain", "crates/manager", "crates/persistence-postgres", "crates/provider-github"]',
   ),
-  'M1.5 Cargo workspace must contain exactly the approved application, domain, manager, and persistence crates',
+  'M2.1 Cargo workspace must contain exactly the approved application, domain, manager, persistence, and GitHub-provider crates',
 );
 assert(cargo.includes('resolver = "3"'), 'Cargo resolver 3 is required');
 
-for (const crate of ['application', 'domain', 'manager', 'persistence-postgres']) {
+for (const crate of [
+  'application',
+  'domain',
+  'manager',
+  'persistence-postgres',
+  'provider-github',
+]) {
   const manifest = readFileSync(`${root}/crates/${crate}/Cargo.toml`, 'utf8');
   assert(manifest.includes('edition.workspace = true'), `${crate} must inherit the Rust edition`);
   assert(manifest.includes('rust-version.workspace = true'), `${crate} must inherit rust-version`);
@@ -101,7 +123,7 @@ assert(tsconfig.compilerOptions.strict === true, 'manager UI TypeScript must be 
 const uiPackage = JSON.parse(readFileSync(`${root}/manager-ui/package.json`, 'utf8'));
 assert(uiPackage.devDependencies?.['@sveltejs/adapter-node'], 'adapter-node is required');
 assert(uiPackage.devDependencies?.svelte?.startsWith('5.'), 'Svelte 5 is required');
-assert(!uiPackage.dependencies, 'M1.5 manager UI shell must not declare runtime dependencies');
+assert(!uiPackage.dependencies, 'M2.1 manager UI must not declare runtime dependencies');
 
 const forbiddenDatabasePackages = new Set([
   '@neondatabase/serverless',
@@ -118,4 +140,4 @@ for (const section of ['dependencies', 'devDependencies', 'optionalDependencies'
   }
 }
 
-console.log('M1.5 infrastructure, Rust crate structure, and independent UI boundaries verified.');
+console.log('M2.1 infrastructure, Rust crate structure, and independent UI boundaries verified.');

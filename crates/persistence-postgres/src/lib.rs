@@ -6,14 +6,18 @@
 mod compatibility;
 mod context;
 mod error;
+mod identity;
 mod migrations;
+mod oauth;
 mod options;
 mod pool;
+mod rate_limit;
+mod session;
 
 pub use error::{PersistenceError, PersistenceErrorKind};
 pub use migrations::PostgresMigrator;
 pub use options::{ConnectionSecurity, MigrationDatabaseOptions, RuntimeDatabaseOptions};
-pub use pool::{PostgresPersistence, ReadinessState, RuntimePoolConfig};
+pub use pool::{PostgresPersistence, ReadinessState, RuntimePoolConfig, SessionPolicy};
 
 #[cfg(test)]
 mod tests;

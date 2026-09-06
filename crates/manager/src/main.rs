@@ -3,19 +3,21 @@ use std::{fmt, sync::Arc};
 use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
 use linex_application::{Clock, SystemClock};
 use linex_manager::{
-    config::{ConfigError, Environment, ManagerConfig, MigrationConfig},
+    auth::AuthState,
+    config::{ConfigError, Environment, GitHubOAuthMode, ManagerConfig, MigrationConfig},
     database::PostgresReadinessProbe,
     http::{
         health::{ReadinessProbe, UnavailableDatabaseProbe},
         request_context::ProxyPolicy,
-        router,
+        router_with_auth,
     },
     openapi, shutdown, telemetry,
 };
 use linex_persistence_postgres::{
     ConnectionSecurity, MigrationDatabaseOptions, PersistenceError, PostgresMigrator,
-    PostgresPersistence, RuntimeDatabaseOptions, RuntimePoolConfig,
+    PostgresPersistence, RuntimeDatabaseOptions, RuntimePoolConfig, SessionPolicy,
 };
+use linex_provider_github::{GitHubOAuthAdapter, GitHubOAuthEndpoints};
 
 #[derive(Debug)]
 enum StartupError {
@@ -25,6 +27,7 @@ enum StartupError {
     Bind,
     Serve,
     OpenApi,
+    Authentication,
     InvalidCommand,
 }
 
@@ -37,6 +40,7 @@ impl fmt::Display for StartupError {
             Self::Bind => formatter.write_str("HTTP listener could not bind"),
             Self::Serve => formatter.write_str("HTTP server stopped unexpectedly"),
             Self::OpenApi => formatter.write_str("OpenAPI generation failed"),
+            Self::Authentication => formatter.write_str("authentication service could not start"),
             Self::InvalidCommand => {
                 formatter.write_str("expected command: serve, migrate, or openapi")
             }
@@ -92,20 +96,35 @@ async fn serve() -> Result<(), StartupError> {
     let started_at = SystemClock.now();
     tracing::info!(target: "linex_manager", started_at = %started_at, "manager_starting");
 
-    let database_probe: Arc<dyn ReadinessProbe> =
-        if let Some(runtime_url) = loaded.config.database.runtime_url.as_ref() {
-            let security = connection_security(loaded.config.runtime.environment);
-            let options =
-                runtime_url.expose_secret(|url| RuntimeDatabaseOptions::parse(url, security))?;
-            let pool_config = RuntimePoolConfig::new(loaded.config.database.max_connections)?;
-            Arc::new(PostgresReadinessProbe::new(
-                PostgresPersistence::connect_lazy(options, pool_config)?,
-            ))
-        } else {
-            Arc::new(UnavailableDatabaseProbe)
-        };
+    let persistence = if let Some(runtime_url) = loaded.config.database.runtime_url.as_ref() {
+        let security = connection_security(loaded.config.runtime.environment);
+        let options =
+            runtime_url.expose_secret(|url| RuntimeDatabaseOptions::parse(url, security))?;
+        let pool_config = RuntimePoolConfig::new(loaded.config.database.max_connections)?;
+        let session_policy = SessionPolicy::new(
+            loaded.config.session.inactivity_timeout,
+            loaded.config.session.absolute_lifetime,
+        )?;
+        Some(Arc::new(
+            PostgresPersistence::connect_lazy_with_session_policy(
+                options,
+                pool_config,
+                session_policy,
+            )?,
+        ))
+    } else {
+        None
+    };
+    let database_probe: Arc<dyn ReadinessProbe> = persistence.as_ref().map_or_else(
+        || Arc::new(UnavailableDatabaseProbe) as Arc<dyn ReadinessProbe>,
+        |persistence| {
+            Arc::new(PostgresReadinessProbe::from_shared(persistence.clone()))
+                as Arc<dyn ReadinessProbe>
+        },
+    );
+    let auth_state = authentication_state(&loaded.config, persistence)?;
     let proxy_policy = ProxyPolicy::new(loaded.config.runtime.trusted_proxy_cidrs.clone());
-    let app = router(database_probe, proxy_policy);
+    let app = router_with_auth(database_probe, proxy_policy, auth_state);
     let listener = tokio::net::TcpListener::bind(loaded.config.runtime.bind_addr)
         .await
         .map_err(|_| StartupError::Bind)?;
@@ -115,6 +134,67 @@ async fn serve() -> Result<(), StartupError> {
         .with_graceful_shutdown(shutdown::signal())
         .await
         .map_err(|_| StartupError::Serve)
+}
+
+fn authentication_state(
+    config: &ManagerConfig,
+    persistence: Option<Arc<PostgresPersistence>>,
+) -> Result<Option<AuthState>, StartupError> {
+    Ok(match (persistence, config.github_oauth.as_ref()) {
+        (Some(persistence), Some(github)) => {
+            let endpoints = match github.mode {
+                GitHubOAuthMode::GitHub => GitHubOAuthEndpoints::github_com(),
+                GitHubOAuthMode::Fake => GitHubOAuthEndpoints::non_production(
+                    github
+                        .authorize_url
+                        .clone()
+                        .ok_or(StartupError::Authentication)?,
+                    github
+                        .token_url
+                        .clone()
+                        .ok_or(StartupError::Authentication)?,
+                    github.api_url.clone().ok_or(StartupError::Authentication)?,
+                )
+                .map_err(|_| StartupError::Authentication)?,
+            };
+            let provider = github
+                .client_secret
+                .expose_secret(|secret| {
+                    GitHubOAuthAdapter::new(
+                        github.client_id.clone(),
+                        secret.to_owned(),
+                        github.api_version.clone(),
+                        endpoints,
+                    )
+                })
+                .map_err(|_| StartupError::Authentication)?;
+            let callback_url = config
+                .runtime
+                .public_url
+                .join("/api/v1/auth/github/callback")
+                .map_err(|_| StartupError::Authentication)?
+                .to_string();
+            let ui_completion_url = config
+                .runtime
+                .ui_url
+                .join("/auth/complete")
+                .map_err(|_| StartupError::Authentication)?
+                .to_string();
+            Some(
+                AuthState::new(
+                    persistence,
+                    Arc::new(provider),
+                    callback_url,
+                    ui_completion_url,
+                    config.runtime.ui_url.origin().ascii_serialization(),
+                    &config.session,
+                    &config.platform_admin_github_ids,
+                )
+                .map_err(|_| StartupError::Authentication)?,
+            )
+        }
+        _ => None,
+    })
 }
 
 async fn migrate() -> Result<(), StartupError> {

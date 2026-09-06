@@ -313,14 +313,28 @@ async fn verify_effective_privileges(
          AND NOT pg_catalog.has_table_privilege(current_user, 'linex._sqlx_migrations', 'INSERT') \
          AND NOT pg_catalog.has_table_privilege(current_user, 'linex._sqlx_migrations', 'UPDATE') \
          AND NOT pg_catalog.has_table_privilege(current_user, 'linex._sqlx_migrations', 'DELETE') \
-         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.users', 'SELECT') \
-         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.users', 'INSERT') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.users', 'SELECT') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.users', 'INSERT') \
          AND NOT pg_catalog.has_table_privilege(current_user, 'linex.users', 'UPDATE') \
          AND NOT pg_catalog.has_table_privilege(current_user, 'linex.users', 'DELETE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.github_identities', 'SELECT') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.github_identities', 'INSERT') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.github_identities', 'UPDATE') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.github_identities', 'DELETE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.github_verified_emails', 'SELECT') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.github_verified_emails', 'INSERT') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.github_verified_emails', 'UPDATE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.github_verified_emails', 'DELETE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.oauth_authorization_attempts', 'SELECT,INSERT,UPDATE,DELETE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.oauth_completion_results', 'SELECT,INSERT,UPDATE,DELETE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.sessions', 'SELECT,INSERT,UPDATE') \
+         AND NOT pg_catalog.has_table_privilege(current_user, 'linex.sessions', 'DELETE') \
+         AND pg_catalog.has_table_privilege(current_user, 'linex.oauth_rate_limit_buckets', 'SELECT,INSERT,UPDATE,DELETE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.try_uuid_v7(text)', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.context_organization_id()', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.context_is_valid()', 'EXECUTE') \
-         AND pg_catalog.has_function_privilege(current_user, 'linex.can_access_organization(uuid)', 'EXECUTE')",
+         AND pg_catalog.has_function_privilege(current_user, 'linex.can_access_organization(uuid)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.purge_expired_sessions(integer)', 'EXECUTE')",
     )
     .fetch_one(&mut *connection)
     .await
@@ -348,11 +362,22 @@ async fn verify_acl_contract(
              CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE( \
                  namespace.nspacl, pg_catalog.acldefault('n', namespace.nspowner))) acl \
              WHERE namespace.nspname = 'linex' AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 5 \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 28 \
                  AND bool_and(acl.grantee = class.relowner \
                      OR (acl.grantee = capability.oid AND NOT acl.is_grantable AND ( \
                          (class.relname = 'organizations' AND acl.privilege_type IN \
                              ('SELECT', 'INSERT', 'UPDATE', 'DELETE')) \
+                         OR (class.relname = 'users' AND acl.privilege_type IN \
+                             ('SELECT', 'INSERT')) \
+                         OR (class.relname = 'github_identities' AND acl.privilege_type IN \
+                             ('SELECT', 'INSERT', 'UPDATE')) \
+                         OR (class.relname = 'github_verified_emails' AND acl.privilege_type IN \
+                             ('SELECT', 'INSERT', 'DELETE')) \
+                         OR (class.relname IN ('oauth_authorization_attempts', \
+                                 'oauth_completion_results', 'oauth_rate_limit_buckets') \
+                             AND acl.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')) \
+                         OR (class.relname = 'sessions' AND acl.privilege_type IN \
+                             ('SELECT', 'INSERT', 'UPDATE')) \
                          OR (class.relname = '_sqlx_migrations' \
                              AND acl.privilege_type = 'SELECT')))) \
              FROM pg_catalog.pg_class class \
@@ -368,7 +393,7 @@ async fn verify_acl_contract(
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND attribute.attnum > 0 \
                  AND NOT attribute.attisdropped AND attribute.attacl IS NOT NULL) \
-         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 4 \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 5 \
                  AND bool_and(acl.grantee = proc.proowner \
                      OR (acl.grantee = capability.oid \
                          AND acl.privilege_type = 'EXECUTE' AND NOT acl.is_grantable)) \
@@ -411,21 +436,30 @@ async fn verify_acl_contract(
 async fn verify_structure(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let structure: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 6 AND bool_and( \
-                 (class.relkind = 'r' AND class.relname IN \
-                     ('_sqlx_migrations', 'users', 'organizations')) \
-                 OR (class.relkind = 'i' AND class.relname IN \
-                     ('_sqlx_migrations_pkey', 'users_pkey', 'organizations_pkey'))) \
+         (SELECT count(*) = 27 AND bool_and( \
+                 (class.relkind = 'r' AND class.relname IN (\
+                     '_sqlx_migrations', 'users', 'organizations', 'github_identities', \
+                     'github_verified_emails', 'oauth_authorization_attempts', \
+                     'oauth_completion_results', 'sessions', 'oauth_rate_limit_buckets')) \
+                 OR (class.relkind = 'i' AND class.relname IN (\
+                     '_sqlx_migrations_pkey', 'users_pkey', 'organizations_pkey', \
+                     'github_identities_pkey', 'github_identities_github_user_id_key', \
+                     'github_verified_emails_pkey', 'github_verified_emails_one_primary', \
+                     'oauth_authorization_attempts_pkey', 'oauth_authorization_attempts_state_hash', \
+                     'oauth_authorization_attempts_expiry', 'oauth_completion_results_pkey', \
+                     'oauth_completion_results_expiry', 'sessions_pkey', \
+                     'sessions_verifier_hash_key', 'sessions_user_id', 'sessions_expiry', \
+                     'oauth_rate_limit_buckets_pkey', 'oauth_rate_limit_buckets_expiry'))) \
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 4 AND bool_and(attribute.attnotnull AND NOT attribute.atthasdef \
-                 AND ((attribute.attname = 'id' AND attribute.atttypid = 'uuid'::regtype) \
-                     OR (attribute.attname = 'created_at' \
-                         AND attribute.atttypid = 'timestamptz'::regtype))) \
+         AND (SELECT count(*) = 48 AND bool_and(NOT attribute.atthasdef) \
              FROM pg_catalog.pg_attribute attribute \
-             WHERE attribute.attrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass) \
-             AND attribute.attnum > 0 AND NOT attribute.attisdropped) \
+             JOIN pg_catalog.pg_class class ON class.oid = attribute.attrelid \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+             WHERE namespace.nspname = 'linex' AND class.relkind = 'r' \
+                 AND class.relname <> '_sqlx_migrations' \
+                 AND attribute.attnum > 0 AND NOT attribute.attisdropped) \
          AND (SELECT count(*) = 2 AND bool_and(cst.convalidated \
                  AND pg_catalog.pg_get_constraintdef(cst.oid) = 'PRIMARY KEY (id)') \
              FROM pg_catalog.pg_constraint cst \
@@ -441,15 +475,22 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
              FROM pg_catalog.pg_constraint cst \
              WHERE cst.conrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass) \
              AND cst.contype = 'c') \
-         AND (SELECT count(*) = 0 FROM pg_catalog.pg_constraint cst \
-             WHERE cst.conrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass) \
-                 AND cst.contype = 'f') \
-         AND (SELECT count(*) = 2 AND bool_and(index.indisprimary AND index.indisunique \
-                 AND index.indisvalid AND index.indisready) \
+         AND (SELECT count(*) = 18 AND bool_and(index.indisvalid AND index.indisready) \
              FROM pg_catalog.pg_index index \
-             WHERE index.indrelid IN ('linex.users'::regclass, 'linex.organizations'::regclass)) \
-         AND (SELECT count(*) = 4 AND bool_and(NOT proc.prosecdef AND NOT proc.proleakproof \
-                 AND proc.proconfig = ARRAY['search_path=pg_catalog']::text[]) \
+             JOIN pg_catalog.pg_class class ON class.oid = index.indrelid \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+             WHERE namespace.nspname = 'linex') \
+         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint cst \
+             JOIN pg_catalog.pg_class class ON class.oid = cst.conrelid \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+             WHERE namespace.nspname = 'linex' AND NOT cst.convalidated) \
+         AND (SELECT count(*) = 5 \
+                 AND count(*) FILTER (WHERE proc.proname = 'purge_expired_sessions' \
+                     AND proc.prosecdef AND proc.provolatile = 'v') = 1 \
+                 AND count(*) FILTER (WHERE proc.proname <> 'purge_expired_sessions' \
+                     AND NOT proc.prosecdef) = 4 \
+                 AND bool_and(NOT proc.proleakproof \
+                     AND proc.proconfig = ARRAY['search_path=pg_catalog']::text[]) \
              FROM pg_catalog.pg_proc proc \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = proc.pronamespace \
              WHERE namespace.nspname = 'linex')",
@@ -477,6 +518,13 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
                  AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) \
                      IN ('linex.can_access_organization(id)', 'can_access_organization(id)')) \
              FROM pg_catalog.pg_policy policy WHERE policy.polrelid = class.oid) \
+         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class global_class \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = global_class.relnamespace \
+             WHERE namespace.nspname = 'linex' \
+               AND global_class.relname IN ('users', 'github_identities', \
+                   'github_verified_emails', 'oauth_authorization_attempts', \
+                   'oauth_completion_results', 'sessions', 'oauth_rate_limit_buckets') \
+               AND (global_class.relrowsecurity OR global_class.relforcerowsecurity)) \
          FROM pg_catalog.pg_class class WHERE class.oid = 'linex.organizations'::regclass",
     )
     .fetch_one(&mut *connection)
@@ -660,7 +708,11 @@ mod unit {
         assert!(
             history_is_compatible(
                 &migrator,
-                &[(1, true, sums[0].clone()), (2, true, sums[1].clone())]
+                &[
+                    (1, true, sums[0].clone()),
+                    (2, true, sums[1].clone()),
+                    (3, true, sums[2].clone())
+                ]
             )
             .is_ok()
         );
@@ -671,7 +723,8 @@ mod unit {
             vec![(2, true, sums[1].clone())],
             vec![(1, false, sums[0].clone())],
             vec![(1, true, vec![0; 48]), (2, true, sums[1].clone())],
-            vec![(1, true, sums[0].clone()), (3, true, vec![0; 48])],
+            vec![(1, true, sums[0].clone()), (2, true, sums[1].clone())],
+            vec![(1, true, sums[0].clone()), (4, true, vec![0; 48])],
         ] {
             assert!(history_is_compatible(&migrator, &history).is_err());
         }

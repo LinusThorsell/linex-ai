@@ -64,6 +64,7 @@ for (const [name, source] of [
   ['network', 'use std::net::TcpStream;'],
   ['process', 'use std::process::Command;'],
   ['framework', 'use axum::Router;'],
+  ['secret-memory implementation', 'use zeroize::Zeroizing;'],
 ]) {
   test(`forbidden domain source dependency ${name} is rejected`, () => {
     assert.throws(
@@ -72,6 +73,10 @@ for (const [name, source] of [
     );
   });
 }
+
+test('application may own compiler-resistant protocol-secret memory hygiene', () => {
+  assert.doesNotThrow(() => validateApplicationSource('use zeroize::Zeroizing;', 'fixture.rs'));
+});
 
 for (const [name, source] of [
   ['environment', 'use std::env;'],

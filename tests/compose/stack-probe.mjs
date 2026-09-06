@@ -7,6 +7,15 @@ const endpoints = [
   ['fake GitHub', 'http://fake-github:8080/health', fake('github')],
   ['fake Hetzner', 'http://fake-hetzner:8080/health', fake('hetzner')],
   ['fake Codex', 'http://fake-codex:8080/health', fake('codex')],
+  [
+    'GitHub OAuth behavioral fake',
+    'http://github-oauth-fake:8080/health',
+    (body) =>
+      body.service === 'github-oauth' &&
+      body.scope === 'behavioral-test-only' &&
+      body.providerContractConformance === false &&
+      body.implementationComplete === false,
+  ],
 ];
 
 function fake(service) {

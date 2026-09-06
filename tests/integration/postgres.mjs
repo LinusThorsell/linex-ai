@@ -138,6 +138,12 @@ function setLinexOwner(owner) {
 ALTER TABLE linex._sqlx_migrations OWNER TO ${owner};
 ALTER TABLE linex.users OWNER TO ${owner};
 ALTER TABLE linex.organizations OWNER TO ${owner};
+ALTER TABLE linex.github_identities OWNER TO ${owner};
+ALTER TABLE linex.github_verified_emails OWNER TO ${owner};
+ALTER TABLE linex.oauth_authorization_attempts OWNER TO ${owner};
+ALTER TABLE linex.oauth_completion_results OWNER TO ${owner};
+ALTER TABLE linex.sessions OWNER TO ${owner};
+ALTER TABLE linex.oauth_rate_limit_buckets OWNER TO ${owner};
 ALTER FUNCTION linex.try_uuid_v7(text) OWNER TO ${owner};
 ALTER FUNCTION linex.context_organization_id() OWNER TO ${owner};
 ALTER FUNCTION linex.context_is_valid() OWNER TO ${owner};
@@ -741,7 +747,7 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
       'test',
       '-p',
       'linex-persistence-postgres',
-      'postgres_m1_4_contract',
+      'postgres_m2_1_contract',
       '--',
       '--list',
       '--ignored',
@@ -750,7 +756,7 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
   );
   const cases = inventory
     .split('\n')
-    .filter((line) => line.includes('postgres_m1_4_contract: test'));
+    .filter((line) => line.includes('postgres_m2_1_contract: test'));
   if (cases.length !== 1)
     fail(`expected exactly one PostgreSQL contract entry point, found ${cases.length}`);
 
@@ -760,7 +766,7 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
       'test',
       '-p',
       'linex-persistence-postgres',
-      'postgres_m1_4_contract',
+      'postgres_m2_1_contract',
       '--',
       '--ignored',
       '--nocapture',

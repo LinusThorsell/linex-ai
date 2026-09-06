@@ -9,12 +9,16 @@ publish = false
 
 [dependencies]
 axum.workspace = true
+base64.workspace = true
+getrandom.workspace = true
 ipnet.workspace = true
 linex-application = { path = "../application", version = "=0.1.0" }
 linex-domain = { path = "../domain", version = "=0.1.0" }
 linex-persistence-postgres = { path = "../persistence-postgres", version = "=0.1.0" }
-serde.workspace = true
+linex-provider-github = { path = "../provider-github", version = "=0.1.0" }
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 tower-http.workspace = true
 tracing.workspace = true

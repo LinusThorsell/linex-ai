@@ -52,6 +52,10 @@ pub const SETTING_NAMES: &[&str] = &[
     "LINEX_GITHUB_OAUTH_CLIENT_ID",
     "LINEX_GITHUB_OAUTH_CLIENT_SECRET",
     "LINEX_GITHUB_OAUTH_CLIENT_SECRET_FILE",
+    "LINEX_GITHUB_OAUTH_MODE",
+    "LINEX_GITHUB_OAUTH_AUTHORIZE_URL",
+    "LINEX_GITHUB_OAUTH_TOKEN_URL",
+    "LINEX_GITHUB_OAUTH_API_URL",
     "LINEX_GITHUB_APP_ID",
     "LINEX_GITHUB_APP_PRIVATE_KEY_FILE",
     "LINEX_GITHUB_APP_WEBHOOK_SECRET",
@@ -243,11 +247,28 @@ pub struct S3Config {
     pub secret_access_key: SecretText,
 }
 
-/// Deferred GitHub OAuth/App settings.
+/// Closed provider selection for human GitHub OAuth.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GitHubOAuthMode {
+    GitHub,
+    Fake,
+}
+
+/// Human identity OAuth settings, separate from repository integration.
 #[derive(Debug)]
-pub struct GitHubConfig {
-    pub oauth_client_id: String,
-    pub oauth_client_secret: SecretText,
+pub struct GitHubOAuthConfig {
+    pub client_id: String,
+    pub client_secret: SecretText,
+    pub api_version: String,
+    pub mode: GitHubOAuthMode,
+    pub authorize_url: Option<Url>,
+    pub token_url: Option<Url>,
+    pub api_url: Option<Url>,
+}
+
+/// Future GitHub App settings. M2.1 does not consume this family.
+#[derive(Debug)]
+pub struct GitHubAppConfig {
     pub app_id: u64,
     pub app_private_key: SecretBytes,
     pub app_webhook_secret: SecretText,
@@ -310,7 +331,8 @@ pub struct ManagerConfig {
     pub runtime: RuntimeConfig,
     pub database: DatabaseConfig,
     pub s3: Option<S3Config>,
-    pub github: Option<GitHubConfig>,
+    pub github_oauth: Option<GitHubOAuthConfig>,
+    pub github_app: Option<GitHubAppConfig>,
     pub hetzner: Option<HetznerConfig>,
     pub encryption: Option<EncryptionConfig>,
     pub platform_admin_github_ids: Vec<u64>,
@@ -357,7 +379,7 @@ impl ManagerConfig {
         let database = load_database(&values, secret_reader, environment)?;
 
         let s3 = load_s3(&values, secret_reader, environment)?;
-        let github = load_github(&values, secret_reader)?;
+        let (github_oauth, github_app) = load_github(&values, secret_reader, environment)?;
         let hetzner = load_hetzner(&values, secret_reader)?;
         let encryption = load_encryption(&values, secret_reader, environment)?;
         let platform_admin_github_ids = parse_id_list(
@@ -394,7 +416,8 @@ impl ManagerConfig {
                 runtime,
                 database,
                 s3,
-                github,
+                github_oauth,
+                github_app,
                 hetzner,
                 encryption,
                 platform_admin_github_ids,
@@ -540,6 +563,12 @@ fn load_runtime(
         UI_URL,
         environment,
     )?;
+    if environment.is_production() && public_url.host_str() != ui_url.host_str() {
+        return Err(ConfigError::new(
+            UI_URL,
+            ConfigErrorKind::InsecureProductionValue,
+        ));
+    }
     let bind_addr = parse_value(
         optional(values, "LINEX_BIND_ADDR").unwrap_or("127.0.0.1:8080"),
         "LINEX_BIND_ADDR",
@@ -923,25 +952,67 @@ fn load_s3(
 fn load_github(
     values: &BTreeMap<String, String>,
     reader: &impl SecretReader,
-) -> Result<Option<GitHubConfig>, ConfigError> {
-    let family = [
+    environment: Environment,
+) -> Result<(Option<GitHubOAuthConfig>, Option<GitHubAppConfig>), ConfigError> {
+    let oauth_family = [
         "LINEX_GITHUB_OAUTH_CLIENT_ID",
         "LINEX_GITHUB_OAUTH_CLIENT_SECRET",
         "LINEX_GITHUB_OAUTH_CLIENT_SECRET_FILE",
+        "LINEX_GITHUB_OAUTH_MODE",
+        "LINEX_GITHUB_OAUTH_AUTHORIZE_URL",
+        "LINEX_GITHUB_OAUTH_TOKEN_URL",
+        "LINEX_GITHUB_OAUTH_API_URL",
+    ];
+    let app_family = [
         "LINEX_GITHUB_APP_ID",
         "LINEX_GITHUB_APP_PRIVATE_KEY_FILE",
         "LINEX_GITHUB_APP_WEBHOOK_SECRET",
         "LINEX_GITHUB_APP_WEBHOOK_SECRET_FILE",
-        "LINEX_GITHUB_API_VERSION",
     ];
-    if !family_present(values, &family) {
-        return Ok(None);
+    let oauth_present = family_present(values, &oauth_family);
+    let app_present = family_present(values, &app_family);
+    if environment.is_production() && !oauth_present {
+        return Err(ConfigError::new(
+            "LINEX_GITHUB_OAUTH_CLIENT_ID",
+            ConfigErrorKind::Missing,
+        ));
     }
-    let oauth_client_id = bounded_identifier(
+    if !oauth_present && !app_present {
+        return Ok((None, None));
+    }
+    let api_version = required(values, "LINEX_GITHUB_API_VERSION")?.to_owned();
+    if !valid_date_version(&api_version) {
+        return Err(ConfigError::new(
+            "LINEX_GITHUB_API_VERSION",
+            ConfigErrorKind::InvalidValue,
+        ));
+    }
+    if oauth_present && api_version != "2026-03-10" {
+        return Err(ConfigError::new(
+            "LINEX_GITHUB_API_VERSION",
+            ConfigErrorKind::InvalidValue,
+        ));
+    }
+    let oauth = oauth_present
+        .then(|| load_github_oauth(values, reader, environment, api_version.clone()))
+        .transpose()?;
+    let app = app_present
+        .then(|| load_github_app(values, reader, api_version))
+        .transpose()?;
+    Ok((oauth, app))
+}
+
+fn load_github_oauth(
+    values: &BTreeMap<String, String>,
+    reader: &impl SecretReader,
+    environment: Environment,
+    api_version: String,
+) -> Result<GitHubOAuthConfig, ConfigError> {
+    let client_id = bounded_identifier(
         required(values, "LINEX_GITHUB_OAUTH_CLIENT_ID")?,
         "LINEX_GITHUB_OAUTH_CLIENT_ID",
     )?;
-    let oauth_client_secret = secret_text_pair(
+    let client_secret = secret_text_pair(
         values,
         "LINEX_GITHUB_OAUTH_CLIENT_SECRET",
         "LINEX_GITHUB_OAUTH_CLIENT_SECRET_FILE",
@@ -953,6 +1024,92 @@ fn load_github(
             ConfigErrorKind::IncompleteFamily,
         )
     })?;
+    let mode = match optional(values, "LINEX_GITHUB_OAUTH_MODE").unwrap_or("github") {
+        "github" => GitHubOAuthMode::GitHub,
+        "fake" if !environment.is_production() => GitHubOAuthMode::Fake,
+        "fake" => {
+            return Err(ConfigError::new(
+                "LINEX_GITHUB_OAUTH_MODE",
+                ConfigErrorKind::InsecureProductionValue,
+            ));
+        }
+        _ => {
+            return Err(ConfigError::new(
+                "LINEX_GITHUB_OAUTH_MODE",
+                ConfigErrorKind::InvalidValue,
+            ));
+        }
+    };
+    let endpoints = load_github_oauth_endpoints(values, environment, mode)?;
+    Ok(GitHubOAuthConfig {
+        client_id,
+        client_secret,
+        api_version,
+        mode,
+        authorize_url: endpoints.authorize,
+        token_url: endpoints.token,
+        api_url: endpoints.api,
+    })
+}
+
+struct GitHubOAuthEndpointOverrides {
+    authorize: Option<Url>,
+    token: Option<Url>,
+    api: Option<Url>,
+}
+
+fn load_github_oauth_endpoints(
+    values: &BTreeMap<String, String>,
+    environment: Environment,
+    mode: GitHubOAuthMode,
+) -> Result<GitHubOAuthEndpointOverrides, ConfigError> {
+    let names = [
+        "LINEX_GITHUB_OAUTH_AUTHORIZE_URL",
+        "LINEX_GITHUB_OAUTH_TOKEN_URL",
+        "LINEX_GITHUB_OAUTH_API_URL",
+    ];
+    let endpoint_present = names.iter().any(|name| optional(values, name).is_some());
+    if mode == GitHubOAuthMode::GitHub && endpoint_present {
+        return Err(ConfigError::new(
+            names[0],
+            if environment.is_production() {
+                ConfigErrorKind::InsecureProductionValue
+            } else {
+                ConfigErrorKind::InvalidValue
+            },
+        ));
+    }
+    if mode == GitHubOAuthMode::GitHub {
+        return Ok(GitHubOAuthEndpointOverrides {
+            authorize: None,
+            token: None,
+            api: None,
+        });
+    }
+    Ok(GitHubOAuthEndpointOverrides {
+        authorize: Some(remote_url(
+            required(values, names[0])?,
+            names[0],
+            environment,
+        )?),
+        token: Some(remote_url(
+            required(values, names[1])?,
+            names[1],
+            environment,
+        )?),
+        api: Some(remote_url(
+            required(values, names[2])?,
+            names[2],
+            environment,
+        )?),
+    })
+}
+
+fn load_github_app(
+    values: &BTreeMap<String, String>,
+    reader: &impl SecretReader,
+    api_version: String,
+) -> Result<GitHubAppConfig, ConfigError> {
     let app_id = parse_bounded(
         required(values, "LINEX_GITHUB_APP_ID")?,
         "LINEX_GITHUB_APP_ID",
@@ -978,21 +1135,12 @@ fn load_github(
             ConfigErrorKind::IncompleteFamily,
         )
     })?;
-    let api_version = required(values, "LINEX_GITHUB_API_VERSION")?.to_owned();
-    if !valid_date_version(&api_version) {
-        return Err(ConfigError::new(
-            "LINEX_GITHUB_API_VERSION",
-            ConfigErrorKind::InvalidValue,
-        ));
-    }
-    Ok(Some(GitHubConfig {
-        oauth_client_id,
-        oauth_client_secret,
+    Ok(GitHubAppConfig {
         app_id,
         app_private_key,
         app_webhook_secret,
         api_version,
-    }))
+    })
 }
 
 fn load_hetzner(
@@ -1184,7 +1332,11 @@ fn load_session(
     ui_url: &Url,
 ) -> Result<SessionConfig, ConfigError> {
     let cookie_name = optional(values, "LINEX_SESSION_COOKIE_NAME")
-        .unwrap_or("linex_session")
+        .unwrap_or(if environment.is_production() {
+            "__Host-linex_session"
+        } else {
+            "linex_session"
+        })
         .to_owned();
     if cookie_name.is_empty()
         || cookie_name.len() > 128
@@ -1222,6 +1374,14 @@ fn load_session(
     if environment.is_production() && !cookie_secure {
         return Err(ConfigError::new(
             "LINEX_SESSION_COOKIE_SECURE",
+            ConfigErrorKind::InsecureProductionValue,
+        ));
+    }
+    if environment.is_production()
+        && (!cookie_name.starts_with("__Host-") || cookie_domain.is_some())
+    {
+        return Err(ConfigError::new(
+            "LINEX_SESSION_COOKIE_NAME",
             ConfigErrorKind::InsecureProductionValue,
         ));
     }

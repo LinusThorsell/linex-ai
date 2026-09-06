@@ -32,6 +32,7 @@ function credentialValues() {
       'postgres_runtime_password',
       's3_access_key',
       's3_secret_key',
+      'github_oauth_client_secret',
     ]) {
       values.push(readFileSync(join(secretDir, name), 'utf8').trimEnd());
     }
@@ -134,6 +135,7 @@ function ensureSecrets() {
   createSecret('postgres_runtime_password', `runtime_${randomBytes(24).toString('hex')}`);
   createSecret('s3_access_key', `LINEXLOCAL${randomBytes(8).toString('hex').toUpperCase()}`);
   createSecret('s3_secret_key', randomBytes(36).toString('base64url'));
+  createSecret('github_oauth_client_secret', `oauth_${randomBytes(32).toString('base64url')}`);
 
   const migration = readFileSync(join(secretDir, 'postgres_migration_password'), 'utf8').trimEnd();
   const runtime = readFileSync(join(secretDir, 'postgres_runtime_password'), 'utf8').trimEnd();
@@ -184,6 +186,7 @@ async function waitForLocalStack() {
     'fake-github',
     'fake-hetzner',
     'fake-codex',
+    'github-oauth-fake',
   ];
   if ((process.env.PROFILES ?? '').split(',').includes('proxy')) longRunning.push('traefik');
   const deadline = Date.now() + 300_000;

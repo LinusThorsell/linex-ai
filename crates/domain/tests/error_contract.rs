@@ -2,7 +2,7 @@ use core::str::FromStr;
 
 use linex_domain::{CorrelationId, ErrorCode, PublicError, UnknownErrorCode};
 
-const EXPECTED_CODES: [&str; 20] = [
+const EXPECTED_CODES: [&str; 26] = [
     "invalid_request",
     "authentication_required",
     "forbidden",
@@ -21,6 +21,12 @@ const EXPECTED_CODES: [&str; 20] = [
     "validation_failed",
     "policy_violation",
     "sync_failed",
+    "oauth_flow_invalid",
+    "oauth_provider_denied",
+    "oauth_email_verification_required",
+    "oauth_scope_invalid",
+    "oauth_provider_unavailable",
+    "rate_limited",
     "method_not_allowed",
     "internal_error",
 ];

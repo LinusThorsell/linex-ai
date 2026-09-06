@@ -24,7 +24,10 @@ impl MapEnvironment {
         Self::default()
             .with("LINEX_ENVIRONMENT", "production")
             .with("LINEX_PUBLIC_URL", "https://manager.example.invalid")
-            .with("LINEX_UI_URL", "https://ui.example.invalid")
+            .with("LINEX_UI_URL", "https://manager.example.invalid")
+            .with("LINEX_GITHUB_OAUTH_CLIENT_ID", "synthetic-client-id")
+            .with("LINEX_GITHUB_OAUTH_CLIENT_SECRET", "synthetic-oauth-secret")
+            .with("LINEX_GITHUB_API_VERSION", "2026-03-10")
             .with(
                 "LINEX_DATABASE_URL",
                 "postgresql://manager@database.example.invalid/linex?sslmode=verify-full",
@@ -134,7 +137,8 @@ fn development_defaults_are_secure_and_deferred_families_stay_disabled() {
     assert!(loaded.config.database.runtime_url.is_none());
     assert_eq!(loaded.config.database.max_connections, 10);
     assert!(loaded.config.s3.is_none());
-    assert!(loaded.config.github.is_none());
+    assert!(loaded.config.github_oauth.is_none());
+    assert!(loaded.config.github_app.is_none());
     assert!(loaded.config.hetzner.is_none());
     assert!(loaded.config.encryption.is_none());
     assert!(loaded.config.codex.is_none());
@@ -206,14 +210,15 @@ fn production_service_rejects_migration_credentials_without_reading_the_file() {
 }
 
 #[test]
-fn complete_production_configuration_loads_without_enabling_deferred_adapters() {
+fn complete_production_configuration_enables_only_required_oauth() {
     let loaded = ManagerConfig::load(&MapEnvironment::production(), &production_reader()).unwrap();
 
     assert_eq!(loaded.config.runtime.environment, Environment::Production);
     assert!(loaded.config.database.runtime_url.is_some());
     assert!(loaded.config.encryption.is_some());
     assert!(loaded.config.s3.is_none());
-    assert!(loaded.config.github.is_none());
+    assert!(loaded.config.github_oauth.is_some());
+    assert!(loaded.config.github_app.is_none());
     assert!(loaded.config.hetzner.is_none());
     assert!(loaded.warnings.is_empty());
 }
@@ -232,7 +237,7 @@ fn every_deferred_configuration_family_is_typed_as_one_complete_unit() {
         .with("LINEX_GITHUB_APP_ID", "42")
         .with("LINEX_GITHUB_APP_PRIVATE_KEY_FILE", "/secrets/github-key")
         .with("LINEX_GITHUB_APP_WEBHOOK_SECRET_FILE", "/secrets/webhook")
-        .with("LINEX_GITHUB_API_VERSION", "2022-11-28")
+        .with("LINEX_GITHUB_API_VERSION", "2026-03-10")
         .with("LINEX_HETZNER_API_TOKEN", "synthetic-hetzner-token")
         .with("LINEX_HETZNER_DEFAULT_LOCATION", "test-location")
         .with("LINEX_HETZNER_DEFAULT_IMAGE", "test-image")
@@ -259,7 +264,8 @@ fn every_deferred_configuration_family_is_typed_as_one_complete_unit() {
     let loaded = ManagerConfig::load(&environment, &reader).unwrap();
 
     assert!(loaded.config.s3.is_some());
-    assert!(loaded.config.github.is_some());
+    assert!(loaded.config.github_oauth.is_some());
+    assert!(loaded.config.github_app.is_some());
     assert!(loaded.config.hetzner.is_some());
     assert!(loaded.config.encryption.is_some());
     assert!(loaded.config.codex.is_some());
@@ -278,6 +284,17 @@ fn production_rejects_non_https_public_and_ui_origins() {
             ConfigErrorKind::InsecureProductionValue,
         );
     }
+}
+
+#[test]
+fn production_rejects_a_cross_host_ui_for_host_bound_same_site_cookies() {
+    let environment = MapEnvironment::production().with("LINEX_UI_URL", "https://ui.other.invalid");
+    assert_error(
+        &environment,
+        &production_reader(),
+        "LINEX_UI_URL",
+        ConfigErrorKind::InsecureProductionValue,
+    );
 }
 
 #[test]
@@ -376,7 +393,7 @@ fn insecure_production_cookie_combinations_fail_closed() {
         &host_prefix_with_domain,
         &production_reader(),
         "LINEX_SESSION_COOKIE_NAME",
-        ConfigErrorKind::InvalidValue,
+        ConfigErrorKind::InsecureProductionValue,
     );
 
     let mismatched_domain =
@@ -384,8 +401,8 @@ fn insecure_production_cookie_combinations_fail_closed() {
     assert_error(
         &mismatched_domain,
         &production_reader(),
-        "LINEX_SESSION_COOKIE_DOMAIN",
-        ConfigErrorKind::InvalidValue,
+        "LINEX_SESSION_COOKIE_NAME",
+        ConfigErrorKind::InsecureProductionValue,
     );
 
     let ui_only_domain =
@@ -393,15 +410,72 @@ fn insecure_production_cookie_combinations_fail_closed() {
     assert_error(
         &ui_only_domain,
         &production_reader(),
-        "LINEX_SESSION_COOKIE_DOMAIN",
-        ConfigErrorKind::InvalidValue,
+        "LINEX_SESSION_COOKIE_NAME",
+        ConfigErrorKind::InsecureProductionValue,
     );
 
-    let shared_origin = MapEnvironment::production()
+    let shared_origin_with_domain = MapEnvironment::production()
         .with("LINEX_PUBLIC_URL", "https://app.example.invalid")
         .with("LINEX_UI_URL", "https://app.example.invalid")
         .with("LINEX_SESSION_COOKIE_DOMAIN", "app.example.invalid");
-    ManagerConfig::load(&shared_origin, &production_reader()).unwrap();
+    assert_error(
+        &shared_origin_with_domain,
+        &production_reader(),
+        "LINEX_SESSION_COOKIE_NAME",
+        ConfigErrorKind::InsecureProductionValue,
+    );
+}
+
+#[test]
+fn github_oauth_and_app_are_independent_and_fake_endpoints_are_non_production_only() {
+    let oauth_only = MapEnvironment::test()
+        .with("LINEX_GITHUB_OAUTH_CLIENT_ID", "synthetic-client")
+        .with("LINEX_GITHUB_OAUTH_CLIENT_SECRET", "synthetic-secret")
+        .with("LINEX_GITHUB_API_VERSION", "2026-03-10");
+    let loaded = ManagerConfig::load(&oauth_only, &MockSecretReader::default()).unwrap();
+    assert!(loaded.config.github_oauth.is_some());
+    assert!(loaded.config.github_app.is_none());
+
+    let fake = oauth_only
+        .clone()
+        .with("LINEX_GITHUB_OAUTH_MODE", "fake")
+        .with(
+            "LINEX_GITHUB_OAUTH_AUTHORIZE_URL",
+            "http://127.0.0.1:18081/authorize",
+        )
+        .with(
+            "LINEX_GITHUB_OAUTH_TOKEN_URL",
+            "http://fake-github:8080/token",
+        )
+        .with("LINEX_GITHUB_OAUTH_API_URL", "http://fake-github:8080/");
+    assert!(
+        ManagerConfig::load(&fake, &MockSecretReader::default())
+            .unwrap()
+            .config
+            .github_oauth
+            .is_some()
+    );
+
+    let production_fake = MapEnvironment::production()
+        .with("LINEX_GITHUB_OAUTH_MODE", "fake")
+        .with(
+            "LINEX_GITHUB_OAUTH_AUTHORIZE_URL",
+            "https://fake.example.invalid/authorize",
+        )
+        .with(
+            "LINEX_GITHUB_OAUTH_TOKEN_URL",
+            "https://fake.example.invalid/token",
+        )
+        .with(
+            "LINEX_GITHUB_OAUTH_API_URL",
+            "https://fake.example.invalid/",
+        );
+    assert_error(
+        &production_fake,
+        &production_reader(),
+        "LINEX_GITHUB_OAUTH_MODE",
+        ConfigErrorKind::InsecureProductionValue,
+    );
 }
 
 #[test]
@@ -532,7 +606,7 @@ fn startup_error_output_contains_no_secret_value_or_file_path() {
         .env_clear()
         .env("LINEX_ENVIRONMENT", "production")
         .env("LINEX_PUBLIC_URL", "https://manager.example.invalid")
-        .env("LINEX_UI_URL", "https://ui.example.invalid")
+        .env("LINEX_UI_URL", "https://manager.example.invalid")
         .env(
             "LINEX_DATABASE_URL",
             format!("postgresql://manager:{SECRET_CANARY}@db.invalid/linex"),

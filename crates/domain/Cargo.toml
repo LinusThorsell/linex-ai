@@ -8,9 +8,12 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+idna.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 time.workspace = true
+unicode-casefold.workspace = true
+unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

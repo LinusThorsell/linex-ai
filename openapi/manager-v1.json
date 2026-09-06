@@ -13,6 +13,341 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/auth/github/authorizations": {
+      "post": {
+        "tags": [
+          "authentication"
+        ],
+        "summary": "Create a short-lived browser-bound GitHub OAuth authorization.",
+        "description": "# Errors\n\nReturns a value-free [`ApiError`] when origin validation, rate limiting,\nrandomness, persistence, or provider URL construction fails.",
+        "operationId": "create_authorization",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGitHubAuthorizationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OAuth authorization created",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateGitHubAuthorizationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid browser protocol",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Pre-authentication rate limit",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds until another attempt can be made"
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Safe internal failure",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/github/callback": {
+      "get": {
+        "tags": [
+          "authentication"
+        ],
+        "summary": "Consume a GitHub callback once and redirect to a fixed clean UI URL.",
+        "operationId": "callback",
+        "responses": {
+          "303": {
+            "description": "Fixed clean UI completion redirect",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/github/completion": {
+      "post": {
+        "tags": [
+          "authentication"
+        ],
+        "summary": "Consume the safe result shuttle; it cannot authenticate this operation.",
+        "operationId": "consume_completion",
+        "responses": {
+          "200": {
+            "description": "Authentication completed",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginCompletionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or consumed completion",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "GitHub sign-in denied or session unavailable",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Granted OAuth scopes invalid",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Pre-authentication rate limit",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds until another attempt can be made"
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Safe internal failure",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider unavailable",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "tags": [
+          "authentication"
+        ],
+        "summary": "Return the authenticated no-organization-access projection.",
+        "description": "# Errors\n\nReturns a safe [`ApiError`] when the session is missing/invalid or the\nidentity projection cannot be loaded.",
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "description": "Authenticated self projection",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentUserResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Safe internal failure",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Authoritative UUIDv7 request correlation identifier"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health/live": {
       "get": {
         "tags": [
@@ -125,6 +460,63 @@
           }
         }
       },
+      "CreateGitHubAuthorizationRequest": {
+        "type": "object"
+      },
+      "CreateGitHubAuthorizationResponse": {
+        "type": "object",
+        "required": [
+          "authorization_url",
+          "expires_at"
+        ],
+        "properties": {
+          "authorization_url": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CurrentUserResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "github_login",
+          "verified_email_status",
+          "invitation_eligible",
+          "organization_access",
+          "platform_administrator"
+        ],
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "github_login": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invitation_eligible": {
+            "type": "boolean"
+          },
+          "organization_access": {
+            "$ref": "#/components/schemas/OrganizationAccessDto"
+          },
+          "platform_administrator": {
+            "type": "boolean"
+          },
+          "verified_email_status": {
+            "$ref": "#/components/schemas/VerifiedEmailStatusDto"
+          }
+        }
+      },
       "HealthResponse": {
         "type": "object",
         "description": "Exact public health response.",
@@ -145,6 +537,40 @@
           "ready",
           "not_ready"
         ]
+      },
+      "LoginCompletionResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "next_path"
+        ],
+        "properties": {
+          "next_path": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LoginCompletionStatus"
+          }
+        }
+      },
+      "LoginCompletionStatus": {
+        "type": "string",
+        "enum": [
+          "authenticated"
+        ]
+      },
+      "OrganizationAccessDto": {
+        "type": "string",
+        "enum": [
+          "none"
+        ]
+      },
+      "VerifiedEmailStatusDto": {
+        "type": "string",
+        "enum": [
+          "available",
+          "missing"
+        ]
       }
     }
   },
@@ -152,6 +578,10 @@
     {
       "name": "health",
       "description": "Manager process and traffic-admission health"
+    },
+    {
+      "name": "authentication",
+      "description": "Browser-bound GitHub OAuth identity"
     }
   ]
 }

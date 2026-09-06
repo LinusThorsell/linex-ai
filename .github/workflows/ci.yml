@@ -100,6 +100,20 @@ jobs:
       - run: nix-shell --run 'make compose-smoke'
       - run: nix-shell --run 'make compose-smoke-failure'
 
+  browser-e2e:
+    name: Browser OAuth E2E
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+        with:
+          nix_version: 2.35.1
+      - run: nix-shell --run 'make setup'
+      - run: nix-shell --run 'make test-e2e'
+
   dependency-license:
     name: Dependency and license policy
     runs-on: ubuntu-24.04

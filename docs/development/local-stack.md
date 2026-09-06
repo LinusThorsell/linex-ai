@@ -1,6 +1,6 @@
 # Local Compose stack
 
-M1.5 provides a one-command, development-only stack. From the repository root inside `nix-shell`, run:
+M1.5 provides the one-command development stack and M2.1 adds a behavioral GitHub OAuth identity flow. From the repository root inside `nix-shell`, run:
 
 ```console
 make dev
@@ -12,9 +12,10 @@ The direct endpoints are:
 
 - Manager liveness/readiness: `http://127.0.0.1:8080/health/live` and `/health/ready`
 - Manager UI development server and HMR: `http://127.0.0.1:5173`
+- behavioral GitHub OAuth fake health: `http://127.0.0.1:18081/health`
 - optional proxy-parity edge: `http://127.0.0.1:8088`
 
-Override those host ports with `LINEX_MANAGER_PORT`, `LINEX_UI_PORT`, and `LINEX_PROXY_PORT`. Every published port remains explicitly bound to `127.0.0.1`. PostgreSQL, object storage, and fake-service ports have no host binding.
+Override those host ports with `LINEX_MANAGER_PORT`, `LINEX_UI_PORT`, `LINEX_GITHUB_OAUTH_PORT`, and `LINEX_PROXY_PORT`. Every published port remains explicitly bound to `127.0.0.1`. PostgreSQL, object storage, and availability-only fake-service ports have no host binding. The OAuth authorization URL uses `github-oauth.localhost` so host-only Manager cookies are not sent to the fake; `.localhost` is a browser loopback name.
 
 ## Service and dependency graph
 
@@ -22,7 +23,7 @@ Override those host ports with `LINEX_MANAGER_PORT`, `LINEX_UI_PORT`, and `LINEX
 postgres (healthy)
   -> postgres-bootstrap (success)
        -> manager-migrate (success)
-            -> manager (ready)
+            -> manager (ready) <----> github-oauth-fake (behavioral identity only)
                  -> optional traefik (healthy)
 manager-ui (healthy/HMR) --------------------^
 
@@ -30,19 +31,21 @@ object-store (healthy)
   -> object-store-init (success)
 
 fake-plane    fake-github    fake-hetzner    fake-codex
-(four independent availability-only WireMock identities)
+(four independent availability-only WireMock identities, unchanged)
 ```
 
 The smoke overlay adds `postgres-contract` after migration, `object-roundtrip` after bucket initialization, and `stack-probe` after Manager, UI, and fake-service health. One-shot success is checked explicitly; normal Manager startup never runs migrations.
 
 ## Isolation and storage
 
-| Network                | Members                                                             | Host/public exposure                                                                  |
-| ---------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `database` (internal)  | PostgreSQL, bootstrap, migrator, Manager, PostgreSQL smoke contract | none                                                                                  |
-| `storage` (internal)   | VersityGW, bucket initializer, object round-trip probe              | none; Manager is deliberately absent until the production S3 adapter's owning package |
-| `providers` (internal) | four WireMock identities and the smoke availability probe           | none; Manager is deliberately absent                                                  |
-| `edge`                 | Manager, UI, optional Traefik, smoke probe                          | only reviewed loopback bindings                                                       |
+| Network                   | Members                                                             | Host/public exposure                                                                  |
+| ------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `database` (internal)     | PostgreSQL, bootstrap, migrator, Manager, PostgreSQL smoke contract | none                                                                                  |
+| `storage` (internal)      | VersityGW, bucket initializer, object round-trip probe              | none; Manager is deliberately absent until the production S3 adapter's owning package |
+| `providers` (internal)    | four WireMock identities and the smoke availability probe           | none; Manager is deliberately absent                                                  |
+| `github-oauth` (internal) | Manager and behavioral OAuth fake                                   | none; only token/profile/email server calls                                           |
+| `github-oauth-browser`    | behavioral OAuth fake only                                          | one reviewed loopback authorization/health port; Manager is absent                    |
+| `edge`                    | Manager, UI, optional Traefik, smoke probe                          | only reviewed loopback bindings                                                       |
 
 Named volumes persist PostgreSQL and object data, Cargo registry/Git/target state, root/UI `node_modules`, and SvelteKit build state. Repository source is mounted read-only. Containers use read-only root filesystems, bounded writable `tmpfs` mounts, PID limits, `no-new-privileges`, and dropped capabilities. All services run as the host UID/GID except the unmodified PostgreSQL entrypoint, which receives only the small capability set it needs to initialize its named volume. No service is privileged or uses host networking, and no Docker socket is mounted.
 
@@ -55,7 +58,7 @@ The stack reuses the ADR-0006 PostgreSQL 18.6 tag and digest. Its local-only boo
 - `linex_runtime`: fixed `NOLOGIN INHERIT` capability role;
 - `linex_local_manager`: constrained `LOGIN INHERIT`, with only non-settable/non-admin membership in `linex_runtime`.
 
-`postgres-bootstrap` proves the role attributes and grants before `manager-migrate` starts. The migrator alone mounts both `database_runtime_url` and `database_migration_url`; it applies and verifies schema version 2. The Manager mounts only `database_runtime_url`, performs the normal readiness contract, and never owns, creates, migrates, repairs, or bypasses RLS. Plain PostgreSQL traffic is accepted only on the Compose-internal development network. Production still requires `sslmode=verify-full`, operator-owned role provisioning, and the rollout in [PostgreSQL operations](../operations/postgresql.md); the disposable M1.4 integration suite continues to prove both runtime and migration TLS contracts.
+`postgres-bootstrap` proves the role attributes and grants before `manager-migrate` starts. The migrator alone mounts both `database_runtime_url` and `database_migration_url`; it applies and verifies schema version 3. The Manager mounts only `database_runtime_url`, performs the normal readiness contract, and never owns, creates, migrates, repairs, or bypasses RLS. Plain PostgreSQL traffic is accepted only on the Compose-internal development network. Production still requires `sslmode=verify-full`, operator-owned role provisioning, and the rollout in [PostgreSQL operations](../operations/postgresql.md); the disposable integration suite continues to prove both runtime and migration TLS contracts.
 
 ## Hot reload and UI HMR
 
@@ -79,7 +82,9 @@ This client is test tooling, not the production S3 adapter deferred to M3.1 and 
 
 ## Fake services and proxy parity
 
-The four WireMock containers expose only `GET /health` on the internal providers network. Their response explicitly says `scope: availability-only`, `providerContractConformance: false`, and `implementationComplete: false`. They do not implement Plane, GitHub, Hetzner, or Codex behavior, are not Manager configuration choices, and are unreachable from the Manager. M3.1 owns provider-neutral ports, behavioral fakes, and conformance suites.
+The four WireMock containers expose only `GET /health` on the internal providers network. Their response explicitly says `scope: availability-only`, `providerContractConformance: false`, and `implementationComplete: false`. They do not implement Plane, GitHub repository integration, Hetzner, or Codex behavior, are not Manager configuration choices, and are unreachable from the Manager. M3.1 owns the broader provider-neutral ports, fakes, and conformance suites.
+
+M2.1 adds one separate, narrowly scoped behavioral OAuth fake. It validates the exact authorization parameters and S256 challenge, redirects with a one-use code, validates the code/verifier/client/callback tuple, and returns synthetic authenticated-user and verified-email responses with the exact granted scopes. It has no repository endpoint or real credential. Manager's development configuration selects it explicitly; production configuration rejects fake mode and arbitrary endpoints. See [GitHub OAuth identity](github-oauth.md).
 
 For local HTTP routing parity:
 
@@ -109,7 +114,9 @@ For non-interactive local automation, use `CONFIRM=reset-linex-dev make reset-lo
 
 ## Verification
 
-`make compose-smoke` copies a clean checkout to a unique temporary directory, proves Compose renders before hidden local files exist, chooses unique loopback ports, a unique project name, and a private `/24` that does not overlap existing Docker IPAM allocations, then runs the complete migration/readiness/HMR/S3/fake/proxy/security/persistence contract. It proves PostgreSQL exits with status zero and restarts without crash recovery. A `finally`-equivalent cleanup removes only resources labelled with that exact project, including after SIGINT, SIGTERM, or failure, then asserts no matching containers, networks, or volumes remain. `make test-e2e` intentionally runs this same real M1.5 infrastructure lifecycle; it does not claim the M4.7 product walking skeleton exists.
+`make compose-smoke` copies a clean checkout to a unique temporary directory, proves Compose renders before hidden local files exist, chooses unique loopback ports, a unique project name, and a private `/24` that does not overlap existing Docker IPAM allocations, then runs the complete migration/readiness/HMR/S3/fake/proxy/security/persistence contract. It proves PostgreSQL exits with status zero and restarts without crash recovery. A `finally`-equivalent cleanup removes only resources labelled with that exact project, including after SIGINT, SIGTERM, or failure, then asserts no matching containers, networks, or volumes remain.
+
+`make test-e2e` starts its own disposable PostgreSQL, migrator, Manager, UI, and behavioral OAuth fake, then runs pinned Chromium through the real cross-origin authorization callback and generated-client completion flow. It asserts keyboard operation, host-only cookie isolation, a clean no-access URL, authenticated `/me`, safe errors/request IDs, the missing-verified-email warning, and axe accessibility. It uses only synthetic credentials and does not claim the M4.7 task walking skeleton exists.
 
 Useful commands:
 

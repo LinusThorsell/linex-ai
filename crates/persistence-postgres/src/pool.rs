@@ -27,6 +27,46 @@ pub struct RuntimePoolConfig {
     max_connections: u32,
 }
 
+/// Session durations supplied by validated Manager configuration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SessionPolicy {
+    pub(crate) inactivity_timeout: Duration,
+    pub(crate) absolute_lifetime: Duration,
+}
+
+impl SessionPolicy {
+    /// # Errors
+    ///
+    /// Rejects zero, inverted, or spec-exceeding durations.
+    pub fn new(
+        inactivity_timeout: Duration,
+        absolute_lifetime: Duration,
+    ) -> Result<Self, PersistenceError> {
+        if inactivity_timeout.is_zero()
+            || inactivity_timeout > Duration::from_hours(168)
+            || absolute_lifetime <= inactivity_timeout
+            || absolute_lifetime > Duration::from_hours(720)
+        {
+            return Err(PersistenceError::new(
+                PersistenceErrorKind::InvalidConfiguration,
+            ));
+        }
+        Ok(Self {
+            inactivity_timeout,
+            absolute_lifetime,
+        })
+    }
+}
+
+impl Default for SessionPolicy {
+    fn default() -> Self {
+        Self {
+            inactivity_timeout: Duration::from_hours(168),
+            absolute_lifetime: Duration::from_hours(720),
+        }
+    }
+}
+
 impl RuntimePoolConfig {
     pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
     pub const MAX_CONNECTIONS: u32 = 100;
@@ -67,7 +107,8 @@ pub enum ReadinessState {
 
 /// PostgreSQL persistence adapter. Its raw pool is intentionally private.
 pub struct PostgresPersistence {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
+    pub(crate) session_policy: SessionPolicy,
 }
 
 impl fmt::Debug for PostgresPersistence {
@@ -104,7 +145,26 @@ impl PostgresPersistence {
                 })
             })
             .connect_lazy_with(options.into_connect());
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            session_policy: SessionPolicy::default(),
+        })
+    }
+
+    /// Build the runtime adapter with the validated final-format session policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns a value-free persistence category if the pool configuration
+    /// cannot be constructed.
+    pub fn connect_lazy_with_session_policy(
+        options: RuntimeDatabaseOptions,
+        config: RuntimePoolConfig,
+        session_policy: SessionPolicy,
+    ) -> Result<Self, PersistenceError> {
+        let mut persistence = Self::connect_lazy(options, config)?;
+        persistence.session_policy = session_policy;
+        Ok(persistence)
     }
 
     /// Execute a new bounded compatibility check for this request.

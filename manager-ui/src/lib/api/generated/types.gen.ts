@@ -20,6 +20,25 @@ export type ApiErrorEnvelope = {
   error: ApiErrorBody;
 };
 
+export type CreateGitHubAuthorizationRequest = {
+  [key: string]: unknown;
+};
+
+export type CreateGitHubAuthorizationResponse = {
+  authorization_url: string;
+  expires_at: string;
+};
+
+export type CurrentUserResponse = {
+  display_name?: string | null;
+  github_login: string;
+  id: string;
+  invitation_eligible: boolean;
+  organization_access: OrganizationAccessDto;
+  platform_administrator: boolean;
+  verified_email_status: VerifiedEmailStatusDto;
+};
+
 /**
  * Exact public health response.
  */
@@ -31,6 +50,133 @@ export type HealthResponse = {
  * Public health states; dependency detail stays private.
  */
 export type HealthStatus = 'alive' | 'ready' | 'not_ready';
+
+export type LoginCompletionResponse = {
+  next_path: string;
+  status: LoginCompletionStatus;
+};
+
+export type LoginCompletionStatus = 'authenticated';
+
+export type OrganizationAccessDto = 'none';
+
+export type VerifiedEmailStatusDto = 'available' | 'missing';
+
+export type CreateAuthorizationData = {
+  body: CreateGitHubAuthorizationRequest;
+  path?: never;
+  query?: never;
+  url: '/api/v1/auth/github/authorizations';
+};
+
+export type CreateAuthorizationErrors = {
+  /**
+   * Invalid browser protocol
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Pre-authentication rate limit
+   */
+  429: ApiErrorEnvelope;
+  /**
+   * Safe internal failure
+   */
+  500: ApiErrorEnvelope;
+};
+
+export type CreateAuthorizationError = CreateAuthorizationErrors[keyof CreateAuthorizationErrors];
+
+export type CreateAuthorizationResponses = {
+  /**
+   * OAuth authorization created
+   */
+  201: CreateGitHubAuthorizationResponse;
+};
+
+export type CreateAuthorizationResponse =
+  CreateAuthorizationResponses[keyof CreateAuthorizationResponses];
+
+export type CallbackData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/v1/auth/github/callback';
+};
+
+export type ConsumeCompletionData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/v1/auth/github/completion';
+};
+
+export type ConsumeCompletionErrors = {
+  /**
+   * Invalid or consumed completion
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * GitHub sign-in denied or session unavailable
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Granted OAuth scopes invalid
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * Pre-authentication rate limit
+   */
+  429: ApiErrorEnvelope;
+  /**
+   * Safe internal failure
+   */
+  500: ApiErrorEnvelope;
+  /**
+   * Provider unavailable
+   */
+  502: ApiErrorEnvelope;
+};
+
+export type ConsumeCompletionError = ConsumeCompletionErrors[keyof ConsumeCompletionErrors];
+
+export type ConsumeCompletionResponses = {
+  /**
+   * Authentication completed
+   */
+  200: LoginCompletionResponse;
+};
+
+export type ConsumeCompletionResponse =
+  ConsumeCompletionResponses[keyof ConsumeCompletionResponses];
+
+export type MeData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/v1/me';
+};
+
+export type MeErrors = {
+  /**
+   * No valid session
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Safe internal failure
+   */
+  500: ApiErrorEnvelope;
+};
+
+export type MeError = MeErrors[keyof MeErrors];
+
+export type MeResponses = {
+  /**
+   * Authenticated self projection
+   */
+  200: CurrentUserResponse;
+};
+
+export type MeResponse = MeResponses[keyof MeResponses];
 
 export type GetLivenessData = {
   body?: never;

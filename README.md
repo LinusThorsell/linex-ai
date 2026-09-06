@@ -1,6 +1,6 @@
 # Linex
 
-Linex is in its foundation milestone. This checkout contains pinned development toolchains and CI, a hardened one-command local Compose stack, framework-independent Rust domain/application crates, a hexagonal PostgreSQL adapter with explicit migrations and fail-closed RLS, a hot-reloading Axum Manager contract shell, typed secret-safe configuration, real database readiness, deterministic OpenAPI/client generation, private local S3-compatible storage, bounded availability-only provider service identities, and an independently deployable SvelteKit development shell with HMR. It does not yet contain provider or worker integrations, authentication, business repositories/APIs, a production S3 adapter, or UI routes.
+Linex has completed its foundation and now includes M2.1 GitHub OAuth identity: exact-scope PKCE authentication with GitHub's verified-primary-email prerequisite, numeric GitHub identities and verified-email snapshots, an atomic minimum final-format server-side session handoff for the read-only self endpoint, login/no-organization-access UI, a behavioral OAuth fake, and pinned HTTP/browser/accessibility coverage. The checkout also retains pinned toolchains/CI, explicit PostgreSQL migrations and fail-closed RLS, deterministic OpenAPI/client generation, the private local S3-compatible stack, and independently deployable Axum Manager and SvelteKit services. Organization membership/RBAC, the full M2.2 session lifecycle and CSRF system, GitHub App repository integration, workers, business APIs, and production S3 remain later packages.
 
 `spec.md` is the authoritative product and architecture contract. `docs/implementation-plan.md` defines the ordered work packages used to implement it.
 
@@ -16,7 +16,7 @@ make test
 
 Start the detached local stack with `make dev` and stop it without deleting data with `make stop`. The Nix shell provides exact Node.js, Rust bootstrap, Make, Git, OpenSSL, Docker client, and Docker Compose tooling. A running Docker daemon is required for the local stack, Gitleaks, PostgreSQL integration, and Compose smoke tests. Tests generate only synthetic credentials and require no real provider resource or local `.env` file.
 
-See [the setup guide](docs/development/setup.md), [local stack guide](docs/development/local-stack.md), [configuration reference](docs/development/configuration.md), and [API contract guide](docs/development/api-contract.md), plus [CONTRIBUTING.md](CONTRIBUTING.md) before making changes.
+See [the setup guide](docs/development/setup.md), [local stack guide](docs/development/local-stack.md), [GitHub OAuth guide](docs/development/github-oauth.md), [configuration reference](docs/development/configuration.md), and [API contract guide](docs/development/api-contract.md), plus [CONTRIBUTING.md](CONTRIBUTING.md) before making changes.
 
 ## License
 

@@ -19,6 +19,11 @@ impl PostgresReadinessProbe {
             persistence: Arc::new(persistence),
         }
     }
+
+    #[must_use]
+    pub fn from_shared(persistence: Arc<PostgresPersistence>) -> Self {
+        Self { persistence }
+    }
 }
 
 impl std::fmt::Debug for PostgresReadinessProbe {

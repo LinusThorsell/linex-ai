@@ -19,6 +19,7 @@ const expectedLocalCommands = [
   'make test-integration',
   'make compose-smoke',
   'make compose-smoke-failure',
+  'make test-e2e',
   'make check-license',
   'make check-secrets',
 ];

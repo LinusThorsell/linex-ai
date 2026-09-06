@@ -200,6 +200,7 @@ async function freePort() {
 const managerPort = await freePort();
 const uiPort = await freePort();
 const proxyPort = await freePort();
+const githubOAuthPort = await freePort();
 const smokeEnvironment = {
   ...process.env,
   LINEX_HOST_UID: String(process.getuid?.() ?? 1000),
@@ -207,6 +208,7 @@ const smokeEnvironment = {
   LINEX_MANAGER_PORT: String(managerPort),
   LINEX_UI_PORT: String(uiPort),
   LINEX_PROXY_PORT: String(proxyPort),
+  LINEX_GITHUB_OAUTH_PORT: String(githubOAuthPort),
 };
 
 async function waitFor(url, expectedStatus = 200, timeout = 120_000, headers = {}) {
@@ -285,6 +287,7 @@ async function waitForStack() {
     'fake-github',
     'fake-hetzner',
     'fake-codex',
+    'github-oauth-fake',
   ];
   const deadline = Date.now() + 300_000;
   while (Date.now() < deadline) {
@@ -341,6 +344,7 @@ function loadCanaries() {
     'postgres_runtime_password',
     's3_access_key',
     's3_secret_key',
+    'github_oauth_client_secret',
   ]) {
     const value = readFileSync(join(workspace, '.local/compose/secrets', name), 'utf8').trimEnd();
     assert(value.length >= 16, `${name} was not generated`);
@@ -585,6 +589,7 @@ async function main() {
     'fake-github',
     'fake-hetzner',
     'fake-codex',
+    'github-oauth-fake',
   ]) {
     assertRunningHealthy(service);
   }
@@ -592,6 +597,7 @@ async function main() {
   await waitFor(`http://127.0.0.1:${managerPort}/health/live`);
   await waitFor(`http://127.0.0.1:${managerPort}/health/ready`);
   await waitFor(`http://127.0.0.1:${uiPort}/@vite/client`);
+  await waitFor(`http://127.0.0.1:${githubOAuthPort}/health`);
   await assertHmrUpdate();
 
   const manager = inspectService('manager');
@@ -604,7 +610,15 @@ async function main() {
     managerEnvironment.includes(`LINEX_TRUSTED_PROXY_CIDRS=${edgeProxyCidr}`),
     'Manager trusted-proxy CIDR does not match the isolated smoke proxy',
   );
-  assert(!managerEnvironment.includes('fake-'), 'Manager received a fake-provider selection');
+  assert(
+    managerEnvironment.includes('LINEX_GITHUB_OAUTH_MODE=fake'),
+    'Manager does not use the explicit local OAuth fake mode',
+  );
+  assert(
+    managerEnvironment.includes('LINEX_GITHUB_OAUTH_CLIENT_SECRET_FILE=') &&
+      !managerEnvironment.includes('LINEX_GITHUB_OAUTH_CLIENT_SECRET='),
+    'Manager OAuth credential is not file-backed',
+  );
   assert(
     manager.Config.Entrypoint.includes('/usr/local/bin/linex-manager-watch'),
     'Manager does not use the reviewed hot-reload entrypoint',
@@ -626,6 +640,7 @@ async function main() {
   );
   assertLoopbackPort('manager', '8080');
   assertLoopbackPort('manager-ui', '5173');
+  assertLoopbackPort('github-oauth-fake', '8080');
   for (const service of [
     'postgres',
     'object-store',
@@ -639,7 +654,15 @@ async function main() {
   const managerNetworks = Object.keys(manager.NetworkSettings.Networks);
   assert(
     !managerNetworks.some((name) => name.endsWith('_providers')),
-    'Manager joined fake network',
+    'Manager joined unrelated availability-only fake network',
+  );
+  assert(
+    managerNetworks.some((name) => name.endsWith('_github-oauth')),
+    'Manager lacks the narrowly scoped OAuth fake network',
+  );
+  assert(
+    !managerNetworks.some((name) => name.endsWith('_github-oauth-browser')),
+    'Manager joined the OAuth fake browser-ingress network',
   );
   assert(
     !managerNetworks.some((name) => name.endsWith('_storage')),
@@ -717,7 +740,7 @@ async function main() {
   assertNoCanary(logs, 'Compose logs');
   assertNoCanariesOutsideSecrets(workspace);
   console.log(
-    `Compose smoke passed for ${project}: migration v2, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
+    `Compose smoke passed for ${project}: migration v3, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
   );
 }
 

@@ -167,3 +167,11 @@ uuid_v7_id!(
     /// Correlates one request or operation across trusted layers.
     CorrelationId
 );
+uuid_v7_id!(
+    /// Identifies one browser-bound external OAuth authorization attempt.
+    OAuthAttemptId
+);
+uuid_v7_id!(
+    /// Identifies one opaque server-side human session record.
+    SessionId
+);

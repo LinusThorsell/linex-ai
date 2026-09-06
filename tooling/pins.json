@@ -31,7 +31,7 @@
     "nodeDevelopment": {
       "source": "https://github.com/nodejs/docker-node",
       "license": "MIT",
-      "purpose": "Manager UI development and narrow S3 smoke client"
+      "purpose": "Manager UI development, behavioral OAuth fake, and narrow S3 smoke client"
     },
     "postgres": {
       "source": "https://github.com/docker-library/postgres",
@@ -65,6 +65,13 @@
       "source": "https://github.com/rhysd/actionlint",
       "license": "MIT",
       "purpose": "GitHub Actions syntax and expression validation",
+      "nixpkgsRevision": "9387b3fcc0c23c86661636da63faabad4235a0a6"
+    },
+    "chromium": {
+      "version": "152.0.7977.75",
+      "source": "https://www.chromium.org/",
+      "license": "BSD-3-Clause",
+      "purpose": "Pinned browser engine for Playwright OAuth and accessibility tests",
       "nixpkgsRevision": "9387b3fcc0c23c86661636da63faabad4235a0a6"
     },
     "dockerCompose": {
@@ -112,7 +119,37 @@
       "defaultFeatures": false,
       "features": ["http1", "json", "matched-path", "tokio"],
       "kind": "normal",
+      "kinds": {
+        "linex-provider-github": "dev"
+      },
+      "crates": ["linex-manager", "linex-provider-github"]
+    },
+    "base64": {
+      "version": "0.22.1",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/marshallpierce/rust-base64",
+      "defaultFeatures": false,
+      "features": ["alloc"],
+      "kind": "normal",
       "crates": ["linex-manager"]
+    },
+    "getrandom": {
+      "version": "0.4.3",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-random/getrandom",
+      "defaultFeatures": false,
+      "features": [],
+      "kind": "normal",
+      "crates": ["linex-manager"]
+    },
+    "idna": {
+      "version": "1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/servo/rust-url/",
+      "defaultFeatures": false,
+      "features": ["alloc", "compiled_data"],
+      "kind": "normal",
+      "crates": ["linex-domain"]
     },
     "ipnet": {
       "version": "2.12.1",
@@ -138,8 +175,12 @@
       "repository": "https://github.com/serde-rs/serde",
       "defaultFeatures": false,
       "features": ["std"],
+      "featureSets": {
+        "linex-manager": ["derive", "std"],
+        "linex-provider-github": ["derive", "std"]
+      },
       "kind": "normal",
-      "crates": ["linex-domain", "linex-manager"]
+      "crates": ["linex-domain", "linex-manager", "linex-provider-github"]
     },
     "serde_json": {
       "version": "1.0.151",
@@ -149,9 +190,28 @@
       "features": ["std"],
       "kind": "dev",
       "kinds": {
-        "linex-manager": "normal"
+        "linex-manager": "normal",
+        "linex-provider-github": "normal"
       },
-      "crates": ["linex-application", "linex-domain", "linex-manager"]
+      "crates": ["linex-application", "linex-domain", "linex-manager", "linex-provider-github"]
+    },
+    "reqwest": {
+      "version": "0.13.4",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/seanmonstar/reqwest",
+      "defaultFeatures": false,
+      "features": ["form", "rustls"],
+      "kind": "normal",
+      "crates": ["linex-provider-github"]
+    },
+    "sha2": {
+      "version": "0.11.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/RustCrypto/hashes",
+      "defaultFeatures": false,
+      "features": [],
+      "kind": "normal",
+      "crates": ["linex-manager"]
     },
     "sqlx": {
       "version": "0.9.0",
@@ -185,7 +245,7 @@
       "defaultFeatures": false,
       "features": ["formatting", "parsing", "std"],
       "kind": "normal",
-      "crates": ["linex-domain"]
+      "crates": ["linex-domain", "linex-persistence-postgres"]
     },
     "tokio": {
       "version": "1.53.1",
@@ -194,7 +254,7 @@
       "defaultFeatures": false,
       "features": ["macros", "net", "rt-multi-thread", "signal", "sync", "time"],
       "kind": "normal",
-      "crates": ["linex-manager", "linex-persistence-postgres"]
+      "crates": ["linex-manager", "linex-persistence-postgres", "linex-provider-github"]
     },
     "tower": {
       "version": "0.5.3",
@@ -210,9 +270,27 @@
       "license": "MIT",
       "repository": "https://github.com/tower-rs/tower-http",
       "defaultFeatures": false,
-      "features": ["sensitive-headers"],
+      "features": ["cors", "sensitive-headers"],
       "kind": "normal",
       "crates": ["linex-manager"]
+    },
+    "unicode-casefold": {
+      "version": "0.2.0",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/lfairy/unicode-casefold",
+      "defaultFeatures": false,
+      "features": [],
+      "kind": "normal",
+      "crates": ["linex-domain"]
+    },
+    "unicode-normalization": {
+      "version": "0.1.25",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/unicode-rs/unicode-normalization",
+      "defaultFeatures": false,
+      "features": [],
+      "kind": "normal",
+      "crates": ["linex-domain"]
     },
     "tracing": {
       "version": "0.1.44",
@@ -239,7 +317,7 @@
       "defaultFeatures": false,
       "features": ["std"],
       "kind": "normal",
-      "crates": ["linex-manager"]
+      "crates": ["linex-manager", "linex-provider-github"]
     },
     "utoipa": {
       "version": "5.5.0",
@@ -257,7 +335,7 @@
       "defaultFeatures": false,
       "features": ["std", "v7"],
       "kind": "normal",
-      "crates": ["linex-domain"]
+      "crates": ["linex-domain", "linex-persistence-postgres"]
     },
     "zeroize": {
       "version": "1.9.0",
@@ -266,15 +344,18 @@
       "defaultFeatures": false,
       "features": ["alloc"],
       "kind": "normal",
-      "crates": ["linex-manager"]
+      "crates": ["linex-application", "linex-manager", "linex-provider-github"]
     }
   },
   "npmDependencies": {
+    "@axe-core/playwright": "4.13.0",
     "@hey-api/openapi-ts": "0.99.0",
+    "@playwright/test": "1.62.0",
     "@eslint/js": "10.0.1",
     "@sveltejs/adapter-node": "5.5.7",
     "@sveltejs/kit": "2.70.3",
     "@sveltejs/vite-plugin-svelte": "7.3.0",
+    "@types/node": "24.13.3",
     "eslint": "10.8.1",
     "eslint-plugin-svelte": "3.23.0",
     "globals": "17.11.0",
@@ -295,6 +376,7 @@
       "BlueOak-1.0.0",
       "BSD-2-Clause",
       "BSD-3-Clause",
+      "CDLA-Permissive-2.0",
       "ISC",
       "MIT",
       "MPL-2.0",
@@ -302,6 +384,12 @@
       "Unicode-3.0",
       "Zlib"
     ],
-    "allowedInfrastructureLicenses": ["Apache-2.0", "MIT", "MIT OR Apache-2.0", "PostgreSQL"]
+    "allowedInfrastructureLicenses": [
+      "Apache-2.0",
+      "BSD-3-Clause",
+      "MIT",
+      "MIT OR Apache-2.0",
+      "PostgreSQL"
+    ]
   }
 }

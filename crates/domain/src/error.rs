@@ -30,13 +30,19 @@ pub enum ErrorCode {
     ValidationFailed,
     PolicyViolation,
     SyncFailed,
+    OAuthFlowInvalid,
+    OAuthProviderDenied,
+    OAuthEmailVerificationRequired,
+    OAuthScopeInvalid,
+    OAuthProviderUnavailable,
+    RateLimited,
     MethodNotAllowed,
     InternalError,
 }
 
 impl ErrorCode {
     /// Every stable code known to this version, in compatibility order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 26] = [
         Self::InvalidRequest,
         Self::AuthenticationRequired,
         Self::Forbidden,
@@ -55,6 +61,12 @@ impl ErrorCode {
         Self::ValidationFailed,
         Self::PolicyViolation,
         Self::SyncFailed,
+        Self::OAuthFlowInvalid,
+        Self::OAuthProviderDenied,
+        Self::OAuthEmailVerificationRequired,
+        Self::OAuthScopeInvalid,
+        Self::OAuthProviderUnavailable,
+        Self::RateLimited,
         Self::MethodNotAllowed,
         Self::InternalError,
     ];
@@ -81,6 +93,12 @@ impl ErrorCode {
             Self::ValidationFailed => "validation_failed",
             Self::PolicyViolation => "policy_violation",
             Self::SyncFailed => "sync_failed",
+            Self::OAuthFlowInvalid => "oauth_flow_invalid",
+            Self::OAuthProviderDenied => "oauth_provider_denied",
+            Self::OAuthEmailVerificationRequired => "oauth_email_verification_required",
+            Self::OAuthScopeInvalid => "oauth_scope_invalid",
+            Self::OAuthProviderUnavailable => "oauth_provider_unavailable",
+            Self::RateLimited => "rate_limited",
             Self::MethodNotAllowed => "method_not_allowed",
             Self::InternalError => "internal_error",
         }
@@ -108,6 +126,14 @@ impl ErrorCode {
             Self::ValidationFailed => "Validation did not pass.",
             Self::PolicyViolation => "The result violates an execution policy.",
             Self::SyncFailed => "External synchronization did not complete.",
+            Self::OAuthFlowInvalid => "The sign-in request is invalid or has expired.",
+            Self::OAuthProviderDenied => "GitHub sign-in was not completed.",
+            Self::OAuthEmailVerificationRequired => {
+                "GitHub requires a verified primary email before sign-in."
+            }
+            Self::OAuthScopeInvalid => "GitHub did not grant the required identity permissions.",
+            Self::OAuthProviderUnavailable => "GitHub sign-in is temporarily unavailable.",
+            Self::RateLimited => "Too many requests were received; try again later.",
             Self::MethodNotAllowed => "The request method is not allowed.",
             Self::InternalError => "The operation could not be completed.",
         }

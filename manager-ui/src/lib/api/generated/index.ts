@@ -1,10 +1,32 @@
 // Generated from openapi/manager-v1.json. Do not edit.
 
-export { getLiveness, getReadiness, type Options } from './sdk.gen';
+export {
+  callback,
+  consumeCompletion,
+  createAuthorization,
+  getLiveness,
+  getReadiness,
+  me,
+  type Options,
+} from './sdk.gen';
 export type {
   ApiErrorBody,
   ApiErrorEnvelope,
+  CallbackData,
   ClientOptions,
+  ConsumeCompletionData,
+  ConsumeCompletionError,
+  ConsumeCompletionErrors,
+  ConsumeCompletionResponse,
+  ConsumeCompletionResponses,
+  CreateAuthorizationData,
+  CreateAuthorizationError,
+  CreateAuthorizationErrors,
+  CreateAuthorizationResponse,
+  CreateAuthorizationResponses,
+  CreateGitHubAuthorizationRequest,
+  CreateGitHubAuthorizationResponse,
+  CurrentUserResponse,
   GetLivenessData,
   GetLivenessResponse,
   GetLivenessResponses,
@@ -15,4 +37,13 @@ export type {
   GetReadinessResponses,
   HealthResponse,
   HealthStatus,
+  LoginCompletionResponse,
+  LoginCompletionStatus,
+  MeData,
+  MeError,
+  MeErrors,
+  MeResponse,
+  MeResponses,
+  OrganizationAccessDto,
+  VerifiedEmailStatusDto,
 } from './types.gen';

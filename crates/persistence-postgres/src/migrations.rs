@@ -13,13 +13,15 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 2;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 2;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 3;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 3;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
 const MIGRATION_2: &str =
     include_str!("../../../migrations/00000000000002_rls_context_and_runtime_grants.sql");
+const MIGRATION_3: &str =
+    include_str!("../../../migrations/00000000000003_github_oauth_identity.sql");
 
 pub(crate) fn embedded_migrator() -> Migrator {
     let mut migrator = Migrator::with_migrations(vec![
@@ -35,6 +37,13 @@ pub(crate) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("rls context and runtime grants"),
             MigrationType::Simple,
             MIGRATION_2.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            3,
+            Cow::Borrowed("github oauth identity"),
+            MigrationType::Simple,
+            MIGRATION_3.into_sql_str(),
             false,
         ),
     ]);

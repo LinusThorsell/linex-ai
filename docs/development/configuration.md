@@ -4,7 +4,7 @@
 
 ## Requiredness matrix
 
-“Typed, deferred” means the Manager validates the complete family if any member is supplied, but does not construct its later provider, session, object-store, worker, or scheduler subsystem. PostgreSQL runtime and migration configuration is active; M1.5's local S3 and fake-service infrastructure is deliberately not Manager configuration.
+“Typed, deferred” means the Manager validates the complete family if any member is supplied, but does not construct its later provider, object-store, worker, or scheduler subsystem. PostgreSQL and M2.1 GitHub OAuth/minimum-session configuration are active. The S3 and future provider families remain deferred.
 
 | Variable                                   | Classification                   | Type, default, and owner                                                                        |
 | ------------------------------------------ | -------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -27,14 +27,18 @@
 | `LINEX_S3_ACCESS_KEY_ID_FILE`              | Typed, deferred                  | Bounded secret file alternative                                                                 |
 | `LINEX_S3_SECRET_ACCESS_KEY`               | Typed, deferred                  | Secret text; conflicts with `_FILE`; required with S3 family                                    |
 | `LINEX_S3_SECRET_ACCESS_KEY_FILE`          | Typed, deferred                  | Bounded secret file alternative                                                                 |
-| `LINEX_GITHUB_OAUTH_CLIENT_ID`             | Typed, deferred                  | Bounded identifier; required with GitHub family; M2.1                                           |
-| `LINEX_GITHUB_OAUTH_CLIENT_SECRET`         | Typed, deferred                  | Secret text; conflicts with `_FILE`; M2.1                                                       |
-| `LINEX_GITHUB_OAUTH_CLIENT_SECRET_FILE`    | Typed, deferred                  | Bounded secret file alternative                                                                 |
+| `LINEX_GITHUB_OAUTH_CLIENT_ID`             | Production required              | Bounded identifier; required with the independent OAuth family                                  |
+| `LINEX_GITHUB_OAUTH_CLIENT_SECRET`         | Production required, alternative | Secret text; conflicts with `_FILE`                                                             |
+| `LINEX_GITHUB_OAUTH_CLIENT_SECRET_FILE`    | Production required, alternative | Bounded secret file alternative                                                                 |
+| `LINEX_GITHUB_OAUTH_MODE`                  | Optional, secure default         | `github` by default; `fake` accepted only in development/test                                   |
+| `LINEX_GITHUB_OAUTH_AUTHORIZE_URL`         | Test-only family value           | Required only with fake mode; forbidden with GitHub mode and in production                      |
+| `LINEX_GITHUB_OAUTH_TOKEN_URL`             | Test-only family value           | Required only with fake mode; forbidden with GitHub mode and in production                      |
+| `LINEX_GITHUB_OAUTH_API_URL`               | Test-only family value           | Required only with fake mode; forbidden with GitHub mode and in production                      |
 | `LINEX_GITHUB_APP_ID`                      | Typed, deferred                  | Positive numeric ID; M3.3                                                                       |
 | `LINEX_GITHUB_APP_PRIVATE_KEY_FILE`        | Typed, deferred                  | Bounded binary secret file; no inline form; M3.3                                                |
 | `LINEX_GITHUB_APP_WEBHOOK_SECRET`          | Typed, deferred                  | Secret text; conflicts with `_FILE`; M3.3/M8.1                                                  |
 | `LINEX_GITHUB_APP_WEBHOOK_SECRET_FILE`     | Typed, deferred                  | Bounded secret file alternative                                                                 |
-| `LINEX_GITHUB_API_VERSION`                 | Typed, deferred                  | Real `YYYY-MM-DD` calendar date; M3.3                                                           |
+| `LINEX_GITHUB_API_VERSION`                 | OAuth/App shared pin             | OAuth requires exact supported version `2026-03-10`; future App family also requires this value |
 | `LINEX_HETZNER_API_TOKEN`                  | Typed, deferred                  | Secret text; conflicts with `_FILE`; M3/M6                                                      |
 | `LINEX_HETZNER_API_TOKEN_FILE`             | Typed, deferred                  | Bounded secret file alternative                                                                 |
 | `LINEX_HETZNER_DEFAULT_LOCATION`           | Typed, deferred                  | Bounded identifier; required with Hetzner family                                                |
@@ -44,39 +48,39 @@
 | `LINEX_ENCRYPTION_ACTIVE_KEY_VERSION`      | Production required              | Bounded version identifier; M5.1 owns cryptographic use                                         |
 | `LINEX_ENCRYPTION_ACTIVE_KEY_FILE`         | Production required              | Bounded binary key file; no inline form                                                         |
 | `LINEX_ENCRYPTION_PREVIOUS_KEY_FILES`      | Typed, deferred                  | Up to 32 `version=path` entries and 64 KiB aggregate; M5.1                                      |
-| `LINEX_PLATFORM_ADMIN_GITHUB_IDS`          | Optional, secure default         | Empty by default; unique positive numeric-ID list; M2.3                                         |
+| `LINEX_PLATFORM_ADMIN_GITHUB_IDS`          | Optional, secure default         | Empty by default; unique positive numeric-ID allowlist; M2.1 exposes only the self projection   |
 | `LINEX_CODEX_CLI_VERSION`                  | Typed, deferred                  | Complete with update source; M3/M6                                                              |
 | `LINEX_CODEX_CLI_UPDATE_SOURCE`            | Typed, deferred                  | HTTP(S) URL, HTTPS in production; complete with CLI version                                     |
 | `LINEX_WORKER_PROTOCOL_VERSION`            | Typed, deferred                  | Positive integer; complete with image version; M6                                               |
 | `LINEX_WORKER_IMAGE_VERSION`               | Typed, deferred                  | Bounded identifier; complete with protocol version                                              |
-| `LINEX_SESSION_COOKIE_NAME`                | Optional, secure default         | RFC token; default `linex_session`; M2.2                                                        |
-| `LINEX_SESSION_COOKIE_DOMAIN`              | Optional, secure default         | Host-only when absent; otherwise equals both Manager public and UI hosts                        |
-| `LINEX_SESSION_COOKIE_SECURE`              | Optional, secure default         | Defaults `true` in production and `false` otherwise; production cannot disable it               |
-| `LINEX_SESSION_INACTIVITY_TIMEOUT_SECONDS` | Optional, secure default         | 1–604800; default 604800 (7 days)                                                               |
-| `LINEX_SESSION_ABSOLUTE_LIFETIME_SECONDS`  | Optional, secure default         | 1–2592000 and greater than inactivity; default 2592000 (30 days)                                |
+| `LINEX_SESSION_COOKIE_NAME`                | Active M2.1 policy               | Default `linex_session` locally and `__Host-linex_session` in production                        |
+| `LINEX_SESSION_COOKIE_DOMAIN`              | Active M2.1 policy               | Host-only by default; production rejects every Domain value                                     |
+| `LINEX_SESSION_COOKIE_SECURE`              | Active M2.1 policy               | Defaults `true` in production and `false` otherwise; production cannot disable it               |
+| `LINEX_SESSION_INACTIVITY_TIMEOUT_SECONDS` | Active M2.1 policy               | 1–604800; default 604800 (7 days); no sliding renewal until M2.2                                |
+| `LINEX_SESSION_ABSOLUTE_LIFETIME_SECONDS`  | Active M2.1 policy               | 1–2592000 and greater than inactivity; default 2592000 (30 days)                                |
 | `LINEX_DEFAULT_ARTIFACT_RETENTION_DAYS`    | Optional, secure default         | 1–90; default 30; M9.4                                                                          |
 | `LINEX_SCHEDULER_GLOBAL_CONCURRENCY`       | Optional, secure default         | 1–65535; default 10; M6.2                                                                       |
 | `LINEX_DEFAULT_PROJECT_CONCURRENCY`        | Optional, secure default         | 1–5; default 1; M3.5/M6.2                                                                       |
 
 ## Validation and fail-closed behavior
 
-- Production public/UI origins and configured remote service URLs require HTTPS. Public/UI origins reject paths other than `/`, userinfo, query strings, and fragments.
+- Production public/UI origins require HTTPS, reject paths other than `/`, userinfo, query strings, and fragments, and must use the same hostname for host-bound SameSite cookies.
 - Database URLs require `postgres` or `postgresql`, a host, and a database name. Production runtime and migration URLs require exactly one `sslmode=verify-full`; local development/test modes remain available. URLs remain redacted even when parsing fails.
 - Bind addresses must be concrete `IP:port` socket addresses. Trusted proxy entries must be canonical, unique CIDRs; a literal or aggregate IPv4/IPv6 wildcard is rejected.
 - Forwarding metadata is used only when the immediate socket peer is in the configured trusted-proxy CIDRs. For RFC `Forwarded`, only the rightmost edge element supplies the scheme. A legacy scheme list must align one-to-one with its forwarded-for hops and only its final value is authoritative. RFC and legacy forms must agree when both are present; untrusted-peer values are ignored.
 - Booleans are exactly `true` or `false`; numeric IDs are positive base-10 integers; comma lists reject empty, malformed, and duplicate entries.
 - Production rejects unknown `LINEX_` names. Development/test logs a name-only warning, making typos visible without logging values.
-- Any partially supplied provider, Codex, worker, or encryption family fails startup instead of partially enabling a subsystem.
-- Production `serve` requires one runtime database URL source and active encryption version/key file, rejects migration URL inputs without opening a migration secret file, and never constructs a migrator. `manager migrate` requires only the environment plus runtime and migration URLs. No setting bypasses database readiness.
+- Any partially supplied provider, Codex, worker, or encryption family fails startup instead of partially enabling a subsystem. GitHub OAuth and GitHub App are independent complete families; enabling OAuth does not require future App credentials.
+- Production `serve` requires one runtime database URL source, active encryption version/key file, and the complete OAuth family; rejects migration URL inputs without opening a migration secret file; and never constructs a migrator. `manager migrate` requires only the environment plus runtime and migration URLs. No setting bypasses database readiness.
 - M1.5 verifies a private local bucket and a real SigV4 object round trip from narrow smoke tooling. It does not construct the Manager's production object-store adapter or pass the local S3 family into Manager. That adapter's owning package must independently enforce private storage and authorization.
-- The availability-only fake Plane/GitHub/Hetzner/Codex services are not accepted configuration values. M1.5 adds no fake-provider selector, and production `serve` has no path that can select or reach them. M3.1 owns later fake adapter selection and must make production rejection explicit when that setting exists.
-- `__Host-` cookies require `Secure` and no Domain. A configured cookie domain must exactly equal both the Manager public URL host and UI URL host; host-only cookies are the default.
+- The availability-only fake Plane/GitHub/Hetzner/Codex services remain unavailable to Manager. M2.1's separate behavioral OAuth fake is selectable only through the closed `fake` mode in development/test with all three explicit endpoints. Production accepts only fixed GitHub.com origins and rejects fake mode or any endpoint override.
+- `__Host-` cookies require `Secure` and no Domain. Production requires that prefix, rejects every cookie Domain, and keeps Manager/UI on one public hostname. Development/test remains host-only and may use separate ports on one host.
 
 ## Secret inputs
 
 Text credentials and database URLs support an inline setting or an explicit `_FILE` alternative. Supplying both fails with `conflicting_sources`; no precedence rule exists. Multiline GitHub private keys and encryption keys have file-only inputs.
 
-The local Compose helper generates distinct operator, migration, runtime, S3 access, and S3 secret values under `.local/compose/secrets/` with owner-only permissions. These are synthetic development inputs, remain stable across `make stop`/`make dev`, and are destroyed only by the explicitly confirmed reset. Compose mounts the runtime URL only into Manager; only the one-shot migrator receives both runtime and migration URL files. The local files are not production examples and must never be copied into `.env.example`, shell arguments, logs, CI secrets, or image layers.
+The local Compose helper generates distinct operator, migration, runtime, S3, and GitHub OAuth fake values under `.local/compose/secrets/` with owner-only permissions. These are synthetic development inputs, remain stable across `make stop`/`make dev`, and are destroyed only by the explicitly confirmed reset. Compose mounts the runtime URL and only the synthetic OAuth client secret into Manager; only the one-shot migrator receives both database URLs. The local files are not production examples and must never be copied into `.env.example`, shell arguments, logs, CI secrets, or image layers.
 
 Every secret file must be a readable regular file, is type-checked before and after opening, and is read through a 64 KiB bound. Reading stops after 64 KiB plus one byte so oversized input can be detected without unbounded allocation. Text files may have one terminal LF or CRLF removed; binary key files are preserved byte-for-byte. Empty, oversized, unreadable, NUL-containing, and invalid UTF-8 text inputs fail with only the setting name and a stable category. Previous encryption keys are additionally limited to 32 entries and 64 KiB total.
 

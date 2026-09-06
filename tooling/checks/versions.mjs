@@ -62,3 +62,8 @@ expectVersion(
   output('actionlint', ['-version']),
   new RegExp(`^${pins.tools.actionlint.version.replaceAll('.', '\\.')}\\n`),
 );
+expectVersion(
+  'Chromium',
+  output('chromium', ['--version']),
+  new RegExp(`^Chromium ${pins.tools.chromium.version.replaceAll('.', '\\.')}(?: |$)`),
+);

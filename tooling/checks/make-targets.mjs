@@ -70,4 +70,4 @@ for (const [target, owner] of deferred) {
   }
 }
 
-console.log('M1.5 Make targets are exact; the walking skeleton fails with its owning milestone.');
+console.log('Make targets are exact; the walking skeleton fails with its owning milestone.');

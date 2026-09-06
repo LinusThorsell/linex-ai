@@ -3,11 +3,21 @@
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
 import type {
+  CallbackData,
+  ConsumeCompletionData,
+  ConsumeCompletionErrors,
+  ConsumeCompletionResponses,
+  CreateAuthorizationData,
+  CreateAuthorizationErrors,
+  CreateAuthorizationResponses,
   GetLivenessData,
   GetLivenessResponses,
   GetReadinessData,
   GetReadinessErrors,
   GetReadinessResponses,
+  MeData,
+  MeErrors,
+  MeResponses,
 } from './types.gen';
 
 export type Options<
@@ -27,6 +37,69 @@ export type Options<
    */
   meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
 };
+
+/**
+ * Create a short-lived browser-bound GitHub OAuth authorization.
+ *
+ * # Errors
+ *
+ * Returns a value-free [`ApiError`] when origin validation, rate limiting,
+ * randomness, persistence, or provider URL construction fails.
+ */
+export const createAuthorization = <ThrowOnError extends boolean = false>(
+  options: Options<CreateAuthorizationData, ThrowOnError>,
+): RequestResult<CreateAuthorizationResponses, CreateAuthorizationErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateAuthorizationResponses,
+    CreateAuthorizationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/auth/github/authorizations',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Consume a GitHub callback once and redirect to a fixed clean UI URL.
+ */
+export const callback = <ThrowOnError extends boolean = false>(
+  options?: Options<CallbackData, ThrowOnError>,
+): RequestResult<unknown, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<unknown, unknown, ThrowOnError>({
+    url: '/api/v1/auth/github/callback',
+    ...options,
+  });
+
+/**
+ * Consume the safe result shuttle; it cannot authenticate this operation.
+ */
+export const consumeCompletion = <ThrowOnError extends boolean = false>(
+  options?: Options<ConsumeCompletionData, ThrowOnError>,
+): RequestResult<ConsumeCompletionResponses, ConsumeCompletionErrors, ThrowOnError> =>
+  (options?.client ?? client).post<
+    ConsumeCompletionResponses,
+    ConsumeCompletionErrors,
+    ThrowOnError
+  >({ url: '/api/v1/auth/github/completion', ...options });
+
+/**
+ * Return the authenticated no-organization-access projection.
+ *
+ * # Errors
+ *
+ * Returns a safe [`ApiError`] when the session is missing/invalid or the
+ * identity projection cannot be loaded.
+ */
+export const me = <ThrowOnError extends boolean = false>(
+  options?: Options<MeData, ThrowOnError>,
+): RequestResult<MeResponses, MeErrors, ThrowOnError> =>
+  (options?.client ?? client).get<MeResponses, MeErrors, ThrowOnError>({
+    url: '/api/v1/me',
+    ...options,
+  });
 
 export const getLiveness = <ThrowOnError extends boolean = false>(
   options?: Options<GetLivenessData, ThrowOnError>,

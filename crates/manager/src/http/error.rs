@@ -2,7 +2,7 @@
 
 use axum::{
     Json,
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use linex_application::DiagnosticError;
@@ -32,6 +32,17 @@ pub enum ErrorCodeDto {
     ValidationFailed,
     PolicyViolation,
     SyncFailed,
+    #[serde(rename = "oauth_flow_invalid")]
+    OAuthFlowInvalid,
+    #[serde(rename = "oauth_provider_denied")]
+    OAuthProviderDenied,
+    #[serde(rename = "oauth_email_verification_required")]
+    OAuthEmailVerificationRequired,
+    #[serde(rename = "oauth_scope_invalid")]
+    OAuthScopeInvalid,
+    #[serde(rename = "oauth_provider_unavailable")]
+    OAuthProviderUnavailable,
+    RateLimited,
     MethodNotAllowed,
     InternalError,
 }
@@ -57,6 +68,12 @@ impl From<ErrorCode> for ErrorCodeDto {
             ErrorCode::ValidationFailed => Self::ValidationFailed,
             ErrorCode::PolicyViolation => Self::PolicyViolation,
             ErrorCode::SyncFailed => Self::SyncFailed,
+            ErrorCode::OAuthFlowInvalid => Self::OAuthFlowInvalid,
+            ErrorCode::OAuthProviderDenied => Self::OAuthProviderDenied,
+            ErrorCode::OAuthEmailVerificationRequired => Self::OAuthEmailVerificationRequired,
+            ErrorCode::OAuthScopeInvalid => Self::OAuthScopeInvalid,
+            ErrorCode::OAuthProviderUnavailable => Self::OAuthProviderUnavailable,
+            ErrorCode::RateLimited => Self::RateLimited,
             ErrorCode::MethodNotAllowed => Self::MethodNotAllowed,
             ErrorCode::InternalError => Self::InternalError,
         }
@@ -83,6 +100,7 @@ pub struct ApiErrorEnvelope {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApiError {
     public: PublicError,
+    retry_after_seconds: Option<u32>,
 }
 
 impl ApiError {
@@ -90,15 +108,33 @@ impl ApiError {
     pub const fn new(code: ErrorCode, request_id: CorrelationId) -> Self {
         Self {
             public: PublicError::new(code, request_id),
+            retry_after_seconds: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn with_retry_after(
+        code: ErrorCode,
+        request_id: CorrelationId,
+        retry_after_seconds: u32,
+    ) -> Self {
+        Self {
+            public: PublicError::new(code, request_id),
+            retry_after_seconds: Some(retry_after_seconds),
         }
     }
 
     #[must_use]
     pub const fn status(&self) -> StatusCode {
         match self.public.code() {
-            ErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
-            ErrorCode::AuthenticationRequired => StatusCode::UNAUTHORIZED,
-            ErrorCode::Forbidden | ErrorCode::TenantContextRequired => StatusCode::FORBIDDEN,
+            ErrorCode::InvalidRequest | ErrorCode::OAuthFlowInvalid => StatusCode::BAD_REQUEST,
+            ErrorCode::AuthenticationRequired | ErrorCode::OAuthProviderDenied => {
+                StatusCode::UNAUTHORIZED
+            }
+            ErrorCode::Forbidden
+            | ErrorCode::TenantContextRequired
+            | ErrorCode::OAuthEmailVerificationRequired
+            | ErrorCode::OAuthScopeInvalid => StatusCode::FORBIDDEN,
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
             ErrorCode::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             ErrorCode::RevisionConflict => StatusCode::PRECONDITION_FAILED,
@@ -106,13 +142,15 @@ impl ApiError {
             ErrorCode::ProviderPermissionMissing
             | ErrorCode::ValidationFailed
             | ErrorCode::PolicyViolation => StatusCode::UNPROCESSABLE_ENTITY,
-            ErrorCode::ProviderRateLimited => StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::ProviderRateLimited | ErrorCode::RateLimited => {
+                StatusCode::TOO_MANY_REQUESTS
+            }
             ErrorCode::CredentialUnhealthy
             | ErrorCode::SecretUnavailable
             | ErrorCode::CapacityUnavailable
             | ErrorCode::WorkerLost => StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::ExecutionTimeout => StatusCode::GATEWAY_TIMEOUT,
-            ErrorCode::SyncFailed => StatusCode::BAD_GATEWAY,
+            ErrorCode::SyncFailed | ErrorCode::OAuthProviderUnavailable => StatusCode::BAD_GATEWAY,
             ErrorCode::InternalError => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -133,6 +171,7 @@ impl From<DiagnosticError> for ApiError {
     fn from(value: DiagnosticError) -> Self {
         Self {
             public: value.into_public(),
+            retry_after_seconds: None,
         }
     }
 }
@@ -140,6 +179,17 @@ impl From<DiagnosticError> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.status();
-        (status, Json(self.envelope())).into_response()
+        let retry_after_seconds = self.retry_after_seconds;
+        let mut response = (status, Json(self.envelope())).into_response();
+        if status == StatusCode::TOO_MANY_REQUESTS
+            && let Some(seconds) = retry_after_seconds
+        {
+            response.headers_mut().insert(
+                header::RETRY_AFTER,
+                HeaderValue::from_str(&seconds.to_string())
+                    .expect("bounded numeric retry delay is an HTTP header value"),
+            );
+        }
+        response
     }
 }

@@ -10,8 +10,15 @@ const expectedWorkspace = new Set([
   'linex-domain',
   'linex-manager',
   'linex-persistence-postgres',
+  'linex-provider-github',
 ]);
-const expectedCrateDirectories = ['application', 'domain', 'manager', 'persistence-postgres'];
+const expectedCrateDirectories = [
+  'application',
+  'domain',
+  'manager',
+  'persistence-postgres',
+  'provider-github',
+];
 const cratesIoSource = 'registry+https://github.com/rust-lang/crates.io-index';
 const forbiddenDependencyNames = new Set([
   'axum',
@@ -28,7 +35,6 @@ const forbiddenDependencyNames = new Set([
   'tracing-subscriber',
   'url',
   'utoipa',
-  'zeroize',
 ]);
 
 function assert(condition, message) {
@@ -71,7 +77,7 @@ const forbiddenInnerSourcePatterns = [
   {
     name: 'transport, persistence, provider, runtime, or framework import',
     pattern:
-      /\b(?:axum|aws_sdk_s3|ipnet|octocrab|reqwest|s3|sqlx|tokio|tower(?:_http)?|tracing(?:_subscriber)?|url|utoipa|zeroize)\s*(?:::|;|\s+as\b)/,
+      /\b(?:axum|aws_sdk_s3|ipnet|octocrab|reqwest|s3|sqlx|tokio|tower(?:_http)?|tracing(?:_subscriber)?|url|utoipa)\s*(?:::|;|\s+as\b)/,
   },
 ];
 
@@ -87,6 +93,10 @@ export function validateDomainSource(source, sourcePath = '<domain source>') {
   for (const forbidden of forbiddenInnerSourcePatterns) {
     assert(!forbidden.pattern.test(source), `${sourcePath} contains forbidden ${forbidden.name}`);
   }
+  assert(
+    !/\bzeroize\s*(?:::|;|\s+as\b)/.test(source),
+    `${sourcePath} contains forbidden secret-memory implementation dependency`,
+  );
 }
 
 export function validateApplicationSource(source, sourcePath = '<application source>') {
@@ -224,7 +234,12 @@ function expectedDependenciesFor(crateName) {
     });
   }
   if (crateName === 'linex-manager') {
-    for (const name of ['linex-application', 'linex-domain', 'linex-persistence-postgres']) {
+    for (const name of [
+      'linex-application',
+      'linex-domain',
+      'linex-persistence-postgres',
+      'linex-provider-github',
+    ]) {
       expected.push({
         name,
         kind: 'normal',
@@ -247,11 +262,24 @@ function expectedDependenciesFor(crateName) {
       });
     }
   }
+  if (crateName === 'linex-provider-github') {
+    for (const name of ['linex-application', 'linex-domain']) {
+      expected.push({
+        name,
+        kind: 'normal',
+        version: '0.1.0',
+        defaultFeatures: true,
+        features: [],
+        path: true,
+      });
+    }
+  }
   for (const [name, pin] of Object.entries(pins.rustDependencies)) {
     if (pin.crates.includes(crateName)) {
       expected.push({
         name,
         ...pin,
+        features: pin.featureSets?.[crateName] ?? pin.features,
         kind: pin.kinds?.[crateName] ?? pin.kind,
         path: false,
       });

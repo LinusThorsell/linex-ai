@@ -1,0 +1,135 @@
+//! OAuth application composition and cryptographic protocol helpers.
+
+use std::{collections::BTreeSet, sync::Arc};
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use linex_application::{
+    AuthFailure, ExternalIdentityProvider, IdentityRepository, OAuthAttemptStore,
+    OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter, ProtocolSecret, SecureRandom,
+    SessionStore,
+};
+use sha2::{Digest, Sha256};
+
+use crate::config::SessionConfig;
+
+#[derive(Clone)]
+pub struct AuthState {
+    pub attempts: Arc<dyn OAuthAttemptStore>,
+    pub callback_finalizer: Arc<dyn OAuthCallbackFinalizer>,
+    pub completions: Arc<dyn OAuthCompletionStore>,
+    pub identities: Arc<dyn IdentityRepository>,
+    pub sessions: Arc<dyn SessionStore>,
+    pub rate_limiter: Arc<dyn PreAuthRateLimiter>,
+    pub provider: Arc<dyn ExternalIdentityProvider>,
+    pub random: Arc<dyn SecureRandom>,
+    pub callback_url: String,
+    pub ui_completion_url: String,
+    pub ui_origin: String,
+    pub session_cookie_name: String,
+    pub session_cookie_secure: bool,
+    pub session_cookie_max_age: u64,
+    pub platform_admin_github_ids: Arc<BTreeSet<i64>>,
+}
+
+impl std::fmt::Debug for AuthState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AuthState")
+            .field("callback_url", &self.callback_url)
+            .field("ui_completion_url", &self.ui_completion_url)
+            .field("session_cookie_name", &self.session_cookie_name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AuthState {
+    /// Composes the provider-neutral authentication ports for HTTP use.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthFailure::Internal`] when a configured platform
+    /// administrator ID cannot be represented by the persisted identity type.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        persistence: Arc<linex_persistence_postgres::PostgresPersistence>,
+        provider: Arc<dyn ExternalIdentityProvider>,
+        callback_url: String,
+        ui_completion_url: String,
+        ui_origin: String,
+        session: &SessionConfig,
+        platform_admin_github_ids: &[u64],
+    ) -> Result<Self, AuthFailure> {
+        let admin_ids = platform_admin_github_ids
+            .iter()
+            .copied()
+            .map(i64::try_from)
+            .collect::<Result<BTreeSet<_>, _>>()
+            .map_err(|_| AuthFailure::Internal)?;
+        Ok(Self {
+            attempts: persistence.clone(),
+            callback_finalizer: persistence.clone(),
+            completions: persistence.clone(),
+            identities: persistence.clone(),
+            sessions: persistence.clone(),
+            rate_limiter: persistence,
+            provider,
+            random: Arc::new(OsSecureRandom),
+            callback_url,
+            ui_completion_url,
+            ui_origin,
+            session_cookie_name: session.cookie_name.clone(),
+            session_cookie_secure: session.cookie_secure,
+            session_cookie_max_age: session.absolute_lifetime.as_secs(),
+            platform_admin_github_ids: Arc::new(admin_ids),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct OsSecureRandom;
+
+impl SecureRandom for OsSecureRandom {
+    fn bytes(&self, length: usize) -> Result<ProtocolSecret, AuthFailure> {
+        if !(1..=128).contains(&length) {
+            return Err(AuthFailure::Internal);
+        }
+        let mut value = vec![0_u8; length];
+        getrandom::fill(&mut value).map_err(|_| AuthFailure::Internal)?;
+        Ok(ProtocolSecret::new(value))
+    }
+}
+
+#[must_use]
+pub fn hash_secret(domain: &[u8], secret: &[u8]) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(domain);
+    digest.update([0]);
+    digest.update(secret);
+    digest.finalize().into()
+}
+
+#[must_use]
+pub fn encode_secret(secret: &ProtocolSecret) -> ProtocolSecret {
+    ProtocolSecret::new(URL_SAFE_NO_PAD.encode(secret.expose()).into_bytes())
+}
+
+#[must_use]
+pub fn pkce_challenge(verifier: &ProtocolSecret) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.expose()))
+}
+
+/// Decodes a canonical 32-byte base64url cookie value.
+///
+/// # Errors
+///
+/// Returns [`AuthFailure::InvalidFlow`] for malformed encoding or any decoded
+/// length other than 32 bytes.
+pub fn decode_cookie_secret(value: &str) -> Result<ProtocolSecret, AuthFailure> {
+    let bytes = URL_SAFE_NO_PAD
+        .decode(value)
+        .map_err(|_| AuthFailure::InvalidFlow)?;
+    if bytes.len() != 32 {
+        return Err(AuthFailure::InvalidFlow);
+    }
+    Ok(ProtocolSecret::new(bytes))
+}
