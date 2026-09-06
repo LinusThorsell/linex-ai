@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use axum::{
     Extension, Json,
-    extract::{Path, Query, State, rejection::JsonRejection},
+    extract::{
+        Path, Query, State,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
+    },
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -442,6 +445,38 @@ fn json_payload<T>(
         .map_err(|_| ApiError::new(ErrorCode::InvalidRequest, request_id))
 }
 
+fn query_payload<T>(
+    payload: Result<Query<T>, QueryRejection>,
+    request_id: CorrelationId,
+) -> Result<T, ApiError> {
+    payload
+        .map(|Query(value)| value)
+        .map_err(|_| ApiError::new(ErrorCode::InvalidRequest, request_id))
+}
+
+fn id_path_payload<T>(
+    payload: Result<Path<T>, PathRejection>,
+    request_id: CorrelationId,
+) -> Result<T, ApiError> {
+    payload
+        .map(|Path(value)| value)
+        .map_err(|_| ApiError::new(ErrorCode::NotFound, request_id))
+}
+
+fn admin_membership_idempotency(
+    headers: &HeaderMap,
+    email: &NormalizedEmail,
+    role: OrganizationRole,
+    reason: &linex_domain::AdministrativeReason,
+) -> Result<linex_application::IdempotencyInput, ConditionalError> {
+    let canonical = format!("{}\n{}\n{}", email.as_str(), role.as_str(), reason.as_str());
+    idempotency(
+        headers,
+        b"organization.membership.add.admin",
+        canonical.as_bytes(),
+    )
+}
+
 fn with_etag(status: StatusCode, body: impl Serialize, revision: i64) -> Response {
     let mut response = (status, Json(body)).into_response();
     response.headers_mut().insert(
@@ -474,8 +509,9 @@ pub(crate) async fn list_current_organizations(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Query(query): Query<PageQuery>,
+    query: Result<Query<PageQuery>, QueryRejection>,
 ) -> Result<Json<CurrentOrganizationPageResponse>, ApiError> {
+    let query = query_payload(query, request_id)?;
     let limit = page_size(&query, request_id)?;
     let after = decode_organization_cursor(query.cursor.as_deref(), "me")
         .map_err(|error| conditional_error(error, request_id))?;
@@ -504,8 +540,9 @@ pub(crate) async fn get_organization(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(organization_id): Path<String>,
+    organization_id: Result<Path<String>, PathRejection>,
 ) -> Result<Response, ApiError> {
+    let organization_id = id_path_payload(organization_id, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let member = member_context(&state, &browser, request_id, organization_id).await?;
     let result = tenancy(&state, request_id)?
@@ -526,10 +563,11 @@ pub(crate) async fn rename_organization(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(organization_id): Path<String>,
+    organization_id: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     payload: Result<Json<RenameOrganizationRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let organization_id = id_path_payload(organization_id, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let expected =
         parse_if_match(&headers).map_err(|error| conditional_error(error, request_id))?;
@@ -555,9 +593,11 @@ pub(crate) async fn list_members(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(organization_id): Path<String>,
-    Query(query): Query<PageQuery>,
+    organization_id: Result<Path<String>, PathRejection>,
+    query: Result<Query<PageQuery>, QueryRejection>,
 ) -> Result<Json<MembershipPageResponse>, ApiError> {
+    let organization_id = id_path_payload(organization_id, request_id)?;
+    let query = query_payload(query, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let limit = page_size(&query, request_id)?;
     let after = decode_membership_cursor(query.cursor.as_deref(), organization_id)
@@ -596,10 +636,11 @@ pub(crate) async fn add_member(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(organization_id): Path<String>,
+    organization_id: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     payload: Result<Json<AddMembershipRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let organization_id = id_path_payload(organization_id, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let payload = json_payload(payload, request_id)?;
     let email = NormalizedEmail::new(&payload.email)
@@ -648,10 +689,11 @@ pub(crate) async fn change_member(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path((organization_id, membership_id)): Path<(String, String)>,
+    path: Result<Path<(String, String)>, PathRejection>,
     headers: HeaderMap,
     payload: Result<Json<ChangeMembershipRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let (organization_id, membership_id) = id_path_payload(path, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let membership_id = parse_membership(&membership_id, request_id)?;
     let expected =
@@ -676,9 +718,10 @@ pub(crate) async fn remove_member(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path((organization_id, membership_id)): Path<(String, String)>,
+    path: Result<Path<(String, String)>, PathRejection>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
+    let (organization_id, membership_id) = id_path_payload(path, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let membership_id = parse_membership(&membership_id, request_id)?;
     let expected =
@@ -717,8 +760,9 @@ pub(crate) async fn list_admin_organizations(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Query(query): Query<PageQuery>,
+    query: Result<Query<PageQuery>, QueryRejection>,
 ) -> Result<Json<OrganizationPageResponse>, ApiError> {
+    let query = query_payload(query, request_id)?;
     let limit = page_size(&query, request_id)?;
     let after = decode_organization_cursor(query.cursor.as_deref(), "admin")
         .map_err(|error| conditional_error(error, request_id))?;
@@ -811,9 +855,10 @@ pub(crate) async fn get_admin_organization(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(organization_id): Path<String>,
+    organization_id: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let organization_id = id_path_payload(organization_id, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let (admin, reason) =
         scoped_admin_and_reason(&state, &browser, request_id, organization_id, &headers).await?;
@@ -835,10 +880,11 @@ pub(crate) async fn rename_admin_organization(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(organization_id): Path<String>,
+    organization_id: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     payload: Result<Json<RenameOrganizationRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let organization_id = id_path_payload(organization_id, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let expected =
         parse_if_match(&headers).map_err(|error| conditional_error(error, request_id))?;
@@ -891,10 +937,11 @@ pub(crate) async fn suspend_organization(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(organization_id): Path<String>,
+    organization_id: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     payload: Result<Json<TransitionRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let organization_id = id_path_payload(organization_id, request_id)?;
     transition_organization(
         state,
         request_id,
@@ -913,10 +960,11 @@ pub(crate) async fn reactivate_organization(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(organization_id): Path<String>,
+    organization_id: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     payload: Result<Json<TransitionRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let organization_id = id_path_payload(organization_id, request_id)?;
     transition_organization(
         state,
         request_id,
@@ -935,10 +983,12 @@ pub(crate) async fn list_admin_members(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(organization_id): Path<String>,
-    Query(query): Query<PageQuery>,
+    organization_id: Result<Path<String>, PathRejection>,
+    query: Result<Query<PageQuery>, QueryRejection>,
     headers: HeaderMap,
 ) -> Result<Json<AdminMembershipPageResponse>, ApiError> {
+    let organization_id = id_path_payload(organization_id, request_id)?;
+    let query = query_payload(query, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let limit = page_size(&query, request_id)?;
     let after = decode_membership_cursor(query.cursor.as_deref(), organization_id)
@@ -978,24 +1028,26 @@ pub(crate) async fn add_admin_member(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(organization_id): Path<String>,
+    organization_id: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     payload: Result<Json<AddMembershipRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let organization_id = id_path_payload(organization_id, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let payload = json_payload(payload, request_id)?;
     let email = NormalizedEmail::new(&payload.email)
         .map_err(|_| ApiError::new(ErrorCode::ValidationFailed, request_id))?;
     let role: OrganizationRole = payload.role.into();
-    let canonical = format!("{}\n{}", email.as_str(), role.as_str());
-    let idempotency = idempotency(
-        &headers,
-        b"organization.membership.add.admin",
-        canonical.as_bytes(),
+    let reason = parse_reason(&headers).map_err(|error| conditional_error(error, request_id))?;
+    let idempotency = admin_membership_idempotency(&headers, &email, role, &reason)
+        .map_err(|error| conditional_error(error, request_id))?;
+    let admin = admin_context(
+        &state,
+        &browser,
+        request_id,
+        PlatformScope::Organization(organization_id),
     )
-    .map_err(|error| conditional_error(error, request_id))?;
-    let (admin, reason) =
-        scoped_admin_and_reason(&state, &browser, request_id, organization_id, &headers).await?;
+    .await?;
     let result = tenancy(&state, request_id)?
         .add_membership_as_admin(
             admin,
@@ -1032,10 +1084,11 @@ pub(crate) async fn change_admin_member(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path((organization_id, membership_id)): Path<(String, String)>,
+    path: Result<Path<(String, String)>, PathRejection>,
     headers: HeaderMap,
     payload: Result<Json<ChangeMembershipRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let (organization_id, membership_id) = id_path_payload(path, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let membership_id = parse_membership(&membership_id, request_id)?;
     let expected =
@@ -1061,9 +1114,10 @@ pub(crate) async fn remove_admin_member(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path((organization_id, membership_id)): Path<(String, String)>,
+    path: Result<Path<(String, String)>, PathRejection>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
+    let (organization_id, membership_id) = id_path_payload(path, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let membership_id = parse_membership(&membership_id, request_id)?;
     let expected =
@@ -1083,9 +1137,10 @@ pub(crate) async fn get_admin_user(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(user_id): Path<String>,
+    user_id: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let user_id = id_path_payload(user_id, request_id)?;
     let user_id = parse_user(&user_id, request_id)?;
     let reason = parse_reason(&headers).map_err(|error| conditional_error(error, request_id))?;
     let admin = admin_context(&state, &browser, request_id, PlatformScope::Global).await?;
@@ -1139,10 +1194,11 @@ pub(crate) async fn suspend_user(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(user_id): Path<String>,
+    user_id: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     payload: Result<Json<TransitionRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let user_id = id_path_payload(user_id, request_id)?;
     transition_user(
         state,
         request_id,
@@ -1161,10 +1217,11 @@ pub(crate) async fn reactivate_user(
     State(state): State<AuthState>,
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
-    Path(user_id): Path<String>,
+    user_id: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     payload: Result<Json<TransitionRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let user_id = id_path_payload(user_id, request_id)?;
     transition_user(
         state,
         request_id,
@@ -1183,8 +1240,12 @@ const _: Option<ApiErrorEnvelope> = None;
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_PAGE_SIZE, OrganizationRoleDto, PageQuery, page_size};
-    use linex_domain::{CorrelationId, OrganizationRole};
+    use axum::http::{HeaderMap, HeaderValue};
+    use linex_domain::{AdministrativeReason, CorrelationId, NormalizedEmail, OrganizationRole};
+
+    use super::{
+        MAX_PAGE_SIZE, OrganizationRoleDto, PageQuery, admin_membership_idempotency, page_size,
+    };
 
     #[test]
     fn pagination_bounds_and_role_conversion_are_closed() {
@@ -1212,6 +1273,40 @@ mod tests {
                 request_id
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn admin_membership_fingerprint_binds_the_normalized_reason() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            super::super::conditional::IDEMPOTENCY_KEY,
+            HeaderValue::from_static("admin-membership-key"),
+        );
+        let email = NormalizedEmail::new("owner@example.invalid").unwrap();
+        let normalized = AdministrativeReason::new("  incident investigation  ").unwrap();
+        let same_normalized = AdministrativeReason::new("incident investigation").unwrap();
+        let changed = AdministrativeReason::new("customer support request").unwrap();
+
+        let first =
+            admin_membership_idempotency(&headers, &email, OrganizationRole::Member, &normalized)
+                .unwrap();
+        let replay = admin_membership_idempotency(
+            &headers,
+            &email,
+            OrganizationRole::Member,
+            &same_normalized,
+        )
+        .unwrap();
+        let different_reason =
+            admin_membership_idempotency(&headers, &email, OrganizationRole::Member, &changed)
+                .unwrap();
+
+        assert_eq!(first, replay);
+        assert_eq!(first.key_hash, different_reason.key_hash);
+        assert_ne!(
+            first.request_fingerprint,
+            different_reason.request_fingerprint
         );
     }
 }

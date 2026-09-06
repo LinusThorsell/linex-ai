@@ -499,6 +499,78 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION linex.delete_expired_platform_idempotency(
+    scoped_actor_user_id uuid,
+    scoped_key_hash bytea
+)
+RETURNS integer
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE deleted_rows integer;
+BEGIN
+    IF NOT linex.context_is_valid()
+        OR pg_catalog.current_setting('linex.context_mode', true) <> 'platform_global'
+        OR scoped_actor_user_id IS DISTINCT FROM linex.try_uuid_v7(
+            pg_catalog.current_setting('linex.platform_admin_id', true)
+        )
+        OR pg_catalog.octet_length(scoped_key_hash) <> 32
+    THEN
+        RAISE EXCEPTION 'invalid scoped idempotency deletion' USING ERRCODE = '42501';
+    END IF;
+
+    DELETE FROM linex.platform_idempotency_records
+    WHERE actor_user_id = scoped_actor_user_id
+        AND operation = 'organization.create'
+        AND key_hash = scoped_key_hash
+        AND expires_at <= pg_catalog.transaction_timestamp();
+    GET DIAGNOSTICS deleted_rows = ROW_COUNT;
+    RETURN deleted_rows;
+END;
+$$;
+
+CREATE FUNCTION linex.delete_expired_organization_idempotency(
+    scoped_organization_id uuid,
+    scoped_actor_user_id uuid,
+    scoped_key_hash bytea
+)
+RETURNS integer
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE deleted_rows integer;
+BEGIN
+    IF NOT linex.context_is_valid()
+        OR pg_catalog.current_setting('linex.context_mode', true) NOT IN (
+            'tenant',
+            'platform_organization'
+        )
+        OR scoped_organization_id IS DISTINCT FROM linex.context_organization_id()
+        OR NOT linex.can_access_organization(scoped_organization_id)
+        OR scoped_actor_user_id IS DISTINCT FROM COALESCE(
+            linex.context_user_id(),
+            linex.try_uuid_v7(pg_catalog.current_setting('linex.platform_admin_id', true))
+        )
+        OR pg_catalog.octet_length(scoped_key_hash) <> 32
+    THEN
+        RAISE EXCEPTION 'invalid scoped idempotency deletion' USING ERRCODE = '42501';
+    END IF;
+
+    DELETE FROM linex.organization_idempotency_records
+    WHERE organization_id = scoped_organization_id
+        AND actor_user_id = scoped_actor_user_id
+        AND operation = 'membership.add'
+        AND key_hash = scoped_key_hash
+        AND expires_at <= pg_catalog.transaction_timestamp();
+    GET DIAGNOSTICS deleted_rows = ROW_COUNT;
+    RETURN deleted_rows;
+END;
+$$;
+
 REVOKE ALL ON TABLE linex.organization_memberships FROM PUBLIC;
 REVOKE ALL ON TABLE linex.audit_events FROM PUBLIC;
 REVOKE ALL ON TABLE linex.platform_idempotency_records FROM PUBLIC;
@@ -507,6 +579,8 @@ REVOKE ALL ON FUNCTION linex.context_user_id() FROM PUBLIC;
 REVOKE ALL ON FUNCTION linex.current_user_is_member(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION linex.purge_expired_platform_idempotency(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION linex.purge_expired_organization_idempotency(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION linex.delete_expired_platform_idempotency(uuid, bytea) FROM PUBLIC;
+REVOKE ALL ON FUNCTION linex.delete_expired_organization_idempotency(uuid, uuid, bytea) FROM PUBLIC;
 
 GRANT UPDATE (lifecycle_state, revision, updated_at, suspended_at)
 ON TABLE linex.users TO linex_runtime;
@@ -519,3 +593,5 @@ GRANT EXECUTE ON FUNCTION linex.context_user_id() TO linex_runtime;
 GRANT EXECUTE ON FUNCTION linex.current_user_is_member(uuid) TO linex_runtime;
 GRANT EXECUTE ON FUNCTION linex.purge_expired_platform_idempotency(integer) TO linex_runtime;
 GRANT EXECUTE ON FUNCTION linex.purge_expired_organization_idempotency(integer) TO linex_runtime;
+GRANT EXECUTE ON FUNCTION linex.delete_expired_platform_idempotency(uuid, bytea) TO linex_runtime;
+GRANT EXECUTE ON FUNCTION linex.delete_expired_organization_idempotency(uuid, uuid, bytea) TO linex_runtime;

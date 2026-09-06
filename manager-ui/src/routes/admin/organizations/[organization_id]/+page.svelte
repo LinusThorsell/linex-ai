@@ -63,7 +63,28 @@
   let memberDialogOpen = $state(false);
   let selectedMember = $state<AdminMembershipResponse>();
   let selectedMemberAction = $state<'demote' | 'remove' | 'suspend' | 'reactivate'>();
+  type AdminScope = { generation: number; organizationId: string };
   const organizationIsActive = $derived(organization?.state === 'active');
+
+  function mergeById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
+    const merged = [...current];
+    for (const item of incoming) {
+      const index = merged.findIndex((candidate) => candidate.id === item.id);
+      if (index === -1) merged.push(item);
+      else merged[index] = item;
+    }
+    return merged;
+  }
+
+  function adminScope(organizationId: string): AdminScope {
+    return { generation: loadGeneration, organizationId };
+  }
+
+  function adminScopeIsCurrent(scope: AdminScope): boolean {
+    return (
+      scope.generation === loadGeneration && page.params.organization_id === scope.organizationId
+    );
+  }
 
   function resetScopedState() {
     loadGeneration += 1;
@@ -77,6 +98,8 @@
     addMemberKey = undefined;
     failure = undefined;
     success = undefined;
+    identityChecked = false;
+    loading = false;
     pendingAction = undefined;
     organizationDialogOpen = false;
     memberDialogOpen = false;
@@ -85,7 +108,10 @@
   }
 
   async function verifyAdministrator() {
+    const generation = loadGeneration;
+    const organizationId = page.params.organization_id;
     const result = await loadCurrentUser().catch(() => undefined);
+    if (generation !== loadGeneration || page.params.organization_id !== organizationId) return;
     if (!result?.data) {
       if (result?.response?.status === 401) {
         await goto(resolve('/login'), { replaceState: true });
@@ -130,15 +156,17 @@
       loadAdminOrganization(organizationId, reason),
       loadAdminMembers(organizationId, reason),
     ]);
-    if (generation !== loadGeneration) return;
+    if (generation !== loadGeneration || page.params.organization_id !== organizationId) return;
     if (!organizationResult.ok) {
       if (await handleUnauthorized(organizationResult.status)) return;
+      if (generation !== loadGeneration || page.params.organization_id !== organizationId) return;
       failure = organizationResult.failure;
       loading = false;
       return;
     }
     if (!memberResult.ok) {
       if (await handleUnauthorized(memberResult.status)) return;
+      if (generation !== loadGeneration || page.params.organization_id !== organizationId) return;
       failure = memberResult.failure;
       loading = false;
       return;
@@ -154,21 +182,28 @@
   async function rename(event: SubmitEvent) {
     event.preventDefault();
     if (!organization) return;
+    const scope = adminScope(organization.id);
+    const revision = organization.revision;
+    const requestedDisplayName = displayName;
+    const adminReason = reason;
     pendingAction = 'rename';
     failure = undefined;
     success = undefined;
     const result = await renameOrganizationAsAdmin(
       organization.id,
-      organization.revision,
-      displayName,
-      reason,
+      revision,
+      requestedDisplayName,
+      adminReason,
     );
+    if (!adminScopeIsCurrent(scope)) return;
     if (result.ok) {
       organization = result.value;
       breadcrumbLabels.set(page.url.pathname, result.value.display_name);
       displayName = result.value.display_name;
       success = 'Organization name updated and audited.';
-    } else if (!(await handleUnauthorized(result.status))) {
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!adminScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;
@@ -176,6 +211,9 @@
 
   async function transitionOrganization() {
     if (!organization) return;
+    const scope = adminScope(organization.id);
+    const revision = organization.revision;
+    const adminReason = reason;
     organizationDialogOpen = false;
     const target = organization.state === 'active' ? 'suspended' : 'active';
     pendingAction = 'transition-organization';
@@ -183,14 +221,17 @@
     success = undefined;
     const result = await transitionAdminOrganization(
       organization.id,
-      organization.revision,
+      revision,
       target,
-      reason,
+      adminReason,
     );
+    if (!adminScopeIsCurrent(scope)) return;
     if (result.ok) {
       organization = result.value;
       success = `${result.value.display_name} is now ${result.value.state}. Memberships and global sessions were preserved.`;
-    } else if (!(await handleUnauthorized(result.status))) {
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!adminScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;
@@ -199,6 +240,9 @@
   async function addExistingMember(event: SubmitEvent) {
     event.preventDefault();
     if (!organization) return;
+    const scope = adminScope(organization.id);
+    const collectionWasIncomplete = nextMemberCursor !== undefined;
+    const adminReason = reason;
     pendingAction = 'add-member';
     failure = undefined;
     success = undefined;
@@ -206,16 +250,32 @@
     const result = await addMemberAsAdmin(
       organization.id,
       { email: memberEmail, role: memberRole },
-      reason,
+      adminReason,
       addMemberKey,
     );
+    if (!adminScopeIsCurrent(scope)) return;
     if (result.ok) {
-      members = [...members, result.value];
       memberEmail = '';
       memberRole = 'member';
       addMemberKey = undefined;
       success = `Added @${result.value.github_login}.`;
-    } else if (!(await handleUnauthorized(result.status))) {
+      if (collectionWasIncomplete) {
+        const refreshed = await loadAdminMembers(scope.organizationId, adminReason);
+        if (!adminScopeIsCurrent(scope)) return;
+        if (refreshed.ok) {
+          members = refreshed.value.items;
+          nextMemberCursor = refreshed.value.next_cursor ?? undefined;
+        } else {
+          if (await handleUnauthorized(refreshed.status)) return;
+          if (!adminScopeIsCurrent(scope)) return;
+          failure = refreshed.failure;
+        }
+      } else {
+        members = mergeById(members, [result.value]);
+      }
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!adminScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;
@@ -223,6 +283,8 @@
 
   async function changeRole(member: AdminMembershipResponse) {
     if (!organization) return;
+    const scope = adminScope(organization.id);
+    const adminReason = reason;
     pendingAction = `role-${member.id}`;
     failure = undefined;
     success = undefined;
@@ -232,12 +294,15 @@
       member.id,
       member.revision,
       nextRole,
-      reason,
+      adminReason,
     );
+    if (!adminScopeIsCurrent(scope)) return;
     if (result.ok) {
       members = members.map((item) => (item.id === result.value.id ? result.value : item));
       success = `@${result.value.github_login} is now ${result.value.role === 'owner' ? 'an Owner' : 'a Member'}.`;
-    } else if (!(await handleUnauthorized(result.status))) {
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!adminScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;
@@ -245,25 +310,39 @@
 
   async function removeMembership(member: AdminMembershipResponse) {
     if (!organization) return;
+    const scope = adminScope(organization.id);
+    const adminReason = reason;
     pendingAction = `remove-${member.id}`;
     failure = undefined;
     success = undefined;
-    const result = await removeMemberAsAdmin(organization.id, member.id, member.revision, reason);
+    const result = await removeMemberAsAdmin(
+      organization.id,
+      member.id,
+      member.revision,
+      adminReason,
+    );
+    if (!adminScopeIsCurrent(scope)) return;
     if (result.ok) {
       members = members.filter((item) => item.id !== member.id);
       success = `Removed @${member.github_login}.`;
-    } else if (!(await handleUnauthorized(result.status))) {
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!adminScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;
   }
 
   async function transitionUser(member: AdminMembershipResponse) {
+    if (!organization) return;
+    const scope = adminScope(organization.id);
+    const adminReason = reason;
     const target = member.suspended_user ? 'active' : 'suspended';
     pendingAction = `user-${member.id}`;
     failure = undefined;
     success = undefined;
-    const result = await transitionAdminUser(member.user_id, target, reason);
+    const result = await transitionAdminUser(member.user_id, target, adminReason);
+    if (!adminScopeIsCurrent(scope)) return;
     if (result.ok) {
       members = members.map((item) =>
         item.user_id === member.user_id
@@ -271,7 +350,9 @@
           : item,
       );
       success = `@${member.github_login} is now ${result.value.state}. Reactivation never revives old sessions.`;
-    } else if (!(await handleUnauthorized(result.status))) {
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!adminScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;
@@ -288,6 +369,8 @@
 
   async function confirmMemberAction() {
     if (!selectedMember || !selectedMemberAction) return;
+    if (!organization) return;
+    const scope = adminScope(organization.id);
     const member = selectedMember;
     const action = selectedMemberAction;
     memberDialogOpen = false;
@@ -298,18 +381,25 @@
     } else {
       await transitionUser(member);
     }
+    if (!adminScopeIsCurrent(scope)) return;
     selectedMember = undefined;
     selectedMemberAction = undefined;
   }
 
   async function loadMoreMembers() {
     if (!organization || !nextMemberCursor) return;
+    const scope = adminScope(organization.id);
+    const cursor = nextMemberCursor;
+    const adminReason = reason;
     pendingAction = 'more-members';
-    const result = await loadAdminMembers(organization.id, reason, nextMemberCursor);
+    const result = await loadAdminMembers(scope.organizationId, adminReason, cursor);
+    if (!adminScopeIsCurrent(scope)) return;
     if (result.ok) {
-      members = [...members, ...result.value.items];
+      members = mergeById(members, result.value.items);
       nextMemberCursor = result.value.next_cursor ?? undefined;
-    } else if (!(await handleUnauthorized(result.status))) {
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!adminScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;

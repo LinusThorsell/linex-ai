@@ -182,6 +182,38 @@ async fn lock_idempotency(
     Ok(())
 }
 
+async fn delete_expired_platform_idempotency(
+    transaction: &mut Transaction<'_, Postgres>,
+    actor: UserId,
+    key_hash: &[u8; 32],
+) -> Result<(), TenancyFailure> {
+    sqlx::query_scalar::<_, i32>("SELECT linex.delete_expired_platform_idempotency($1, $2)")
+        .bind(actor.as_uuid())
+        .bind(key_hash.as_slice())
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
+    Ok(())
+}
+
+async fn delete_expired_organization_idempotency(
+    transaction: &mut Transaction<'_, Postgres>,
+    organization_id: OrganizationId,
+    actor: UserId,
+    key_hash: &[u8; 32],
+) -> Result<(), TenancyFailure> {
+    sqlx::query_scalar::<_, i32>(
+        "SELECT linex.delete_expired_organization_idempotency($1, $2, $3)",
+    )
+    .bind(organization_id.as_uuid())
+    .bind(actor.as_uuid())
+    .bind(key_hash.as_slice())
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(|_| unavailable())?;
+    Ok(())
+}
+
 async fn eligible_user(
     transaction: &mut Transaction<'_, Postgres>,
     normalized_email: &str,
@@ -839,6 +871,13 @@ impl TenancyRepository for PostgresPersistence {
                 .map_err(|_| unavailable())?;
             require_owner_for_update(&mut transaction, owner).await?;
             lock_idempotency(&mut transaction, &command.idempotency.key_hash).await?;
+            delete_expired_organization_idempotency(
+                &mut transaction,
+                owner.organization_id(),
+                owner.user_id(),
+                &command.idempotency.key_hash,
+            )
+            .await?;
             sqlx::query_scalar::<_, i32>(
                 "SELECT linex.purge_expired_organization_idempotency(1000)",
             )
@@ -1064,6 +1103,12 @@ impl TenancyRepository for PostgresPersistence {
                 .await
                 .map_err(|_| unavailable())?;
             lock_idempotency(&mut transaction, &command.idempotency.key_hash).await?;
+            delete_expired_platform_idempotency(
+                &mut transaction,
+                admin.administrator_id(),
+                &command.idempotency.key_hash,
+            )
+            .await?;
             sqlx::query_scalar::<_, i32>("SELECT linex.purge_expired_platform_idempotency(1000)")
                 .fetch_one(&mut *transaction)
                 .await
@@ -1376,6 +1421,13 @@ impl TenancyRepository for PostgresPersistence {
                 return Err(TenancyFailure::InvalidTransition);
             }
             lock_idempotency(&mut transaction, &command.idempotency.key_hash).await?;
+            delete_expired_organization_idempotency(
+                &mut transaction,
+                organization_id,
+                admin.administrator_id(),
+                &command.idempotency.key_hash,
+            )
+            .await?;
             sqlx::query_scalar::<_, i32>(
                 "SELECT linex.purge_expired_organization_idempotency(1000)",
             )

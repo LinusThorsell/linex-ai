@@ -165,6 +165,8 @@ ALTER FUNCTION linex.purge_expired_sessions(integer) OWNER TO ${owner};
 ALTER FUNCTION linex.lock_session_user(uuid) OWNER TO ${owner};
 ALTER FUNCTION linex.purge_expired_platform_idempotency(integer) OWNER TO ${owner};
 ALTER FUNCTION linex.purge_expired_organization_idempotency(integer) OWNER TO ${owner};
+ALTER FUNCTION linex.delete_expired_platform_idempotency(uuid, bytea) OWNER TO ${owner};
+ALTER FUNCTION linex.delete_expired_organization_idempotency(uuid, uuid, bytea) OWNER TO ${owner};
 ALTER SCHEMA linex OWNER TO ${owner};
 `,
   );

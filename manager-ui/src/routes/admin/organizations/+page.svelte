@@ -34,6 +34,16 @@
   let pending = $state(false);
   let createKey = $state<string>();
 
+  function mergeById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
+    const merged = [...current];
+    for (const item of incoming) {
+      const index = merged.findIndex((candidate) => candidate.id === item.id);
+      if (index === -1) merged.push(item);
+      else merged[index] = item;
+    }
+    return merged;
+  }
+
   async function loadPage(cursor?: string) {
     const result = await loadAdminOrganizations(cursor);
     if (!result.ok) {
@@ -48,7 +58,7 @@
       failure = result.failure;
       return;
     }
-    organizations = cursor ? [...organizations, ...result.value.items] : result.value.items;
+    organizations = cursor ? mergeById(organizations, result.value.items) : result.value.items;
     nextCursor = result.value.next_cursor ?? undefined;
   }
 
@@ -73,17 +83,22 @@
 
   async function createNewOrganization(event: SubmitEvent) {
     event.preventDefault();
+    const collectionWasIncomplete = nextCursor !== undefined;
     pending = true;
     failure = undefined;
     success = undefined;
     createKey ??= newIdempotencyKey();
     const result = await createAdminOrganization(displayName, firstOwnerEmail, createKey);
     if (result.ok) {
-      organizations = [...organizations, result.value.organization];
       displayName = '';
       firstOwnerEmail = '';
       createKey = undefined;
       success = `Created ${result.value.organization.display_name} with @${result.value.first_owner.github_login} as its first Owner.`;
+      if (collectionWasIncomplete) {
+        await loadPage();
+      } else {
+        organizations = mergeById(organizations, [result.value.organization]);
+      }
     } else if (result.status === 401) {
       await goto(resolve('/login'), { replaceState: true });
       return;

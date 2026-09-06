@@ -200,8 +200,14 @@ only a successful application authorization result can construct the typed
 tenant context installed for later repository work. Organization and
 membership creation require actor/operation/scope-bound 16–128-character
 idempotency keys and privacy-preserving request fingerprints with a 24-hour
-window. Mutable resources use strong `"rev-N"` ETags and `If-Match`; lists use
-canonical v1 cursors over `(created_at, UUID)`, default 25 and maximum 100.
+window. Administrative membership fingerprints include the normalized audit
+reason. Narrow context-checked database functions delete the exact expired
+scoped record under the per-key advisory lock before a key is reused, while
+bounded background cleanup remains opportunistic. Mutable resources use strong
+`"rev-N"` ETags and `If-Match`; lists use canonical v1 cursors over
+`(created_at, UUID)`, default 25 and maximum 100. Query and identifier-path
+extractor failures are projected through the same stable JSON error envelope;
+malformed identifier paths retain the non-enumerating 404 behavior.
 
 The UI supplies no-access-to-administration navigation, organization listing
 and switching, an active/suspended landing shell, Owner member management,
@@ -211,8 +217,11 @@ and a persistent platform-context banner. ADR-0013 applies one official
 shadcn-svelte/Tailwind semantic design system to every Manager UI route,
 including M2.1/M2.2 authentication and no-access behavior; fonts and icons are
 bundled locally for the strict production CSP. Tenant-derived state is
-route-local and discarded on switch. Members see the explicit pre-M2.4
-no-project state.
+route-local, generation-fenced across every scoped asynchronous continuation,
+and discarded on switch. Selected memberships are located through bounded
+cursor pages, duplicate organization names include a stable ID suffix, and
+creates refresh incomplete keyset collections before later pages are appended.
+Members see the explicit pre-M2.4 no-project state.
 M2.3 deliberately adds no project capability, provider connection, deletion,
 purge product, worker/task/SSE/artifact behavior, audit export, invitation, or
 mutable administrator allowlist.

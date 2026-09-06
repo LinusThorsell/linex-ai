@@ -350,7 +350,9 @@ async fn verify_effective_privileges(
          AND pg_catalog.has_function_privilege(current_user, 'linex.context_user_id()', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.current_user_is_member(uuid)', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.purge_expired_platform_idempotency(integer)', 'EXECUTE') \
-         AND pg_catalog.has_function_privilege(current_user, 'linex.purge_expired_organization_idempotency(integer)', 'EXECUTE')",
+         AND pg_catalog.has_function_privilege(current_user, 'linex.purge_expired_organization_idempotency(integer)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.delete_expired_platform_idempotency(uuid,bytea)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.delete_expired_organization_idempotency(uuid,uuid,bytea)', 'EXECUTE')",
     )
     .fetch_one(&mut *connection)
     .await
@@ -424,7 +426,7 @@ async fn verify_acl_contract(
              WHERE namespace.nspname = 'linex' AND attribute.attnum > 0 \
                  AND NOT attribute.attisdropped AND attribute.attacl IS NOT NULL \
                  AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 10 \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 12 \
                  AND bool_and(acl.grantee = proc.proowner \
                      OR (acl.grantee = capability.oid \
                          AND acl.privilege_type = 'EXECUTE' AND NOT acl.is_grantable)) \
@@ -541,12 +543,14 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
              JOIN pg_catalog.pg_class class ON class.oid = cst.conrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND NOT cst.convalidated) \
-         AND (SELECT count(*) = 10 \
+         AND (SELECT count(*) = 12 \
                  AND count(*) FILTER (WHERE proc.proname IN (\
                         'purge_expired_sessions', 'lock_session_user', \
                         'purge_expired_platform_idempotency', \
-                        'purge_expired_organization_idempotency') \
-                     AND proc.prosecdef AND proc.provolatile = 'v') = 4 \
+                        'purge_expired_organization_idempotency', \
+                        'delete_expired_platform_idempotency', \
+                        'delete_expired_organization_idempotency') \
+                     AND proc.prosecdef AND proc.provolatile = 'v') = 6 \
                  AND count(*) FILTER (WHERE proc.proname IN (\
                         'current_user_is_member') \
                      AND proc.prosecdef AND proc.provolatile = 's') = 1 \
@@ -554,7 +558,9 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                         'purge_expired_sessions', 'lock_session_user', \
                         'current_user_is_member', \
                         'purge_expired_platform_idempotency', \
-                        'purge_expired_organization_idempotency') \
+                        'purge_expired_organization_idempotency', \
+                        'delete_expired_platform_idempotency', \
+                        'delete_expired_organization_idempotency') \
                      AND NOT proc.prosecdef) = 5 \
                  AND bool_and(NOT proc.proleakproof \
                      AND proc.proconfig = ARRAY['search_path=pg_catalog']::text[]) \

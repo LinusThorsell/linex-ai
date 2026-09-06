@@ -63,8 +63,30 @@
   let selectedMember = $state<MembershipResponse>();
   let selectedMemberAction = $state<'demote' | 'remove'>();
 
+  type TenantScope = { generation: number; organizationId: string };
+
   const isOwner = $derived(currentAccess?.role === 'owner');
   const isSuspended = $derived(currentAccess?.state === 'suspended');
+
+  function mergeById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
+    const merged = [...current];
+    for (const item of incoming) {
+      const index = merged.findIndex((candidate) => candidate.id === item.id);
+      if (index === -1) merged.push(item);
+      else merged[index] = item;
+    }
+    return merged;
+  }
+
+  function tenantScope(organizationId: string): TenantScope {
+    return { generation: loadGeneration, organizationId };
+  }
+
+  function tenantScopeIsCurrent(scope: TenantScope): boolean {
+    return (
+      scope.generation === loadGeneration && page.params.organization_id === scope.organizationId
+    );
+  }
 
   function resetTenantState() {
     currentAccess = undefined;
@@ -100,7 +122,7 @@
       loadCurrentUser().catch(() => undefined),
       loadCurrentOrganizations(),
     ]);
-    if (generation !== loadGeneration) return;
+    if (generation !== loadGeneration || page.params.organization_id !== organizationId) return;
     if (!identity?.data) {
       if (identity?.response?.status === 401) {
         await goto(resolve('/login'), { replaceState: true });
@@ -113,12 +135,30 @@
     user = identity.data;
     if (!organizationPage.ok) {
       if (await handleUnauthorized(organizationPage.status)) return;
+      if (generation !== loadGeneration || page.params.organization_id !== organizationId) return;
       failure = organizationPage.failure;
       loading = false;
       return;
     }
-    organizations = organizationPage.value.items;
-    currentAccess = organizations.find((item) => item.id === organizationId);
+    let loadedOrganizations = organizationPage.value.items;
+    let selectedOrganization = loadedOrganizations.find((item) => item.id === organizationId);
+    let nextOrganizationCursor = organizationPage.value.next_cursor ?? undefined;
+    while (!selectedOrganization && nextOrganizationCursor) {
+      const nextPage = await loadCurrentOrganizations(nextOrganizationCursor);
+      if (generation !== loadGeneration || page.params.organization_id !== organizationId) return;
+      if (!nextPage.ok) {
+        if (await handleUnauthorized(nextPage.status)) return;
+        if (generation !== loadGeneration || page.params.organization_id !== organizationId) return;
+        failure = nextPage.failure;
+        loading = false;
+        return;
+      }
+      loadedOrganizations = mergeById(loadedOrganizations, nextPage.value.items);
+      selectedOrganization = loadedOrganizations.find((item) => item.id === organizationId);
+      nextOrganizationCursor = nextPage.value.next_cursor ?? undefined;
+    }
+    organizations = loadedOrganizations;
+    currentAccess = selectedOrganization;
     if (!currentAccess) {
       failure = { code: 'not_found', message: 'The requested resource is unavailable.' };
       loading = false;
@@ -134,15 +174,17 @@
       loadOrganization(organizationId),
       loadMembers(organizationId),
     ]);
-    if (generation !== loadGeneration) return;
+    if (generation !== loadGeneration || page.params.organization_id !== organizationId) return;
     if (!organizationResult.ok) {
       if (await handleUnauthorized(organizationResult.status)) return;
+      if (generation !== loadGeneration || page.params.organization_id !== organizationId) return;
       failure = organizationResult.failure;
       loading = false;
       return;
     }
     if (!memberResult.ok) {
       if (await handleUnauthorized(memberResult.status)) return;
+      if (generation !== loadGeneration || page.params.organization_id !== organizationId) return;
       failure = memberResult.failure;
       loading = false;
       return;
@@ -162,14 +204,14 @@
   async function rename(event: SubmitEvent) {
     event.preventDefault();
     if (!organization || !isOwner) return;
+    const scope = tenantScope(organization.id);
+    const revision = organization.revision;
+    const requestedDisplayName = displayName;
     pendingAction = 'rename';
     failure = undefined;
     success = undefined;
-    const result = await renameOwnedOrganization(
-      organization.id,
-      organization.revision,
-      displayName,
-    );
+    const result = await renameOwnedOrganization(organization.id, revision, requestedDisplayName);
+    if (!tenantScopeIsCurrent(scope)) return;
     if (result.ok) {
       organization = result.value;
       displayName = result.value.display_name;
@@ -179,7 +221,9 @@
       currentAccess = organizations.find((item) => item.id === result.value.id);
       breadcrumbLabels.set(page.url.pathname, result.value.display_name);
       success = 'Organization name updated.';
-    } else if (!(await handleUnauthorized(result.status))) {
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!tenantScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;
@@ -188,6 +232,8 @@
   async function addExistingMember(event: SubmitEvent) {
     event.preventDefault();
     if (!organization || !isOwner) return;
+    const scope = tenantScope(organization.id);
+    const collectionWasIncomplete = nextMemberCursor !== undefined;
     pendingAction = 'add-member';
     failure = undefined;
     success = undefined;
@@ -197,13 +243,29 @@
       { email: memberEmail, role: memberRole },
       addMemberKey,
     );
+    if (!tenantScopeIsCurrent(scope)) return;
     if (result.ok) {
-      members = [...members, result.value];
       memberEmail = '';
       memberRole = 'member';
       addMemberKey = undefined;
       success = `Added @${result.value.github_login}.`;
-    } else if (!(await handleUnauthorized(result.status))) {
+      if (collectionWasIncomplete) {
+        const refreshed = await loadMembers(scope.organizationId);
+        if (!tenantScopeIsCurrent(scope)) return;
+        if (refreshed.ok) {
+          members = refreshed.value.items;
+          nextMemberCursor = refreshed.value.next_cursor ?? undefined;
+        } else {
+          if (await handleUnauthorized(refreshed.status)) return;
+          if (!tenantScopeIsCurrent(scope)) return;
+          failure = refreshed.failure;
+        }
+      } else {
+        members = mergeById(members, [result.value]);
+      }
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!tenantScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;
@@ -211,18 +273,22 @@
 
   async function changeRole(member: MembershipResponse) {
     if (!organization || !isOwner) return;
+    const scope = tenantScope(organization.id);
     pendingAction = `role-${member.id}`;
     failure = undefined;
     success = undefined;
     const nextRole: OrganizationRoleDto = member.role === 'owner' ? 'member' : 'owner';
     const result = await changeOwnedMember(organization.id, member.id, member.revision, nextRole);
+    if (!tenantScopeIsCurrent(scope)) return;
     if (result.ok) {
       members = members.map((item) => (item.id === result.value.id ? result.value : item));
       if (member.id === currentAccess?.membership_id) {
         currentAccess = { ...currentAccess, role: result.value.role };
       }
       success = `@${result.value.github_login} is now ${result.value.role === 'owner' ? 'an Owner' : 'a Member'}.`;
-    } else if (!(await handleUnauthorized(result.status))) {
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!tenantScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;
@@ -230,10 +296,12 @@
 
   async function removeMembership(member: MembershipResponse) {
     if (!organization || !isOwner) return;
+    const scope = tenantScope(organization.id);
     pendingAction = `remove-${member.id}`;
     failure = undefined;
     success = undefined;
     const result = await removeOwnedMember(organization.id, member.id, member.revision);
+    if (!tenantScopeIsCurrent(scope)) return;
     if (result.ok) {
       members = members.filter((item) => item.id !== member.id);
       success = `Removed @${member.github_login}.`;
@@ -241,7 +309,9 @@
         await goto(resolve('/organizations'), { replaceState: true, invalidateAll: true });
         return;
       }
-    } else if (!(await handleUnauthorized(result.status))) {
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!tenantScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;
@@ -255,6 +325,8 @@
 
   async function confirmMemberAction() {
     if (!selectedMember || !selectedMemberAction) return;
+    if (!organization) return;
+    const scope = tenantScope(organization.id);
     const member = selectedMember;
     const action = selectedMemberAction;
     memberDialogOpen = false;
@@ -263,18 +335,24 @@
     } else {
       await removeMembership(member);
     }
+    if (!tenantScopeIsCurrent(scope)) return;
     selectedMember = undefined;
     selectedMemberAction = undefined;
   }
 
   async function loadMoreMembers() {
     if (!organization || !nextMemberCursor) return;
+    const scope = tenantScope(organization.id);
+    const cursor = nextMemberCursor;
     pendingAction = 'more-members';
-    const result = await loadMembers(organization.id, nextMemberCursor);
+    const result = await loadMembers(scope.organizationId, cursor);
+    if (!tenantScopeIsCurrent(scope)) return;
     if (result.ok) {
-      members = [...members, ...result.value.items];
+      members = mergeById(members, result.value.items);
       nextMemberCursor = result.value.next_cursor ?? undefined;
-    } else if (!(await handleUnauthorized(result.status))) {
+    } else {
+      if (await handleUnauthorized(result.status)) return;
+      if (!tenantScopeIsCurrent(scope)) return;
       failure = result.failure;
     }
     pendingAction = undefined;

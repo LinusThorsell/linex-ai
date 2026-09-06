@@ -11,6 +11,10 @@
     currentId,
   }: { organizations: CurrentOrganizationResponse[]; currentId?: string } = $props();
 
+  function organizationOptionLabel(organization: CurrentOrganizationResponse): string {
+    return `${organization.display_name} · ${organization.id.slice(-8)}`;
+  }
+
   async function switchOrganization(event: Event) {
     const organizationId = (event.currentTarget as HTMLSelectElement).value;
     if (!organizationId || organizationId === currentId) return;
@@ -34,7 +38,7 @@
       {/if}
       {#each organizations as organization (organization.id)}
         <NativeSelect.Option value={organization.id}
-          >{organization.display_name}</NativeSelect.Option
+          >{organizationOptionLabel(organization)}</NativeSelect.Option
         >
       {/each}
     </NativeSelect.Root>

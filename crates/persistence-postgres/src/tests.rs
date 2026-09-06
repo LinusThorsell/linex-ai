@@ -11,10 +11,10 @@ use linex_application::{
     authorize_organization_member, authorize_organization_owner, authorize_platform_administrator,
 };
 use linex_domain::{
-    AdministrativeReason, CorrelationId, DisplayName, GitHubLogin, GitHubUserId, MembershipId,
-    NormalizedEmail, OAuthAttemptId, OrganizationId, OrganizationName, OrganizationRole,
-    OrganizationState, Revision, SessionId, UserId, UserState, VerifiedEmail,
-    VerifiedEmailSnapshot, VerifiedEmailStatus,
+    AdministrativeReason, CorrelationId, DisplayName, GitHubLogin, GitHubUserId,
+    IdempotencyRecordId, MembershipId, NormalizedEmail, OAuthAttemptId, OrganizationId,
+    OrganizationName, OrganizationRole, OrganizationState, Revision, SessionId, UserId, UserState,
+    VerifiedEmail, VerifiedEmailSnapshot, VerifiedEmailStatus,
 };
 use sqlx::{
     Connection, Executor, PgConnection, SqlSafeStr,
@@ -97,6 +97,30 @@ async fn migration_connection(url: &str) -> PgConnection {
         .expect("synthetic migration connection must succeed")
 }
 
+async fn install_platform_test_context(
+    connection: &mut PgConnection,
+    mode: &'static str,
+    organization_id: String,
+    administrator_id: UserId,
+) {
+    sqlx::query(
+        "SELECT \
+            pg_catalog.set_config('linex.context_mode', $1, false), \
+            pg_catalog.set_config('linex.organization_id', $2, false), \
+            pg_catalog.set_config('linex.user_id', '', false), \
+            pg_catalog.set_config('linex.system_actor', '', false), \
+            pg_catalog.set_config('linex.platform_admin_id', $3, false), \
+            pg_catalog.set_config('linex.correlation_id', $4, false)",
+    )
+    .bind(mode)
+    .bind(organization_id)
+    .bind(administrator_id.to_string())
+    .bind(CorrelationId::generate().to_string())
+    .execute(connection)
+    .await
+    .unwrap();
+}
+
 async fn reset_schema(url: &str) {
     let mut connection = migration_connection(url).await;
     connection
@@ -136,6 +160,82 @@ const fn test_idempotency(value: u8) -> IdempotencyInput {
         key_hash: [value; 32],
         request_fingerprint: [value.wrapping_add(1); 32],
     }
+}
+
+async fn insert_expired_platform_idempotency_backlog(
+    persistence: &PostgresPersistence,
+    actor: UserId,
+) {
+    let mut transaction = begin_test_context(
+        persistence.test_pool(),
+        "platform_global",
+        String::new(),
+        String::new(),
+        "",
+        actor.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    for index in 0_u16..1_001 {
+        let mut key_hash = [0xE1; 32];
+        key_hash[..2].copy_from_slice(&index.to_be_bytes());
+        sqlx::query(
+            "INSERT INTO linex.platform_idempotency_records (\
+                id, actor_user_id, operation, key_hash, request_fingerprint, response_status, \
+                response_body, created_at, expires_at\
+             ) VALUES ($1, $2, 'organization.create', $3, $4, 201, '{}'::jsonb, \
+                transaction_timestamp() - interval '72 hours', \
+                transaction_timestamp() - interval '48 hours')",
+        )
+        .bind(IdempotencyRecordId::generate().as_uuid())
+        .bind(actor.as_uuid())
+        .bind(key_hash.as_slice())
+        .bind([0xE2_u8; 32].as_slice())
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    }
+    transaction.commit().await.unwrap();
+}
+
+async fn insert_expired_organization_idempotency_backlog(
+    persistence: &PostgresPersistence,
+    organization_id: OrganizationId,
+    actor: UserId,
+) {
+    let mut transaction = begin_test_context(
+        persistence.test_pool(),
+        "platform_organization",
+        organization_id.to_string(),
+        String::new(),
+        "",
+        actor.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    for index in 0_u16..1_001 {
+        let mut key_hash = [0xE3; 32];
+        key_hash[..2].copy_from_slice(&index.to_be_bytes());
+        sqlx::query(
+            "INSERT INTO linex.organization_idempotency_records (\
+                id, organization_id, actor_user_id, operation, key_hash, request_fingerprint, \
+                response_status, response_body, created_at, expires_at\
+             ) VALUES ($1, $2, $3, 'membership.add', $4, $5, 201, '{}'::jsonb, \
+                transaction_timestamp() - interval '72 hours', \
+                transaction_timestamp() - interval '48 hours')",
+        )
+        .bind(IdempotencyRecordId::generate().as_uuid())
+        .bind(organization_id.as_uuid())
+        .bind(actor.as_uuid())
+        .bind(key_hash.as_slice())
+        .bind([0xE4_u8; 32].as_slice())
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    }
+    transaction.commit().await.unwrap();
 }
 
 fn custom_migrator(schema: &'static str, table: &'static str, sql: &'static str) -> Migrator {
@@ -1655,7 +1755,37 @@ async fn postgres_m2_2_contract() {
         .await
         .unwrap();
     assert_eq!(platform_count, 1);
+    let foreign_exact_delete = sqlx::query_scalar::<_, i32>(
+        "SELECT linex.delete_expired_organization_idempotency($1, $2, $3)",
+    )
+    .bind(organization_b.as_uuid())
+    .bind(administrator.as_uuid())
+    .bind([0xC7_u8; 32].as_slice())
+    .fetch_one(&mut *platform_organization)
+    .await;
+    assert!(foreign_exact_delete.is_err());
     platform_organization.rollback().await.unwrap();
+    assert_context_cleared(&persistence).await;
+
+    let mut platform_wrong_actor = begin_test_context(
+        persistence.test_pool(),
+        "platform_global",
+        String::new(),
+        String::new(),
+        "",
+        administrator.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let wrong_actor_exact_delete =
+        sqlx::query_scalar::<_, i32>("SELECT linex.delete_expired_platform_idempotency($1, $2)")
+            .bind(member_a.as_uuid())
+            .bind([0xC8_u8; 32].as_slice())
+            .fetch_one(&mut *platform_wrong_actor)
+            .await;
+    assert!(wrong_actor_exact_delete.is_err());
+    platform_wrong_actor.rollback().await.unwrap();
     assert_context_cleared(&persistence).await;
 
     let temporary_organization = OrganizationId::generate();
@@ -2108,6 +2238,22 @@ async fn postgres_m2_3_contract() {
         ))
         .await
         .unwrap();
+    let expired_key_member_a = persistence
+        .resolve_and_refresh(provider_identity(
+            9_011,
+            "expired-key-member-a",
+            Some(("expired-key-a@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let expired_key_member_b = persistence
+        .resolve_and_refresh(provider_identity(
+            9_012,
+            "expired-key-member-b",
+            Some(("expired-key-b@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
 
     let allowlist = BTreeSet::from([9_001_i64]);
     let admin_authenticated = AuthenticatedUserContext::from_authenticated_session(
@@ -2229,6 +2375,102 @@ async fn postgres_m2_3_contract() {
     )
     .unwrap();
     let reason = AdministrativeReason::new("M2.3 integration verification").unwrap();
+    let expiring_membership_command = AddMembershipCommand {
+        membership_id: MembershipId::generate(),
+        email: NormalizedEmail::new("expired-key-a@example.invalid").unwrap(),
+        role: OrganizationRole::Member,
+        idempotency: test_idempotency(0x3B),
+    };
+    let expiring_membership = persistence
+        .add_membership_as_admin(
+            scoped_admin_two,
+            &reason,
+            expiring_membership_command.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        expiring_membership.membership.user_id,
+        expired_key_member_a.user_id
+    );
+    assert!(
+        persistence
+            .add_membership_as_admin(
+                scoped_admin_two,
+                &reason,
+                expiring_membership_command.clone(),
+            )
+            .await
+            .unwrap()
+            .replayed
+    );
+    let changed_reason = AdministrativeReason::new("different support reason").unwrap();
+    let mut changed_reason_command = expiring_membership_command.clone();
+    changed_reason_command.membership_id = MembershipId::generate();
+    changed_reason_command.idempotency.request_fingerprint = [0xBC; 32];
+    assert_eq!(
+        persistence
+            .add_membership_as_admin(scoped_admin_two, &changed_reason, changed_reason_command,)
+            .await,
+        Err(TenancyFailure::IdempotencyKeyReused)
+    );
+
+    insert_expired_organization_idempotency_backlog(
+        &persistence,
+        organization_two,
+        admin_identity.user_id,
+    )
+    .await;
+    let mut membership_expiry = migration_connection(&migration_url).await;
+    install_platform_test_context(
+        &mut membership_expiry,
+        "platform_organization",
+        organization_two.to_string(),
+        admin_identity.user_id,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE linex.organization_idempotency_records \
+         SET created_at = transaction_timestamp() - interval '25 hours', \
+             expires_at = transaction_timestamp() - interval '1 hour' \
+         WHERE organization_id = $1 AND actor_user_id = $2 \
+           AND operation = 'membership.add' AND key_hash = $3",
+    )
+    .bind(organization_two.as_uuid())
+    .bind(admin_identity.user_id.as_uuid())
+    .bind(expiring_membership_command.idempotency.key_hash.as_slice())
+    .execute(&mut membership_expiry)
+    .await
+    .unwrap();
+    let reused_membership_key = persistence
+        .add_membership_as_admin(
+            scoped_admin_two,
+            &reason,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new("expired-key-b@example.invalid").unwrap(),
+                role: OrganizationRole::Member,
+                idempotency: expiring_membership_command.idempotency,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!reused_membership_key.replayed);
+    assert_eq!(
+        reused_membership_key.membership.user_id,
+        expired_key_member_b.user_id
+    );
+    let older_membership_backlog: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM linex.organization_idempotency_records \
+         WHERE organization_id = $1 AND expires_at <= transaction_timestamp()",
+    )
+    .bind(organization_two.as_uuid())
+    .fetch_one(&mut membership_expiry)
+    .await
+    .unwrap();
+    assert_eq!(older_membership_backlog, 1);
+    drop(membership_expiry);
+
     let organization_three = OrganizationId::generate();
     let created_three = persistence
         .create_organization(
@@ -2641,7 +2883,15 @@ async fn postgres_m2_3_contract() {
         Err(SessionFailure::Invalid)
     ));
 
+    insert_expired_platform_idempotency_backlog(&persistence, admin_identity.user_id).await;
     let mut expiry_check = migration_connection(&migration_url).await;
+    install_platform_test_context(
+        &mut expiry_check,
+        "platform_global",
+        String::new(),
+        admin_identity.user_id,
+    )
+    .await;
     sqlx::query(
         "UPDATE linex.platform_idempotency_records \
          SET created_at = transaction_timestamp() - interval '25 hours', \
@@ -2652,19 +2902,20 @@ async fn postgres_m2_3_contract() {
     .execute(&mut expiry_check)
     .await
     .unwrap();
-    persistence
+    let reused_platform_key = persistence
         .create_organization(
             global_admin,
             CreateOrganizationCommand {
                 organization_id: OrganizationId::generate(),
-                display_name: OrganizationName::new("Idempotency cleanup proof").unwrap(),
+                display_name: OrganizationName::new("Exact idempotency replacement proof").unwrap(),
                 first_membership_id: MembershipId::generate(),
                 first_owner_email: NormalizedEmail::new("owner@xn--bcher-kva.example").unwrap(),
-                idempotency: test_idempotency(0x3A),
+                idempotency: test_idempotency(0x11),
             },
         )
         .await
         .unwrap();
+    assert!(!reused_platform_key.replayed);
     let expired_record_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM linex.platform_idempotency_records \
          WHERE response_location = $1)",
@@ -2674,6 +2925,14 @@ async fn postgres_m2_3_contract() {
     .await
     .unwrap();
     assert!(!expired_record_exists);
+    let older_platform_backlog: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM linex.platform_idempotency_records \
+         WHERE expires_at <= transaction_timestamp()",
+    )
+    .fetch_one(&mut expiry_check)
+    .await
+    .unwrap();
+    assert_eq!(older_platform_backlog, 1);
     drop(expiry_check);
 
     let verifier = [0xD1; 32];
