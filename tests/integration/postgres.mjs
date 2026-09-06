@@ -747,7 +747,7 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
       'test',
       '-p',
       'linex-persistence-postgres',
-      'postgres_m2_1_contract',
+      'postgres_m2_2_contract',
       '--',
       '--list',
       '--ignored',
@@ -756,7 +756,7 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
   );
   const cases = inventory
     .split('\n')
-    .filter((line) => line.includes('postgres_m2_1_contract: test'));
+    .filter((line) => line.includes('postgres_m2_2_contract: test'));
   if (cases.length !== 1)
     fail(`expected exactly one PostgreSQL contract entry point, found ${cases.length}`);
 
@@ -766,7 +766,7 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
       'test',
       '-p',
       'linex-persistence-postgres',
-      'postgres_m2_1_contract',
+      'postgres_m2_2_contract',
       '--',
       '--ignored',
       '--nocapture',

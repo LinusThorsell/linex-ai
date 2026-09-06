@@ -1,6 +1,6 @@
 # Manager API contract shell
 
-ADR-0004 defines the public compatibility and generation policy. M1.3 established `/api/v1` and the operational health endpoints. M2.1 adds the first product operations: GitHub OAuth initiation/completion and a read-only authenticated identity projection.
+ADR-0004 defines the public compatibility and generation policy. M1.3 established `/api/v1` and the operational health endpoints. M2.1 adds GitHub OAuth initiation/completion and a read-only authenticated identity projection. M2.2 adds CSRF-token acquisition and committed current-session logout under ADR-0010.
 
 ## Health endpoints
 
@@ -22,11 +22,29 @@ Unsupported health methods return 405 through the safe error envelope. Unknown `
 | `GET /api/v1/auth/github/callback`        |    303 | Consumes the state/binding attempt exactly once and redirects only to the configured UI `/auth/complete` path                                                  |
 | `POST /api/v1/auth/github/completion`     |    200 | Consumes the five-minute result cookie exactly once; returns `{status:"authenticated", next_path:"/no-access"}` only when the final session also authenticates |
 | `GET /api/v1/me`                          |    200 | Returns the bounded identity/no-organization projection for a valid server-side session                                                                        |
+| `GET /api/v1/auth/csrf-token`             |    200 | Returns `{csrf_token}` for the authenticated session; always `no-store`; UI retains it only in memory                                                          |
+| `POST /api/v1/auth/logout`                |    204 | Invalidates the authenticated current session in PostgreSQL, then clears the exact session cookie                                                              |
 
 The two browser-initiated POSTs require the exact configured UI `Origin`.
 Completion additionally requires `X-Linex-Auth-Completion: 1`. Credentialed
 CORS allows only that exact origin and the named methods/headers; there is no
 wildcard or reflected-origin fallback.
+
+The generated logout operation also declares its mandatory, bounded
+`X-CSRF-Token` header, so a contract-only client cannot construct the request
+without the synchronizer proof. Authorization-start persistence failures from
+either the rate limiter or attempt store are declared and returned as 503
+`service_unavailable` without setting a browser-binding cookie.
+
+`/me`, `/auth/csrf-token`, and `/auth/logout` are composed under the reusable
+authenticated-browser boundary. It accepts exactly one bounded canonical
+session cookie, performs one hash-based PostgreSQL authentication/conditional
+renewal operation, and injects typed identity/session context. Every method
+except GET, HEAD, and OPTIONS under that boundary automatically requires exact
+Origin, JSON content type, a canonical session-bound `X-CSRF-Token`,
+constant-time comparison, and valid Fetch Metadata when present. Handler code
+cannot opt out by forgetting a helper. The OAuth callback and non-authorizing
+completion shuttle are intentionally outside this middleware.
 
 The callback query is closed to `code`, `state`, and GitHub's three error
 fields, rejects duplicates/unknowns/oversized values, and never reflects an
@@ -46,10 +64,20 @@ no platform-admin API path.
 OAuth failures use only the stable codes `oauth_flow_invalid` (400),
 `oauth_provider_denied` (401), `oauth_email_verification_required` (403), `oauth_scope_invalid` (403),
 `oauth_provider_unavailable` (502), and `rate_limited` (429). An invalid session
-uses `authentication_required` (401); control-plane failures use the existing
-safe `internal_error` (500). Every response carries the authoritative
+uses `authentication_required` (401), and any CSRF failure uses the
+non-oracular `csrf_validation_failed` (403). PostgreSQL/session-store outage is
+`service_unavailable` (503), not a false 401, and does not clear the session
+cookie; control-plane invariant failures use `internal_error` (500). Every response carries the authoritative
 `X-Request-ID`, and error bodies use the same value. Local 429 responses also
 carry a bounded numeric `Retry-After` seconds value.
+
+Logout is intentionally not a blanket idempotent 204. A valid current session
+returns 204 only after revocation commits and then clears the cookie. A missing,
+malformed, unknown, expired, revoked, or concurrently invalidated session is
+401; confirmed malformed/invalid credentials clear the stale cookie. Invalid
+Origin/CSRF is 403. Persistence failure before commit is 503 and leaves the
+cookie untouched. See [browser sessions and request security](browser-security.md)
+for the full route, cookie, and header matrices.
 
 ## Public errors and request correlation
 

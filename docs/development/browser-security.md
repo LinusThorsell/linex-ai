@@ -1,0 +1,188 @@
+# Browser sessions and request security
+
+ADR-0010 defines M2.2's binding session, CSRF, cookie, and browser-header
+decisions. This guide describes the implemented developer and operator
+contract. PostgreSQL is authoritative; restarting or switching Manager replicas
+does not alter session behavior.
+
+## Session lifecycle
+
+The browser receives one opaque 256-bit session value. It contains no claims
+and is accepted only in the configured host-only HttpOnly cookie. PostgreSQL
+stores a domain-separated verifier hash, not the raw value. The session row is
+global identity state and deliberately contains no organization membership,
+role, suspension cache, or platform-admin authority.
+
+Each issued session pins its configured inactivity timeout. The default and
+maximum are seven days. Its absolute deadline is set once, defaults to thirty
+days, and never moves. Authentication uses database time and renews only when:
+
+```text
+database time >= last_seen_at + min(24 hours, pinned inactivity / 4)
+```
+
+Eligible renewal atomically moves `last_seen_at` to database transaction time
+and inactivity expiry to `min(database time + pinned inactivity,
+absolute_expires_at)`. Earlier requests are read-only apart from the row lock.
+At either exact expiry boundary the session is invalid. Renewal never emits a
+new cookie because the cookie is already capped by absolute lifetime.
+
+`POST /api/v1/auth/logout` invalidates only the authenticated current session.
+Multiple sessions per user remain supported. The internal user-wide primitive
+is reserved for M2.3 user suspension and later identity-wide security events;
+there is no M2.2 public log-out-all route or active-session screen. Rotation
+atomically installs a new credential/CSRF value, preserves the original absolute
+deadline, and invalidates the old session before its cookie can be emitted.
+Revocation samples one PostgreSQL clock value only after acquiring the user or
+terminal session-row serialization lock. Rotation ancestors are retained until
+their shared absolute deadline, so cleanup between authentication and delayed
+logout body handling cannot orphan an active replacement.
+
+## Authenticated route composition
+
+Cookie-authenticated API routes belong under the authenticated-browser router
+in `crates/manager/src/http/mod.rs`. Do not call a session helper from an
+individual handler and do not place an authenticated route on the public OAuth
+router. The shared boundary:
+
+1. bounds and parses exactly one configured session cookie;
+2. requires canonical 43-character unpadded base64url representing 32 bytes;
+3. hashes it and performs one PostgreSQL authenticate/conditional-renew
+   operation;
+4. injects typed authenticated session/user context;
+5. automatically runs CSRF validation for every method except GET, HEAD, and
+   OPTIONS.
+
+OAuth callback and completion operations remain outside this boundary because
+the callback is not an authenticated browser mutation and completion is a
+non-authorizing one-time result shuttle. Browser-initiated OAuth POSTs retain
+their own exact-Origin protocol.
+
+Future non-browser authentication schemes must have a distinct router and
+credential type. They must not become an exemption inside cookie middleware.
+
+## CSRF protocol
+
+`GET /api/v1/auth/csrf-token` requires the session cookie and returns:
+
+```json
+{ "csrf_token": "<canonical base64url value>" }
+```
+
+The response is `Cache-Control: no-store`. The value is 32 random bytes bound to
+that session. The generated UI client holds it only in module memory and sends
+it as `X-CSRF-Token`. It is cleared after committed/confirmed sign-out and
+refetched once after a stale-token 403, covering a concurrent session rotation.
+It is never placed in localStorage, sessionStorage, a URL, a log, a trace,
+analytics, an error, or a cross-tab message.
+
+An unsafe cookie-authenticated request must provide exactly one of each:
+
+| Input            | Accepted value                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------- |
+| `Origin`         | Exact configured UI origin; missing and `null` are rejected                         |
+| `Content-Type`   | `application/json`, optionally one `charset=utf-8` parameter                        |
+| `X-CSRF-Token`   | Canonical unpadded base64url for exactly 32 bytes; constant-time session comparison |
+| `Sec-Fetch-Site` | Optional defense in depth; if present, `same-origin` or `same-site` only            |
+
+Duplicates, malformed values, form content types, foreign-session tokens, and
+oversized/noncanonical tokens all return the same 403
+`csrf_validation_failed`. Credentialed CORS accepts only the exact UI origin
+and explicitly named methods/headers. SameSite=Lax remains defense in depth.
+
+## Routes and failures
+
+| Route                                     | Session boundary                 | CSRF                         | Result                                                                             |
+| ----------------------------------------- | -------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------- |
+| `POST /api/v1/auth/github/authorizations` | no                               | separate exact Origin        | creates OAuth attempt                                                              |
+| `GET /api/v1/auth/github/callback`        | no                               | exempt; provider redirect    | fixed clean UI redirect                                                            |
+| `POST /api/v1/auth/github/completion`     | no authorization from completion | separate exact Origin/header | consumes non-authorizing result; validates final session for authenticated outcome |
+| `GET /api/v1/me`                          | yes                              | safe method                  | current identity projection                                                        |
+| `GET /api/v1/auth/csrf-token`             | yes                              | safe method                  | session-bound token                                                                |
+| `POST /api/v1/auth/logout`                | yes                              | automatic                    | 204 only after committed invalidation                                              |
+
+Missing, malformed, unknown, expired, and revoked credentials are publicly
+indistinguishable 401 responses. A confirmed malformed/invalid credential
+clears the cookie; a missing credential does not. PostgreSQL acquisition/query/
+commit failure returns safe 503 and never clears the cookie. Internal invariant
+failure is 500. This lets the UI remain on its current screen with a request ID
+during an outage rather than redirecting in a loop or discarding a potentially
+valid session.
+
+The logout UI announces pending/success/failure state, exposes only the stable
+message and request ID, supports keyboard operation, and redirects only after a
+204 committed logout or a token-free `BroadcastChannel` notification emitted by
+another tab after such a commit. A 401 logout race is displayed as already
+inactive with an explicit sign-in link.
+
+## Cookie matrix
+
+| Environment      | Name                                 | Attributes                                                         | Domain setting |
+| ---------------- | ------------------------------------ | ------------------------------------------------------------------ | -------------- |
+| Development/test | default `linex_session`              | `Path=/; HttpOnly; SameSite=Lax`; Secure may be enabled explicitly | must be empty  |
+| Production       | configured name must begin `__Host-` | `Path=/; HttpOnly; SameSite=Lax; Secure`                           | must be empty  |
+
+Clearing repeats the exact name, path, host-only scope, HttpOnly, SameSite, and
+Secure settings and adds `Max-Age=0` plus the epoch `Expires`. Any nonempty
+`LINEX_SESSION_COOKIE_DOMAIN` fails configuration in every environment. Neither
+IP address nor User-Agent is an authorization condition.
+
+## Header ownership
+
+Manager applies a non-rendering `default-src 'none'` CSP and the complete
+ADR-0010 baseline to every API success, error, redirect, and not-found response.
+SvelteKit owns its rendering CSP and remaining UI headers. Production uses
+SvelteKit `mode: auto`, self-only sources, frame denial, and
+`upgrade-insecure-requests`, with no `unsafe-inline` or `unsafe-eval`.
+Development removes HSTS and adds only the loopback HTTP/WebSocket plus inline
+style/eval allowances needed by Vite HMR.
+Both modes add the exact validated `LINEX_PUBLIC_MANAGER_URL` origin to
+`connect-src`; no wildcard host or port is introduced.
+
+Both applications emit `X-Frame-Options: DENY`, `X-Content-Type-Options:
+nosniff`, `Referrer-Policy: no-referrer`, restrictive `Permissions-Policy`,
+`X-XSS-Protection: 0`, `Cross-Origin-Opener-Policy: same-origin`, and
+`Cross-Origin-Resource-Policy: same-site`. Production emits
+`Strict-Transport-Security: max-age=31536000` without `includeSubDomains` or
+`preload`. Documents, errors, redirects, and APIs are `no-store`.
+Adapter-node applies immutable caching only after it resolves an existing
+fingerprinted `/_app/immutable/` UI asset; hook-handled missing immutable paths
+remain `no-store`.
+
+Traefik may duplicate/normalize the exact approved HSTS value at a future
+production TLS edge, but it must not broaden CSP, HSTS domain scope, or cache
+policy. Forwarded scheme and TLS trust remain governed by ADR-0005.
+
+## M2.3–M2.6 extension rules
+
+- M2.3 user suspension must update user state and call the transaction-compatible
+  user-wide revocation seam atomically inside the PostgreSQL adapter.
+- Organization suspension preserves the global session and access to other
+  organizations; it denies the affected tenant through current authoritative
+  membership/org state.
+- M2.4 role and membership changes do not put authority in or terminate the
+  global session. They invalidate only tenant authorization caches and later
+  SSE streams.
+- Current-browser privilege/security changes rotate the current session.
+  Identity-wide compromise or suspension revokes every session.
+- M2.6 translates session lifecycle events into immutable safe audits; raw
+  credentials and CSRF values never become audit metadata.
+
+## Verification commands
+
+Use the narrow tests while editing, then the complete repository gates:
+
+```console
+cargo test -p linex-manager --test browser_session_http_contract --locked
+make test-integration
+make generate-check
+make build-ui
+make test-e2e
+make compose-smoke
+make test
+```
+
+The PostgreSQL suite owns deadline, migration, grant, replica, and transaction
+races. Manager HTTP tests own parsing, cookie, failure, CSRF/CORS, and response
+headers. Repository/UI tests own production CSP, development HMR policy, memory
+storage, multi-tab, keyboard, request-ID, and accessibility behavior.

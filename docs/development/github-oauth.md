@@ -161,8 +161,11 @@ prevents a deployment-level proxy variable from silently receiving OAuth
 credentials.
 
 M2.1 issues the final-format opaque PostgreSQL-backed session needed by the
-read-only `/api/v1/me` projection. It rotates an existing browser session at
-successful login and enforces the seven-day inactivity and thirty-day absolute
-deadlines without sliding `last_seen_at`. M2.2 owns sliding renewal, logout,
-general invalidation, security-change revocation, and CSRF protection for later
-authenticated mutations.
+read-only `/api/v1/me` projection and rotates a presented prior session during
+the atomic successful login handoff. M2.2 extends those rows in place: it pins
+the effective inactivity duration, renews at the approved bounded threshold,
+never extends the thirty-day absolute deadline, adds committed current logout,
+user-wide and current-session rotation primitives, and binds a synchronizer
+CSRF token to every new session. Schema-v3 sessions are invalidated during the
+version-4 migration and require a new login. See
+[browser sessions and request security](browser-security.md).

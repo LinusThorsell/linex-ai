@@ -311,7 +311,6 @@ pub struct WorkerConfig {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionConfig {
     pub cookie_name: String,
-    pub cookie_domain: Option<String>,
     pub cookie_secure: bool,
     pub inactivity_timeout: Duration,
     pub absolute_lifetime: Duration,
@@ -389,7 +388,7 @@ impl ManagerConfig {
         )?;
         let codex = load_codex(&values, environment)?;
         let worker = load_worker(&values)?;
-        let session = load_session(&values, environment, &runtime.public_url, &runtime.ui_url)?;
+        let session = load_session(&values, environment)?;
         let defaults = PlatformDefaults {
             artifact_retention_days: parse_bounded(
                 optional(&values, "LINEX_DEFAULT_ARTIFACT_RETENTION_DAYS").unwrap_or("30"),
@@ -1328,8 +1327,6 @@ fn load_worker(values: &BTreeMap<String, String>) -> Result<Option<WorkerConfig>
 fn load_session(
     values: &BTreeMap<String, String>,
     environment: Environment,
-    public_url: &Url,
-    ui_url: &Url,
 ) -> Result<SessionConfig, ConfigError> {
     let cookie_name = optional(values, "LINEX_SESSION_COOKIE_NAME")
         .unwrap_or(if environment.is_production() {
@@ -1366,7 +1363,12 @@ fn load_session(
             ConfigErrorKind::InvalidValue,
         ));
     }
-    let cookie_domain = optional(values, "LINEX_SESSION_COOKIE_DOMAIN").map(str::to_owned);
+    if optional(values, "LINEX_SESSION_COOKIE_DOMAIN").is_some() {
+        return Err(ConfigError::new(
+            "LINEX_SESSION_COOKIE_DOMAIN",
+            ConfigErrorKind::InvalidValue,
+        ));
+    }
     let cookie_secure = optional(values, "LINEX_SESSION_COOKIE_SECURE").map_or_else(
         || Ok(environment.is_production()),
         |value| parse_bool(value, "LINEX_SESSION_COOKIE_SECURE"),
@@ -1377,26 +1379,15 @@ fn load_session(
             ConfigErrorKind::InsecureProductionValue,
         ));
     }
-    if environment.is_production()
-        && (!cookie_name.starts_with("__Host-") || cookie_domain.is_some())
-    {
+    if environment.is_production() && !cookie_name.starts_with("__Host-") {
         return Err(ConfigError::new(
             "LINEX_SESSION_COOKIE_NAME",
             ConfigErrorKind::InsecureProductionValue,
         ));
     }
-    if cookie_name.starts_with("__Host-") && (!cookie_secure || cookie_domain.is_some()) {
+    if cookie_name.starts_with("__Host-") && !cookie_secure {
         return Err(ConfigError::new(
             "LINEX_SESSION_COOKIE_NAME",
-            ConfigErrorKind::InvalidValue,
-        ));
-    }
-    if let Some(domain) = &cookie_domain
-        && (public_url.host_str() != Some(domain.as_str())
-            || ui_url.host_str() != Some(domain.as_str()))
-    {
-        return Err(ConfigError::new(
-            "LINEX_SESSION_COOKIE_DOMAIN",
             ConfigErrorKind::InvalidValue,
         ));
     }
@@ -1420,7 +1411,6 @@ fn load_session(
     }
     Ok(SessionConfig {
         cookie_name,
-        cookie_domain,
         cookie_secure,
         inactivity_timeout: Duration::from_secs(inactivity_seconds),
         absolute_lifetime: Duration::from_secs(absolute_seconds),

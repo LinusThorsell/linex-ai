@@ -13,8 +13,8 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 3;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 3;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 5;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 5;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
@@ -22,6 +22,10 @@ const MIGRATION_2: &str =
     include_str!("../../../migrations/00000000000002_rls_context_and_runtime_grants.sql");
 const MIGRATION_3: &str =
     include_str!("../../../migrations/00000000000003_github_oauth_identity.sql");
+const MIGRATION_4: &str =
+    include_str!("../../../migrations/00000000000004_server_side_sessions.sql");
+const MIGRATION_5: &str =
+    include_str!("../../../migrations/00000000000005_retain_session_rotation_lineage.sql");
 
 pub(crate) fn embedded_migrator() -> Migrator {
     let mut migrator = Migrator::with_migrations(vec![
@@ -44,6 +48,20 @@ pub(crate) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("github oauth identity"),
             MigrationType::Simple,
             MIGRATION_3.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            4,
+            Cow::Borrowed("server side sessions"),
+            MigrationType::Simple,
+            MIGRATION_4.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            5,
+            Cow::Borrowed("retain session rotation lineage"),
+            MigrationType::Simple,
+            MIGRATION_5.into_sql_str(),
             false,
         ),
     ]);

@@ -7,9 +7,10 @@ use linex_manager::{
     config::{ConfigError, Environment, GitHubOAuthMode, ManagerConfig, MigrationConfig},
     database::PostgresReadinessProbe,
     http::{
+        browser_security::BrowserSecurityPolicy,
         health::{ReadinessProbe, UnavailableDatabaseProbe},
         request_context::ProxyPolicy,
-        router_with_auth,
+        router_with_auth_and_security,
     },
     openapi, shutdown, telemetry,
 };
@@ -124,7 +125,13 @@ async fn serve() -> Result<(), StartupError> {
     );
     let auth_state = authentication_state(&loaded.config, persistence)?;
     let proxy_policy = ProxyPolicy::new(loaded.config.runtime.trusted_proxy_cidrs.clone());
-    let app = router_with_auth(database_probe, proxy_policy, auth_state);
+    let browser_security = if loaded.config.runtime.environment.is_production() {
+        BrowserSecurityPolicy::production()
+    } else {
+        BrowserSecurityPolicy::development()
+    };
+    let app =
+        router_with_auth_and_security(database_probe, proxy_policy, auth_state, browser_security);
     let listener = tokio::net::TcpListener::bind(loaded.config.runtime.bind_addr)
         .await
         .map_err(|_| StartupError::Bind)?;

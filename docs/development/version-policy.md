@@ -2,7 +2,7 @@
 
 Versions are reviewed implementation artifacts rather than timeless product policy. Every active tool, direct dependency, package manager, and container image is fixed in a machine-readable file and checked against `tooling/pins.json`.
 
-## Active M2.1 pins
+## Active M2.2 pins
 
 | Item            | Pin                                                                               | Authoritative file                           | Primary source                                                                                                                                                        |
 | --------------- | --------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -31,7 +31,7 @@ M1.5 establishes these tag-and-manifest-digest-pinned OCI inputs; M2.1 reuses th
 | Traefik                   | `v3.7.12`        | [traefik/traefik](https://github.com/traefik/traefik/releases/tag/v3.7.12), MIT              | Optional local file-provider routing parity                                               |
 | Gitleaks                  | `v8.30.1`        | [gitleaks/gitleaks](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1), MIT          | Existing working-tree/history secret scanning                                             |
 
-The full manifest digests, upstream source, license, and purpose are centralized in `tooling/pins.json` and mechanically matched to Compose/Dockerfiles. Locally built `linex/*:m1.5` and `linex/*:m2.1` images never stand alone as external provenance: every `FROM` is tag-and-digest pinned, and build inputs are the reviewed repository plus frozen Cargo/pnpm graphs. Docker Compose 5.4.0 and Chromium 152.0.7977.75 are supplied by the immutable Nixpkgs revision; version checks assert both derivations. Normal container startup never installs packages or resolves dependencies.
+The full manifest digests, upstream source, license, and purpose are centralized in `tooling/pins.json` and mechanically matched to Compose/Dockerfiles. Locally built `linex/*:m1.5`, `linex/*:m2.1`, and `linex/*:m2.2` images never stand alone as external provenance: every `FROM` is tag-and-digest pinned, and build inputs are the reviewed repository plus frozen Cargo/pnpm graphs. Docker Compose 5.4.0 and Chromium 152.0.7977.75 are supplied by the immutable Nixpkgs revision; version checks assert both derivations. Normal container startup never installs packages or resolves dependencies.
 
 CI uses `actions/checkout` v6.0.2 at commit `de0fac2e4500dabe0009e67214ff5f5447ce83dd` and `cachix/install-nix-action` v31 at commit `13d8dd58da0234aa297dedd986986ccb8e7f3e24`. Both are MIT-licensed and recorded in `tooling/pins.json`. All workflow `uses:` values must be full 40-character commits; version comments are informational only.
 
@@ -65,6 +65,7 @@ The outer Manager, PostgreSQL adapter, and GitHub adapter use these dependencies
 | `base64`                                   |  0.22.1 | `alloc`                                                                                | Canonical unpadded base64url protocol values                                   |
 | `getrandom`                                |   0.4.3 | none                                                                                   | Operating-system cryptographic random bytes                                    |
 | `sha2`                                     |  0.11.0 | none                                                                                   | Domain-separated hashes and PKCE S256                                          |
+| `subtle`                                   |   2.6.1 | none                                                                                   | Constant-time CSRF proof comparison                                            |
 | `reqwest`                                  |  0.13.4 | `form`, `rustls`                                                                       | Redirect-disabled bounded GitHub OAuth HTTP adapter                            |
 | `idna`                                     |   1.1.0 | `alloc`, `compiled_data`                                                               | Deterministic internationalized email-domain normalization                     |
 | `unicode-casefold`                         |   0.2.0 | none                                                                                   | Case-insensitive email local-part matching snapshot                            |

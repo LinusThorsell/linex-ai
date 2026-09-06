@@ -16,6 +16,7 @@ use utoipa::ToSchema;
 pub enum ErrorCodeDto {
     InvalidRequest,
     AuthenticationRequired,
+    CsrfValidationFailed,
     Forbidden,
     TenantContextRequired,
     NotFound,
@@ -44,6 +45,7 @@ pub enum ErrorCodeDto {
     OAuthProviderUnavailable,
     RateLimited,
     MethodNotAllowed,
+    ServiceUnavailable,
     InternalError,
 }
 
@@ -52,6 +54,7 @@ impl From<ErrorCode> for ErrorCodeDto {
         match value {
             ErrorCode::InvalidRequest => Self::InvalidRequest,
             ErrorCode::AuthenticationRequired => Self::AuthenticationRequired,
+            ErrorCode::CsrfValidationFailed => Self::CsrfValidationFailed,
             ErrorCode::Forbidden => Self::Forbidden,
             ErrorCode::TenantContextRequired => Self::TenantContextRequired,
             ErrorCode::NotFound => Self::NotFound,
@@ -75,6 +78,7 @@ impl From<ErrorCode> for ErrorCodeDto {
             ErrorCode::OAuthProviderUnavailable => Self::OAuthProviderUnavailable,
             ErrorCode::RateLimited => Self::RateLimited,
             ErrorCode::MethodNotAllowed => Self::MethodNotAllowed,
+            ErrorCode::ServiceUnavailable => Self::ServiceUnavailable,
             ErrorCode::InternalError => Self::InternalError,
         }
     }
@@ -132,6 +136,7 @@ impl ApiError {
                 StatusCode::UNAUTHORIZED
             }
             ErrorCode::Forbidden
+            | ErrorCode::CsrfValidationFailed
             | ErrorCode::TenantContextRequired
             | ErrorCode::OAuthEmailVerificationRequired
             | ErrorCode::OAuthScopeInvalid => StatusCode::FORBIDDEN,
@@ -148,7 +153,8 @@ impl ApiError {
             ErrorCode::CredentialUnhealthy
             | ErrorCode::SecretUnavailable
             | ErrorCode::CapacityUnavailable
-            | ErrorCode::WorkerLost => StatusCode::SERVICE_UNAVAILABLE,
+            | ErrorCode::WorkerLost
+            | ErrorCode::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::ExecutionTimeout => StatusCode::GATEWAY_TIMEOUT,
             ErrorCode::SyncFailed | ErrorCode::OAuthProviderUnavailable => StatusCode::BAD_GATEWAY,
             ErrorCode::InternalError => StatusCode::INTERNAL_SERVER_ERROR,

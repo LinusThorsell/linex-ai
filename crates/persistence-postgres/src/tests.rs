@@ -1,9 +1,11 @@
-use std::{borrow::Cow, time::Duration};
+use std::{borrow::Cow, sync::Arc, time::Duration};
 
 use linex_application::{
-    IdentityRepository, NormalizedProviderIdentity, OAuthAttemptCreate, OAuthAttemptStore,
-    OAuthCallbackFinalizer, OAuthCompletionOutcome, OAuthCompletionStore, OAuthFailureFinalization,
-    OAuthLoginFinalization, PreAuthRateLimiter, ProtocolSecret, RetryAfterSeconds, SessionStore,
+    CsrfToken, CurrentSessionInvalidator, IdentityRepository, NormalizedProviderIdentity,
+    OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionOutcome,
+    OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization, PreAuthRateLimiter,
+    ProtocolSecret, RetryAfterSeconds, SessionAuthenticator, SessionFailure, SessionIssue,
+    SessionIssuer, SessionRotation, SessionRotator, SessionVerifierHash, UserSessionInvalidator,
 };
 use linex_domain::{
     CorrelationId, DisplayName, GitHubLogin, GitHubUserId, OAuthAttemptId, OrganizationId,
@@ -16,8 +18,11 @@ use sqlx::{
 
 use crate::{
     ConnectionSecurity, MigrationDatabaseOptions, PersistenceErrorKind, PostgresMigrator,
-    PostgresPersistence, ReadinessState, RuntimeDatabaseOptions, RuntimePoolConfig,
-    compatibility::verify_history, context::begin_test_context, migrations::embedded_migrator,
+    PostgresPersistence, ReadinessState, RuntimeDatabaseOptions, RuntimePoolConfig, SessionPolicy,
+    compatibility::verify_history,
+    context::begin_test_context,
+    migrations::embedded_migrator,
+    session::{revoke_all_for_user_in_transaction, revoke_current_in_transaction},
 };
 
 #[test]
@@ -162,11 +167,11 @@ async fn assert_context_cleared(persistence: &PostgresPersistence) {
     clippy::too_many_lines,
     reason = "one enumerated entry point lets the harness prove nonzero database coverage"
 )]
-async fn postgres_m2_1_contract() {
+async fn postgres_m2_2_contract() {
     let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
     let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
 
-    // Clean migration, idempotent rerun, and version-2 upgrade boundary.
+    // Clean migration, idempotent rerun, and exact schema-v3 upgrade behavior.
     reset_schema(&migration_url).await;
     migrate(&runtime_url, &migration_url).await;
     migrate(&runtime_url, &migration_url).await;
@@ -180,13 +185,34 @@ async fn postgres_m2_1_contract() {
 
     reset_schema(&migration_url).await;
     let mut migration = migration_connection(&migration_url).await;
-    embedded_migrator().run_to(2, &mut migration).await.unwrap();
+    embedded_migrator().run_to(3, &mut migration).await.unwrap();
     let versions: Vec<i64> =
         sqlx::query_scalar("SELECT version FROM linex._sqlx_migrations ORDER BY version")
             .fetch_all(&mut migration)
             .await
             .unwrap();
-    assert_eq!(versions, [1, 2]);
+    assert_eq!(versions, [1, 2, 3]);
+    let upgrade_user = UserId::generate();
+    let upgrade_session = SessionId::generate();
+    sqlx::query("INSERT INTO linex.users (id, created_at) VALUES ($1, transaction_timestamp())")
+        .bind(upgrade_user.as_uuid())
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO linex.sessions (\
+            id, user_id, verifier_hash, created_at, last_seen_at, \
+            inactivity_expires_at, absolute_expires_at\
+         ) VALUES ($1, $2, $3, transaction_timestamp(), transaction_timestamp(), \
+            transaction_timestamp() + interval '7 days', \
+            transaction_timestamp() + interval '30 days')",
+    )
+    .bind(upgrade_session.as_uuid())
+    .bind(upgrade_user.as_uuid())
+    .bind([0x4D_u8; 32].as_slice())
+    .execute(&mut migration)
+    .await
+    .unwrap();
     drop(migration);
     let pending = PostgresPersistence::connect_lazy(
         runtime_options(&runtime_url),
@@ -199,6 +225,96 @@ async fn postgres_m2_1_contract() {
     ));
     pending.close().await;
     migrate(&runtime_url, &migration_url).await;
+    let mut migration = migration_connection(&migration_url).await;
+    let upgraded: (bool, Option<String>, bool, bool) = sqlx::query_as(
+        "SELECT revoked_at IS NOT NULL, revocation_reason, \
+            inactivity_timeout_seconds IS NULL, csrf_token IS NULL \
+         FROM linex.sessions WHERE id = $1",
+    )
+    .bind(upgrade_session.as_uuid())
+    .fetch_one(&mut migration)
+    .await
+    .unwrap();
+    assert_eq!(
+        upgraded,
+        (true, Some("schema_upgrade".to_owned()), true, true)
+    );
+
+    // An upgrade from version 4 to version 5 must install the
+    // replacement-aware purge without rewriting either released migration. A live rotation ancestor remains
+    // available for logout traversal after bounded cleanup runs.
+    drop(migration);
+    reset_schema(&migration_url).await;
+    let mut migration = migration_connection(&migration_url).await;
+    embedded_migrator().run_to(4, &mut migration).await.unwrap();
+    let versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM linex._sqlx_migrations ORDER BY version")
+            .fetch_all(&mut migration)
+            .await
+            .unwrap();
+    assert_eq!(versions, [1, 2, 3, 4]);
+    let lineage_user = UserId::generate();
+    let lineage_ancestor = SessionId::generate();
+    let lineage_replacement = SessionId::generate();
+    let shared_absolute: time::OffsetDateTime =
+        sqlx::query_scalar("SELECT clock_timestamp() + interval '29 days'")
+            .fetch_one(&mut migration)
+            .await
+            .unwrap();
+    sqlx::query("INSERT INTO linex.users (id, created_at) VALUES ($1, clock_timestamp())")
+        .bind(lineage_user.as_uuid())
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO linex.sessions (\
+            id, user_id, verifier_hash, created_at, last_seen_at, \
+            inactivity_expires_at, absolute_expires_at, inactivity_timeout_seconds, csrf_token\
+         ) VALUES ($1, $2, $3, clock_timestamp() - interval '30 minutes', \
+            clock_timestamp() - interval '30 minutes', \
+            clock_timestamp() + interval '6 days', $4, 604800, $5)",
+    )
+    .bind(lineage_replacement.as_uuid())
+    .bind(lineage_user.as_uuid())
+    .bind([0x41_u8; 32].as_slice())
+    .bind(shared_absolute)
+    .bind([0x42_u8; 32].as_slice())
+    .execute(&mut migration)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO linex.sessions (\
+            id, user_id, verifier_hash, created_at, last_seen_at, \
+            inactivity_expires_at, absolute_expires_at, revoked_at, \
+            inactivity_timeout_seconds, csrf_token, revocation_reason, replaced_by_session_id\
+         ) VALUES ($1, $2, $3, clock_timestamp() - interval '1 hour', \
+            clock_timestamp() - interval '1 hour', \
+            clock_timestamp() + interval '6 days', $4, \
+            clock_timestamp() - interval '30 minutes', 604800, $5, 'rotation', $6)",
+    )
+    .bind(lineage_ancestor.as_uuid())
+    .bind(lineage_user.as_uuid())
+    .bind([0x43_u8; 32].as_slice())
+    .bind(shared_absolute)
+    .bind([0x44_u8; 32].as_slice())
+    .bind(lineage_replacement.as_uuid())
+    .execute(&mut migration)
+    .await
+    .unwrap();
+    drop(migration);
+    migrate(&runtime_url, &migration_url).await;
+    let mut migration = migration_connection(&migration_url).await;
+    let _: i32 = sqlx::query_scalar("SELECT linex.purge_expired_sessions(1000)")
+        .fetch_one(&mut migration)
+        .await
+        .unwrap();
+    let retained_lineage: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM linex.sessions WHERE id = $1")
+            .bind(lineage_ancestor.as_uuid())
+            .fetch_one(&mut migration)
+            .await
+            .unwrap();
+    assert_eq!(retained_lineage, 1);
 
     // Role ownership and effective least privilege.
     let same_identity_error = PostgresMigrator::new(
@@ -474,15 +590,38 @@ async fn postgres_m2_1_contract() {
     assert!((1..=600).contains(&retry_after.get()));
 
     let prior_session_hash = [0x61; 32];
-    auth_persistence
-        .issue(
-            SessionId::generate(),
-            first.user_id,
-            prior_session_hash,
-            None,
-        )
+    let constrained_session = auth_persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new(prior_session_hash),
+            csrf_token: CsrfToken::new([0x62; 32]),
+        })
         .await
         .unwrap();
+    for invalid_update in [
+        "UPDATE linex.sessions SET csrf_token = decode('00', 'hex') WHERE id = $1",
+        "UPDATE linex.sessions SET inactivity_timeout_seconds = 604801 WHERE id = $1",
+        "UPDATE linex.sessions SET revoked_at = transaction_timestamp(), \
+            revocation_reason = 'unknown' WHERE id = $1",
+        "UPDATE linex.sessions SET revoked_at = transaction_timestamp(), \
+            revocation_reason = 'rotation', replaced_by_session_id = id WHERE id = $1",
+    ] {
+        assert!(
+            sqlx::query(invalid_update)
+                .bind(constrained_session.id.as_uuid())
+                .execute(&mut migration)
+                .await
+                .is_err(),
+            "migration 4 accepted invalid session state: {invalid_update}"
+        );
+    }
+    let missing_user_lock: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
+        .bind(UserId::generate().as_uuid())
+        .fetch_one(auth_persistence.test_pool())
+        .await
+        .unwrap();
+    assert!(!missing_user_lock);
     let successful_attempt_id = OAuthAttemptId::generate();
     OAuthAttemptStore::create(
         &auth_persistence,
@@ -506,8 +645,9 @@ async fn postgres_m2_1_contract() {
             attempt_id: successful_attempt_id,
             user_id: first.user_id,
             session_id: SessionId::generate(),
-            session_verifier_hash: final_session_hash,
-            previous_session_verifier_hash: Some(prior_session_hash),
+            session_verifier_hash: SessionVerifierHash::new(final_session_hash),
+            session_csrf_token: CsrfToken::new([0x63; 32]),
+            previous_session_verifier_hash: Some(SessionVerifierHash::new(prior_session_hash)),
             completion_verifier_hash: final_completion_hash,
             request_id: CorrelationId::generate(),
         })
@@ -516,13 +656,13 @@ async fn postgres_m2_1_contract() {
     assert_eq!(finalized.user_id, first.user_id);
     assert!(
         auth_persistence
-            .authenticate(prior_session_hash)
+            .authenticate_and_renew(SessionVerifierHash::new(prior_session_hash))
             .await
             .is_err()
     );
     assert_eq!(
         auth_persistence
-            .authenticate(final_session_hash)
+            .authenticate_and_renew(SessionVerifierHash::new(final_session_hash))
             .await
             .unwrap()
             .user_id,
@@ -569,8 +709,9 @@ async fn postgres_m2_1_contract() {
                 attempt_id: rollback_attempt_id,
                 user_id: first.user_id,
                 session_id: SessionId::generate(),
-                session_verifier_hash: rolled_back_session_hash,
-                previous_session_verifier_hash: Some(final_session_hash),
+                session_verifier_hash: SessionVerifierHash::new(rolled_back_session_hash),
+                session_csrf_token: CsrfToken::new([0x78; 32]),
+                previous_session_verifier_hash: Some(SessionVerifierHash::new(final_session_hash)),
                 completion_verifier_hash: final_completion_hash,
                 request_id: CorrelationId::generate(),
             })
@@ -579,13 +720,13 @@ async fn postgres_m2_1_contract() {
     );
     assert!(
         auth_persistence
-            .authenticate(final_session_hash)
+            .authenticate_and_renew(SessionVerifierHash::new(final_session_hash))
             .await
             .is_ok()
     );
     assert!(
         auth_persistence
-            .authenticate(rolled_back_session_hash)
+            .authenticate_and_renew(SessionVerifierHash::new(rolled_back_session_hash))
             .await
             .is_err()
     );
@@ -599,11 +740,675 @@ async fn postgres_m2_1_contract() {
 
     let session_hash = [0x66; 32];
     let session = auth_persistence
-        .issue(SessionId::generate(), first.user_id, session_hash, None)
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new(session_hash),
+            csrf_token: CsrfToken::new([0x65; 32]),
+        })
         .await
         .unwrap();
-    let authenticated = auth_persistence.authenticate(session_hash).await.unwrap();
-    assert_eq!(authenticated, session);
+    let authenticated = auth_persistence
+        .authenticate_and_renew(SessionVerifierHash::new(session_hash))
+        .await
+        .unwrap();
+    assert_eq!(authenticated.id, session.id);
+    assert_eq!(authenticated.user_id, session.user_id);
+    assert!(!authenticated.renewed);
+    let pinned: (i32, Vec<u8>) = sqlx::query_as(
+        "SELECT inactivity_timeout_seconds, csrf_token \
+         FROM linex.sessions WHERE id = $1",
+    )
+    .bind(session.id.as_uuid())
+    .fetch_one(&mut migration)
+    .await
+    .unwrap();
+    assert_eq!(pinned, (604_800, vec![0x65; 32]));
+
+    // Renewal uses database time, writes only at min(24h, timeout/4), and
+    // never moves the absolute deadline.
+    sqlx::query(
+        "UPDATE linex.sessions SET \
+            created_at = transaction_timestamp() - interval '2 days', \
+            last_seen_at = transaction_timestamp() - interval '23 hours 59 minutes', \
+            inactivity_expires_at = LEAST(\
+                transaction_timestamp() - interval '23 hours 59 minutes' + interval '7 days', \
+                transaction_timestamp() + interval '28 days'\
+            ), \
+            absolute_expires_at = transaction_timestamp() + interval '28 days' \
+            WHERE id = $1",
+    )
+    .bind(session.id.as_uuid())
+    .execute(&mut migration)
+    .await
+    .unwrap();
+    let before_threshold: time::OffsetDateTime =
+        sqlx::query_scalar("SELECT last_seen_at FROM linex.sessions WHERE id = $1")
+            .bind(session.id.as_uuid())
+            .fetch_one(&mut migration)
+            .await
+            .unwrap();
+    let not_renewed = auth_persistence
+        .authenticate_and_renew(SessionVerifierHash::new(session_hash))
+        .await
+        .unwrap();
+    assert!(!not_renewed.renewed);
+    let unchanged: time::OffsetDateTime =
+        sqlx::query_scalar("SELECT last_seen_at FROM linex.sessions WHERE id = $1")
+            .bind(session.id.as_uuid())
+            .fetch_one(&mut migration)
+            .await
+            .unwrap();
+    assert_eq!(unchanged, before_threshold);
+
+    sqlx::query(
+        "UPDATE linex.sessions SET \
+            last_seen_at = transaction_timestamp() - interval '24 hours', \
+            inactivity_expires_at = LEAST(\
+                transaction_timestamp() - interval '24 hours' + interval '7 days', \
+                absolute_expires_at\
+            ) WHERE id = $1",
+    )
+    .bind(session.id.as_uuid())
+    .execute(&mut migration)
+    .await
+    .unwrap();
+    let absolute_before_renewal: time::OffsetDateTime =
+        sqlx::query_scalar("SELECT absolute_expires_at FROM linex.sessions WHERE id = $1")
+            .bind(session.id.as_uuid())
+            .fetch_one(&mut migration)
+            .await
+            .unwrap();
+    let renewed = auth_persistence
+        .authenticate_and_renew(SessionVerifierHash::new(session_hash))
+        .await
+        .unwrap();
+    assert!(renewed.renewed);
+    let absolute_after_renewal: time::OffsetDateTime =
+        sqlx::query_scalar("SELECT absolute_expires_at FROM linex.sessions WHERE id = $1")
+            .bind(session.id.as_uuid())
+            .fetch_one(&mut migration)
+            .await
+            .unwrap();
+    assert_eq!(absolute_after_renewal, absolute_before_renewal);
+
+    // A rolling replica with a shorter configured policy must honor the
+    // duration pinned into an existing row, while newly issued short sessions
+    // use exactly one quarter of their policy below the 24-hour cap.
+    let short_policy_replica = PostgresPersistence::connect_lazy_with_session_policy(
+        runtime_options(&runtime_url),
+        RuntimePoolConfig::new(2).unwrap(),
+        SessionPolicy::new(Duration::from_hours(4), Duration::from_hours(48)).unwrap(),
+    )
+    .unwrap();
+    let default_pinned_hash = [0x95; 32];
+    let default_pinned = auth_persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new(default_pinned_hash),
+            csrf_token: CsrfToken::new([0x96; 32]),
+        })
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE linex.sessions SET \
+            created_at = transaction_timestamp() - interval '3 hours', \
+            last_seen_at = transaction_timestamp() - interval '2 hours', \
+            inactivity_expires_at = transaction_timestamp() + interval '6 days 22 hours', \
+            absolute_expires_at = transaction_timestamp() + interval '29 days' \
+         WHERE id = $1",
+    )
+    .bind(default_pinned.id.as_uuid())
+    .execute(&mut migration)
+    .await
+    .unwrap();
+    assert!(
+        !short_policy_replica
+            .authenticate_and_renew(SessionVerifierHash::new(default_pinned_hash))
+            .await
+            .unwrap()
+            .renewed
+    );
+
+    let short_hash = [0x97; 32];
+    let short = short_policy_replica
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new(short_hash),
+            csrf_token: CsrfToken::new([0x98; 32]),
+        })
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE linex.sessions SET \
+            created_at = transaction_timestamp() - interval '2 hours', \
+            last_seen_at = transaction_timestamp() - interval '59 minutes', \
+            inactivity_expires_at = transaction_timestamp() + interval '3 hours 1 minute', \
+            absolute_expires_at = transaction_timestamp() + interval '46 hours' \
+         WHERE id = $1",
+    )
+    .bind(short.id.as_uuid())
+    .execute(&mut migration)
+    .await
+    .unwrap();
+    assert!(
+        !short_policy_replica
+            .authenticate_and_renew(SessionVerifierHash::new(short_hash))
+            .await
+            .unwrap()
+            .renewed
+    );
+    sqlx::query(
+        "UPDATE linex.sessions SET \
+            last_seen_at = transaction_timestamp() - interval '1 hour', \
+            inactivity_expires_at = transaction_timestamp() + interval '3 hours' \
+         WHERE id = $1",
+    )
+    .bind(short.id.as_uuid())
+    .execute(&mut migration)
+    .await
+    .unwrap();
+    assert!(
+        short_policy_replica
+            .authenticate_and_renew(SessionVerifierHash::new(short_hash))
+            .await
+            .unwrap()
+            .renewed
+    );
+    let short_pinned: i32 =
+        sqlx::query_scalar("SELECT inactivity_timeout_seconds FROM linex.sessions WHERE id = $1")
+            .bind(short.id.as_uuid())
+            .fetch_one(&mut migration)
+            .await
+            .unwrap();
+    assert_eq!(short_pinned, 14_400);
+    short_policy_replica.close().await;
+
+    for (boundary_hash, expiry_column) in [
+        ([0x80; 32], "inactivity_expires_at"),
+        ([0x81; 32], "absolute_expires_at"),
+    ] {
+        let boundary = auth_persistence
+            .issue(SessionIssue {
+                id: SessionId::generate(),
+                user_id: first.user_id,
+                verifier_hash: SessionVerifierHash::new(boundary_hash),
+                csrf_token: CsrfToken::new([0x82; 32]),
+            })
+            .await
+            .unwrap();
+        let statement = if expiry_column == "inactivity_expires_at" {
+            "UPDATE linex.sessions SET \
+                created_at = transaction_timestamp() - interval '2 days', \
+                last_seen_at = transaction_timestamp() - interval '1 day', \
+                inactivity_expires_at = transaction_timestamp(), \
+                absolute_expires_at = transaction_timestamp() + interval '28 days' \
+             WHERE id = $1"
+        } else {
+            "UPDATE linex.sessions SET \
+                created_at = transaction_timestamp() - interval '29 days', \
+                last_seen_at = transaction_timestamp() - interval '1 day', \
+                inactivity_expires_at = transaction_timestamp(), \
+                absolute_expires_at = transaction_timestamp() \
+             WHERE id = $1"
+        };
+        sqlx::query(statement)
+            .bind(boundary.id.as_uuid())
+            .execute(&mut migration)
+            .await
+            .unwrap();
+        assert!(matches!(
+            auth_persistence
+                .authenticate_and_renew(SessionVerifierHash::new(boundary_hash))
+                .await,
+            Err(SessionFailure::Invalid)
+        ));
+    }
+
+    // Multiple sessions remain independent until the explicit user-wide
+    // primitive is invoked.
+    let multi_a = [0x83; 32];
+    let multi_b = [0x84; 32];
+    for (hash, csrf) in [(multi_a, [0x85; 32]), (multi_b, [0x86; 32])] {
+        auth_persistence
+            .issue(SessionIssue {
+                id: SessionId::generate(),
+                user_id: first.user_id,
+                verifier_hash: SessionVerifierHash::new(hash),
+                csrf_token: CsrfToken::new(csrf),
+            })
+            .await
+            .unwrap();
+    }
+    assert!(
+        auth_persistence
+            .authenticate_and_renew(SessionVerifierHash::new(multi_a))
+            .await
+            .is_ok()
+    );
+    assert!(
+        auth_persistence
+            .authenticate_and_renew(SessionVerifierHash::new(multi_b))
+            .await
+            .is_ok()
+    );
+    assert!(
+        auth_persistence
+            .revoke_all_for_user(first.user_id)
+            .await
+            .unwrap()
+            >= 2
+    );
+    for hash in [multi_a, multi_b] {
+        assert!(matches!(
+            auth_persistence
+                .authenticate_and_renew(SessionVerifierHash::new(hash))
+                .await,
+            Err(SessionFailure::Invalid)
+        ));
+    }
+
+    // Rotation replaces the verifier and CSRF binding atomically while
+    // preserving the original absolute deadline.
+    let rotating_hash = [0x87; 32];
+    let replacement_hash = [0x88; 32];
+    let rotating = auth_persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new(rotating_hash),
+            csrf_token: CsrfToken::new([0x89; 32]),
+        })
+        .await
+        .unwrap();
+    let replacement_id = SessionId::generate();
+    let replacement = auth_persistence
+        .rotate(SessionRotation {
+            current_session_id: rotating.id,
+            replacement_session_id: replacement_id,
+            replacement_verifier_hash: SessionVerifierHash::new(replacement_hash),
+            replacement_csrf_token: CsrfToken::new([0x8A; 32]),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        replacement.absolute_expires_at,
+        rotating.absolute_expires_at
+    );
+    assert!(matches!(
+        auth_persistence
+            .authenticate_and_renew(SessionVerifierHash::new(rotating_hash))
+            .await,
+        Err(SessionFailure::Invalid)
+    ));
+    let replacement_authenticated = auth_persistence
+        .authenticate_and_renew(SessionVerifierHash::new(replacement_hash))
+        .await
+        .unwrap();
+    assert_eq!(replacement_authenticated.id, replacement_id);
+    assert_eq!(replacement_authenticated.csrf_token.expose(), &[0x8A; 32]);
+    auth_persistence
+        .revoke_current(replacement_authenticated.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        auth_persistence.revoke_current(replacement_id).await,
+        Err(SessionFailure::Invalid)
+    );
+
+    // A second adapter instance sees issuance and invalidation immediately;
+    // no replica-local cache or affinity participates.
+    let second_replica = PostgresPersistence::connect_lazy(
+        runtime_options(&runtime_url),
+        RuntimePoolConfig::new(2).unwrap(),
+    )
+    .unwrap();
+    let cross_replica_hash = [0x8B; 32];
+    let cross_replica = auth_persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new(cross_replica_hash),
+            csrf_token: CsrfToken::new([0x8C; 32]),
+        })
+        .await
+        .unwrap();
+    assert!(
+        second_replica
+            .authenticate_and_renew(SessionVerifierHash::new(cross_replica_hash))
+            .await
+            .is_ok()
+    );
+    second_replica
+        .revoke_current(cross_replica.id)
+        .await
+        .unwrap();
+    assert!(matches!(
+        auth_persistence
+            .authenticate_and_renew(SessionVerifierHash::new(cross_replica_hash))
+            .await,
+        Err(SessionFailure::Invalid)
+    ));
+    second_replica.close().await;
+
+    // Renewal racing logout serializes on the row lock and is invalid after
+    // the revocation commits regardless of which operation observed it first.
+    let race_hash = [0x8D; 32];
+    let race = auth_persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new(race_hash),
+            csrf_token: CsrfToken::new([0x8E; 32]),
+        })
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE linex.sessions SET \
+            created_at = transaction_timestamp() - interval '2 days', \
+            last_seen_at = transaction_timestamp() - interval '24 hours', \
+            inactivity_expires_at = transaction_timestamp() + interval '6 days', \
+            absolute_expires_at = transaction_timestamp() + interval '28 days' \
+         WHERE id = $1",
+    )
+    .bind(race.id.as_uuid())
+    .execute(&mut migration)
+    .await
+    .unwrap();
+    let (_renewal_result, logout_result) = tokio::join!(
+        auth_persistence.authenticate_and_renew(SessionVerifierHash::new(race_hash)),
+        auth_persistence.revoke_current(race.id),
+    );
+    assert!(logout_result.is_ok());
+    assert!(matches!(
+        auth_persistence
+            .authenticate_and_renew(SessionVerifierHash::new(race_hash))
+            .await,
+        Err(SessionFailure::Invalid)
+    ));
+
+    // Renewal racing a user-wide invalidation also serializes so the final
+    // state is revoked, independent of which transaction wins first.
+    let user_wide_race_hash = [0x8F; 32];
+    let user_wide_race = auth_persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new(user_wide_race_hash),
+            csrf_token: CsrfToken::new([0x90; 32]),
+        })
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE linex.sessions SET \
+            created_at = transaction_timestamp() - interval '2 days', \
+            last_seen_at = transaction_timestamp() - interval '24 hours', \
+            inactivity_expires_at = transaction_timestamp() + interval '6 days', \
+            absolute_expires_at = transaction_timestamp() + interval '28 days' \
+         WHERE id = $1",
+    )
+    .bind(user_wide_race.id.as_uuid())
+    .execute(&mut migration)
+    .await
+    .unwrap();
+    let (_renewal_result, invalidation_result) = tokio::join!(
+        auth_persistence.authenticate_and_renew(SessionVerifierHash::new(user_wide_race_hash)),
+        auth_persistence.revoke_all_for_user(first.user_id),
+    );
+    assert!(invalidation_result.unwrap() >= 1);
+    assert!(matches!(
+        auth_persistence
+            .authenticate_and_renew(SessionVerifierHash::new(user_wide_race_hash))
+            .await,
+        Err(SessionFailure::Invalid)
+    ));
+
+    // Logout either prevents rotation or follows the committed replacement;
+    // it can never leave the replacement credential active.
+    let rotate_logout_hash = [0x91; 32];
+    let rotate_logout = auth_persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new(rotate_logout_hash),
+            csrf_token: CsrfToken::new([0x92; 32]),
+        })
+        .await
+        .unwrap();
+    let raced_replacement_hash = [0x93; 32];
+    let raced_replacement_id = SessionId::generate();
+    let (rotation_result, logout_result) = tokio::join!(
+        auth_persistence.rotate(SessionRotation {
+            current_session_id: rotate_logout.id,
+            replacement_session_id: raced_replacement_id,
+            replacement_verifier_hash: SessionVerifierHash::new(raced_replacement_hash),
+            replacement_csrf_token: CsrfToken::new([0x94; 32]),
+        }),
+        auth_persistence.revoke_current(rotate_logout.id),
+    );
+    assert!(logout_result.is_ok());
+    assert!(matches!(
+        rotation_result,
+        Ok(_) | Err(SessionFailure::Invalid)
+    ));
+    for hash in [rotate_logout_hash, raced_replacement_hash] {
+        assert!(matches!(
+            auth_persistence
+                .authenticate_and_renew(SessionVerifierHash::new(hash))
+                .await,
+            Err(SessionFailure::Invalid)
+        ));
+    }
+
+    // A revocation transaction can start first but pause at a barrier while a
+    // later issuer wins the user lock. Revocation must sample its timestamp
+    // after that lock and include the newly committed session without violating
+    // revoked_at >= created_at.
+    let late_issue_replica = PostgresPersistence::connect_lazy(
+        runtime_options(&runtime_url),
+        RuntimePoolConfig::new(2).unwrap(),
+    )
+    .unwrap();
+    let late_issue_hash = [0xA1; 32];
+    let late_issue_id = SessionId::generate();
+    let issue_barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let (issue_committed, await_issue_commit) = tokio::sync::oneshot::channel();
+    let issuing = {
+        let barrier = Arc::clone(&issue_barrier);
+        let persistence = &late_issue_replica;
+        async move {
+            barrier.wait().await;
+            let result = persistence
+                .issue(SessionIssue {
+                    id: late_issue_id,
+                    user_id: first.user_id,
+                    verifier_hash: SessionVerifierHash::new(late_issue_hash),
+                    csrf_token: CsrfToken::new([0xA2; 32]),
+                })
+                .await;
+            let _ = issue_committed.send(());
+            result
+        }
+    };
+    let invalidating = {
+        let barrier = Arc::clone(&issue_barrier);
+        let persistence = &auth_persistence;
+        async move {
+            let mut transaction = persistence.test_pool().begin().await.unwrap();
+            let transaction_started_at: time::OffsetDateTime =
+                sqlx::query_scalar("SELECT transaction_timestamp()")
+                    .fetch_one(&mut *transaction)
+                    .await
+                    .unwrap();
+            sqlx::query("SELECT pg_sleep(0.01)")
+                .execute(&mut *transaction)
+                .await
+                .unwrap();
+            barrier.wait().await;
+            await_issue_commit.await.unwrap();
+            let count = revoke_all_for_user_in_transaction(
+                &mut transaction,
+                first.user_id,
+                linex_application::SessionRevocationReason::UserWide,
+            )
+            .await
+            .unwrap();
+            transaction.commit().await.unwrap();
+            (transaction_started_at, count)
+        }
+    };
+    let (issued, (early_start, revoked_count)) = tokio::join!(issuing, invalidating);
+    let issued = issued.unwrap();
+    assert!(revoked_count >= 1);
+    let (created_at, revoked_at): (time::OffsetDateTime, time::OffsetDateTime) =
+        sqlx::query_as("SELECT created_at, revoked_at FROM linex.sessions WHERE id = $1")
+            .bind(issued.id.as_uuid())
+            .fetch_one(&mut migration)
+            .await
+            .unwrap();
+    assert!(created_at > early_start);
+    assert!(revoked_at >= created_at);
+    assert!(matches!(
+        auth_persistence
+            .authenticate_and_renew(SessionVerifierHash::new(late_issue_hash))
+            .await,
+        Err(SessionFailure::Invalid)
+    ));
+    late_issue_replica.close().await;
+
+    // The same forced lock order applies to a logout transaction that starts
+    // before a later rotation. It follows the replacement and samples only
+    // after locking that newer row.
+    let late_rotation_replica = PostgresPersistence::connect_lazy(
+        runtime_options(&runtime_url),
+        RuntimePoolConfig::new(2).unwrap(),
+    )
+    .unwrap();
+    let early_logout_hash = [0xA3; 32];
+    let early_logout = auth_persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new(early_logout_hash),
+            csrf_token: CsrfToken::new([0xA4; 32]),
+        })
+        .await
+        .unwrap();
+    let late_replacement_id = SessionId::generate();
+    let late_replacement_hash = [0xA5; 32];
+    let rotation_barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let (rotation_committed, await_rotation_commit) = tokio::sync::oneshot::channel();
+    let rotating = {
+        let barrier = Arc::clone(&rotation_barrier);
+        let persistence = &late_rotation_replica;
+        async move {
+            barrier.wait().await;
+            let result = persistence
+                .rotate(SessionRotation {
+                    current_session_id: early_logout.id,
+                    replacement_session_id: late_replacement_id,
+                    replacement_verifier_hash: SessionVerifierHash::new(late_replacement_hash),
+                    replacement_csrf_token: CsrfToken::new([0xA6; 32]),
+                })
+                .await;
+            let _ = rotation_committed.send(());
+            result
+        }
+    };
+    let logging_out = {
+        let barrier = Arc::clone(&rotation_barrier);
+        let persistence = &auth_persistence;
+        async move {
+            let mut transaction = persistence.test_pool().begin().await.unwrap();
+            let transaction_started_at: time::OffsetDateTime =
+                sqlx::query_scalar("SELECT transaction_timestamp()")
+                    .fetch_one(&mut *transaction)
+                    .await
+                    .unwrap();
+            sqlx::query("SELECT pg_sleep(0.01)")
+                .execute(&mut *transaction)
+                .await
+                .unwrap();
+            barrier.wait().await;
+            await_rotation_commit.await.unwrap();
+            revoke_current_in_transaction(&mut transaction, early_logout.id)
+                .await
+                .unwrap();
+            transaction.commit().await.unwrap();
+            transaction_started_at
+        }
+    };
+    let (replacement, early_start) = tokio::join!(rotating, logging_out);
+    let replacement = replacement.unwrap();
+    let (created_at, revoked_at): (time::OffsetDateTime, time::OffsetDateTime) =
+        sqlx::query_as("SELECT created_at, revoked_at FROM linex.sessions WHERE id = $1")
+            .bind(replacement.id.as_uuid())
+            .fetch_one(&mut migration)
+            .await
+            .unwrap();
+    assert!(created_at > early_start);
+    assert!(revoked_at >= created_at);
+    assert!(matches!(
+        auth_persistence
+            .authenticate_and_renew(SessionVerifierHash::new(late_replacement_hash))
+            .await,
+        Err(SessionFailure::Invalid)
+    ));
+    late_rotation_replica.close().await;
+
+    // Authentication with the old credential may finish before rotation and
+    // body parsing may resume only after another issuance runs cleanup. The
+    // ancestor must remain so current logout can still revoke the replacement.
+    let retained_logout_hash = [0xA7; 32];
+    let retained_logout = auth_persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new(retained_logout_hash),
+            csrf_token: CsrfToken::new([0xA8; 32]),
+        })
+        .await
+        .unwrap();
+    let retained_replacement_hash = [0xA9; 32];
+    let retained_replacement_id = SessionId::generate();
+    auth_persistence
+        .rotate(SessionRotation {
+            current_session_id: retained_logout.id,
+            replacement_session_id: retained_replacement_id,
+            replacement_verifier_hash: SessionVerifierHash::new(retained_replacement_hash),
+            replacement_csrf_token: CsrfToken::new([0xAA; 32]),
+        })
+        .await
+        .unwrap();
+    auth_persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new([0xAB; 32]),
+            csrf_token: CsrfToken::new([0xAC; 32]),
+        })
+        .await
+        .unwrap();
+    let retained_ancestor_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM linex.sessions WHERE id = $1")
+            .bind(retained_logout.id.as_uuid())
+            .fetch_one(&mut migration)
+            .await
+            .unwrap();
+    assert_eq!(retained_ancestor_count, 1);
+    auth_persistence
+        .revoke_current(retained_logout.id)
+        .await
+        .unwrap();
+    assert!(matches!(
+        auth_persistence
+            .authenticate_and_renew(SessionVerifierHash::new(retained_replacement_hash))
+            .await,
+        Err(SessionFailure::Invalid)
+    ));
+
     assert!(
         sqlx::query("DELETE FROM linex.sessions WHERE verifier_hash = $1")
             .bind(session_hash.as_slice())
@@ -623,9 +1428,11 @@ async fn postgres_m2_1_contract() {
     let purge_plan = sqlx::query_scalar::<_, String>(
         "EXPLAIN (FORMAT TEXT) WITH expired AS (\
             SELECT id FROM linex.sessions \
-            WHERE revoked_at IS NOT NULL \
-                OR inactivity_expires_at <= transaction_timestamp() \
-                OR absolute_expires_at <= transaction_timestamp() \
+            WHERE absolute_expires_at <= transaction_timestamp() \
+                OR (revocation_reason IS DISTINCT FROM 'rotation' AND (\
+                    revoked_at IS NOT NULL \
+                    OR inactivity_expires_at <= transaction_timestamp()\
+                )) \
             ORDER BY LEAST(inactivity_expires_at, absolute_expires_at), id \
             LIMIT 1000 FOR UPDATE SKIP LOCKED\
          ) DELETE FROM linex.sessions session USING expired \
@@ -649,9 +1456,19 @@ async fn postgres_m2_1_contract() {
     .execute(&mut migration)
     .await
     .unwrap();
-    assert!(auth_persistence.authenticate(session_hash).await.is_err());
+    assert!(
+        auth_persistence
+            .authenticate_and_renew(SessionVerifierHash::new(session_hash))
+            .await
+            .is_err()
+    );
     auth_persistence
-        .issue(SessionId::generate(), first.user_id, [0x67; 32], None)
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new([0x67; 32]),
+            csrf_token: CsrfToken::new([0x68; 32]),
+        })
         .await
         .unwrap();
     let expired_session_count: i64 =
@@ -987,11 +1804,11 @@ async fn postgres_m2_1_contract() {
 
     // Exact history failures all remain not-ready and are never repaired.
     for mutation in [
-        "DELETE FROM linex._sqlx_migrations WHERE version = 3",
-        "UPDATE linex._sqlx_migrations SET success = false WHERE version = 3",
+        "DELETE FROM linex._sqlx_migrations WHERE version = 5",
+        "UPDATE linex._sqlx_migrations SET success = false WHERE version = 5",
         "UPDATE linex._sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
         "DELETE FROM linex._sqlx_migrations WHERE version = 1",
-        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (4, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
+        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (6, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
     ] {
         reset_schema(&migration_url).await;
         migrate(&runtime_url, &migration_url).await;
@@ -1077,7 +1894,7 @@ async fn postgres_m2_1_contract() {
             .fetch_all(&mut connection)
             .await
             .unwrap();
-    assert_eq!(applied_versions, [1, 2, 3]);
+    assert_eq!(applied_versions, [1, 2, 3, 4, 5]);
 
     // A deliberately slow SQLx migration proves advisory-lock serialization.
     connection

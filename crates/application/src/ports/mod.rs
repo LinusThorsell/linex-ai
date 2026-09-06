@@ -5,6 +5,7 @@ mod identity;
 
 pub use clock::{Clock, SystemClock};
 pub use identity::{
-    BoxFuture, ExternalIdentityProvider, IdentityRepository, OAuthAttemptStore,
-    OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter, SecureRandom, SessionStore,
+    BoxFuture, CurrentSessionInvalidator, ExternalIdentityProvider, IdentityRepository,
+    OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter,
+    SecureRandom, SessionAuthenticator, SessionIssuer, SessionRotator, UserSessionInvalidator,
 };

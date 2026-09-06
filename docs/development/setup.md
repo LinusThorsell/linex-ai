@@ -1,6 +1,6 @@
 # Development setup
 
-M1.5 completes the foundation milestone with a hardened local Compose stack and fork-safe CI around PostgreSQL persistence, explicit migration, fail-closed RLS, readiness, and generated API contracts. M2.1 adds GitHub OAuth identity, a deliberately minimal final-format server-side session, login/no-access UI, a behavioral provider fake, and a pinned browser test. Production S3 access, the full session lifecycle, business repositories, workers, and later product UI remain in their owning packages.
+M1.5 completes the foundation milestone with a hardened local Compose stack and fork-safe CI around PostgreSQL persistence, explicit migration, fail-closed RLS, readiness, and generated API contracts. M2.1 adds GitHub OAuth identity and the final opaque session format. M2.2 completes its server-side renewal, rotation/invalidation, synchronizer-CSRF, logout UI, and browser-header lifecycle. Production S3 access, tenant membership/authorization, business repositories, workers, and later product UI remain in their owning packages.
 
 ## Supported hosts
 
@@ -47,7 +47,7 @@ make test
 | `make reset-local`           | After an exact interactive or environment confirmation, remove only `linex-dev` resources/data and generated local credentials.       |
 | `make compose-smoke`         | Run the isolated migration, health, HMR, private S3, fake, proxy, OAuth availability, lifecycle, leak, and cleanup contract.          |
 | `make compose-smoke-failure` | Inject a bounded canary-file failure and prove safe diagnostics plus exact cleanup.                                                   |
-| `make test-e2e`              | Run the real cross-origin fake GitHub OAuth browser path, session completion, no-access UI, and accessibility checks.                 |
+| `make test-e2e`              | Run the real cross-origin OAuth/session/logout path, memory/multi-tab checks, keyboard flow, and accessibility checks.                |
 | `make check-license`         | Verify PolyForm text/notices and all resolved Cargo and pnpm dependency licenses and provenance.                                      |
 | `make check-secrets`         | Scan Git history and the working tree with digest-pinned Gitleaks.                                                                    |
 | `make test`                  | Run every meaningful verification above, including PostgreSQL integration, Compose/E2E, policy, scans, and generation drift.          |
@@ -103,7 +103,9 @@ make migrate
 
 The URL files are examples of deployment-owned secret paths and are not repository files. See [PostgreSQL operations](../operations/postgresql.md) for the exact prerequisite role model and rollout order.
 
-See [the API contract guide](api-contract.md) for health, errors, correlation, and generation.
+See [the API contract guide](api-contract.md) for health, errors, correlation,
+and generation, and [browser sessions and request security](browser-security.md)
+for authenticated route composition, CSRF, cookies, failures, and headers.
 
 ## Troubleshooting
 
