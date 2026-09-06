@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const makefile = readFileSync(`${root}/Makefile`, 'utf8');
+const managerUiPackage = JSON.parse(readFileSync(`${root}/manager-ui/package.json`, 'utf8'));
 const required = [
   'dev',
   'stop',
@@ -38,6 +39,9 @@ if (!/^test-integration:\n\tnode tests\/integration\/postgres\.mjs$/m.test(makef
 }
 if (!/^migrate:\n\tcargo run --locked -p linex-manager -- migrate$/m.test(makefile)) {
   throw new Error('migrate must invoke the explicit Manager migration command');
+}
+if (managerUiPackage.scripts?.['test:e2e'] !== 'svelte-kit sync && playwright test') {
+  throw new Error('test:e2e must generate fresh SvelteKit metadata before Playwright');
 }
 for (const [target, script] of [
   ['dev', 'node tooling/local-stack.mjs dev'],

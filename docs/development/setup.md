@@ -47,7 +47,7 @@ make test
 | `make reset-local`           | After an exact interactive or environment confirmation, remove only `linex-dev` resources/data and generated local credentials.       |
 | `make compose-smoke`         | Run the isolated migration, health, HMR, private S3, fake, proxy, OAuth availability, lifecycle, leak, and cleanup contract.          |
 | `make compose-smoke-failure` | Inject a bounded canary-file failure and prove safe diagnostics plus exact cleanup.                                                   |
-| `make test-e2e`              | Run the real cross-origin OAuth/session/logout path, memory/multi-tab checks, keyboard flow, and accessibility checks.                |
+| `make test-e2e`              | Generate fresh SvelteKit metadata, then run the real cross-origin OAuth/session/logout, keyboard, and accessibility checks.           |
 | `make check-license`         | Verify PolyForm text/notices and all resolved Cargo and pnpm dependency licenses and provenance.                                      |
 | `make check-secrets`         | Scan Git history and the working tree with digest-pinned Gitleaks.                                                                    |
 | `make test`                  | Run every meaningful verification above, including PostgreSQL integration, Compose/E2E, policy, scans, and generation drift.          |
