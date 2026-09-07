@@ -38,6 +38,25 @@ export function safeApiFailure(value: unknown): SafeApiFailure {
     oauth_scope_invalid: 'GitHub did not grant the exact permissions Linex requires.',
     rate_limited: 'There have been too many sign-in attempts. Please wait and try again.',
     csrf_validation_failed: 'The secure browser check failed. Please try again.',
+    account_suspended: 'This Linex account is suspended. Contact a platform administrator.',
+    organization_suspended:
+      'This organization is suspended. A platform administrator can reactivate it.',
+    eligible_account_not_found:
+      'No eligible existing Linex account was found for that exact verified email.',
+    membership_exists: 'That account is already a member of this organization.',
+    final_owner_required: 'An organization must retain at least one Owner.',
+    administrator_lockout_prevented:
+      'That change would leave Linex without a usable configured platform administrator.',
+    revision_conflict: 'This record changed since it was loaded. Refresh and try again.',
+    precondition_required: 'Refresh this record before changing it.',
+    idempotency_key_required: 'The safe retry key is missing. Please try again.',
+    idempotency_key_reused:
+      'This safe retry key was already used for a different request. Please try again.',
+    invalid_transition: 'That state transition is no longer valid. Refresh and try again.',
+    forbidden: 'You do not have permission to perform this action.',
+    not_found: 'The requested resource is unavailable.',
+    validation_failed: 'Check the submitted values and try again.',
+    invalid_request: 'The request could not be processed. Refresh and try again.',
     service_unavailable: 'Linex is temporarily unavailable. Your session has not been discarded.',
   };
   return { code, message: messages[code] ?? fallback.message, requestId };

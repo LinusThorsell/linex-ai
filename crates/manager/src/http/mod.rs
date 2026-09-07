@@ -3,8 +3,10 @@
 pub mod auth;
 pub mod browser_security;
 pub mod browser_session;
+pub mod conditional;
 pub mod error;
 pub mod health;
+pub mod organizations;
 pub mod request_context;
 
 use std::sync::Arc;
@@ -63,6 +65,10 @@ pub fn router_with_auth(
 /// Panics only if the already-validated UI origin cannot be represented as an
 /// HTTP header value, which indicates an internal configuration invariant was
 /// violated.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one visible composition root keeps every public/authenticated route under its exact middleware boundary"
+)]
 pub fn router_with_auth_and_security(
     database_probe: Arc<dyn ReadinessProbe>,
     proxy_policy: ProxyPolicy,
@@ -103,10 +109,15 @@ pub fn router_with_auth_and_security(
                 ORIGIN,
                 browser_security::CSRF_HEADER.clone(),
                 axum::http::HeaderName::from_static("x-linex-auth-completion"),
+                axum::http::header::IF_MATCH,
+                conditional::IDEMPOTENCY_KEY.clone(),
+                conditional::ADMIN_REASON.clone(),
             ])
             .expose_headers([
                 axum::http::header::RETRY_AFTER,
                 axum::http::HeaderName::from_static("x-request-id"),
+                axum::http::header::ETAG,
+                axum::http::header::LOCATION,
             ])
             .max_age(std::time::Duration::from_secs(600));
         let public_auth_router = Router::new()
@@ -128,6 +139,78 @@ pub fn router_with_auth_and_security(
                 post(auth::logout).fallback(method_not_allowed),
             )
             .layer(DefaultBodyLimit::max(1024));
+        let organization_router = Router::new()
+            .route(
+                "/me/organizations",
+                get(organizations::list_current_organizations).fallback(method_not_allowed),
+            )
+            .route(
+                "/organizations/{organization_id}",
+                get(organizations::get_organization)
+                    .patch(organizations::rename_organization)
+                    .fallback(method_not_allowed),
+            )
+            .route(
+                "/organizations/{organization_id}/members",
+                get(organizations::list_members)
+                    .post(organizations::add_member)
+                    .fallback(method_not_allowed),
+            )
+            .route(
+                "/organizations/{organization_id}/members/{membership_id}",
+                axum::routing::patch(organizations::change_member)
+                    .delete(organizations::remove_member)
+                    .fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/configuration",
+                get(organizations::admin_configuration).fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/organizations",
+                get(organizations::list_admin_organizations)
+                    .post(organizations::create_organization)
+                    .fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/organizations/{organization_id}",
+                get(organizations::get_admin_organization)
+                    .patch(organizations::rename_admin_organization)
+                    .fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/organizations/{organization_id}/suspend",
+                post(organizations::suspend_organization).fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/organizations/{organization_id}/reactivate",
+                post(organizations::reactivate_organization).fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/organizations/{organization_id}/members",
+                get(organizations::list_admin_members)
+                    .post(organizations::add_admin_member)
+                    .fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/organizations/{organization_id}/members/{membership_id}",
+                axum::routing::patch(organizations::change_admin_member)
+                    .delete(organizations::remove_admin_member)
+                    .fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/users/{user_id}",
+                get(organizations::get_admin_user).fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/users/{user_id}/suspend",
+                post(organizations::suspend_user).fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/users/{user_id}/reactivate",
+                post(organizations::reactivate_user).fallback(method_not_allowed),
+            )
+            .layer(DefaultBodyLimit::max(4 * 1024));
         let authenticated_router = Router::new()
             .route("/me", get(auth::me).fallback(method_not_allowed))
             .route(
@@ -135,6 +218,7 @@ pub fn router_with_auth_and_security(
                 get(auth::csrf_token).fallback(method_not_allowed),
             )
             .merge(logout_router)
+            .merge(organization_router)
             .route_layer(middleware::from_fn_with_state(
                 auth_state.clone(),
                 browser_session::middleware,
@@ -157,6 +241,8 @@ pub fn router_with_auth_and_security(
             AUTHORIZATION,
             COOKIE,
             browser_security::CSRF_HEADER.clone(),
+            conditional::IDEMPOTENCY_KEY.clone(),
+            conditional::ADMIN_REASON.clone(),
         ]))
         .layer(middleware::from_fn_with_state(
             request_context_state,

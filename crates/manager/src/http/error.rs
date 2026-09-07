@@ -39,6 +39,7 @@ pub enum ErrorCodeDto {
     OAuthProviderDenied,
     #[serde(rename = "oauth_email_verification_required")]
     OAuthEmailVerificationRequired,
+    AccountSuspended,
     #[serde(rename = "oauth_scope_invalid")]
     OAuthScopeInvalid,
     #[serde(rename = "oauth_provider_unavailable")]
@@ -47,6 +48,14 @@ pub enum ErrorCodeDto {
     MethodNotAllowed,
     ServiceUnavailable,
     InternalError,
+    OrganizationSuspended,
+    EligibleAccountNotFound,
+    MembershipExists,
+    FinalOwnerRequired,
+    AdministratorLockoutPrevented,
+    PreconditionRequired,
+    IdempotencyKeyRequired,
+    IdempotencyKeyReused,
 }
 
 impl From<ErrorCode> for ErrorCodeDto {
@@ -74,12 +83,21 @@ impl From<ErrorCode> for ErrorCodeDto {
             ErrorCode::OAuthFlowInvalid => Self::OAuthFlowInvalid,
             ErrorCode::OAuthProviderDenied => Self::OAuthProviderDenied,
             ErrorCode::OAuthEmailVerificationRequired => Self::OAuthEmailVerificationRequired,
+            ErrorCode::AccountSuspended => Self::AccountSuspended,
             ErrorCode::OAuthScopeInvalid => Self::OAuthScopeInvalid,
             ErrorCode::OAuthProviderUnavailable => Self::OAuthProviderUnavailable,
             ErrorCode::RateLimited => Self::RateLimited,
             ErrorCode::MethodNotAllowed => Self::MethodNotAllowed,
             ErrorCode::ServiceUnavailable => Self::ServiceUnavailable,
             ErrorCode::InternalError => Self::InternalError,
+            ErrorCode::OrganizationSuspended => Self::OrganizationSuspended,
+            ErrorCode::EligibleAccountNotFound => Self::EligibleAccountNotFound,
+            ErrorCode::MembershipExists => Self::MembershipExists,
+            ErrorCode::FinalOwnerRequired => Self::FinalOwnerRequired,
+            ErrorCode::AdministratorLockoutPrevented => Self::AdministratorLockoutPrevented,
+            ErrorCode::PreconditionRequired => Self::PreconditionRequired,
+            ErrorCode::IdempotencyKeyRequired => Self::IdempotencyKeyRequired,
+            ErrorCode::IdempotencyKeyReused => Self::IdempotencyKeyReused,
         }
     }
 }
@@ -131,7 +149,9 @@ impl ApiError {
     #[must_use]
     pub const fn status(&self) -> StatusCode {
         match self.public.code() {
-            ErrorCode::InvalidRequest | ErrorCode::OAuthFlowInvalid => StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequest
+            | ErrorCode::OAuthFlowInvalid
+            | ErrorCode::IdempotencyKeyRequired => StatusCode::BAD_REQUEST,
             ErrorCode::AuthenticationRequired | ErrorCode::OAuthProviderDenied => {
                 StatusCode::UNAUTHORIZED
             }
@@ -139,11 +159,19 @@ impl ApiError {
             | ErrorCode::CsrfValidationFailed
             | ErrorCode::TenantContextRequired
             | ErrorCode::OAuthEmailVerificationRequired
-            | ErrorCode::OAuthScopeInvalid => StatusCode::FORBIDDEN,
-            ErrorCode::NotFound => StatusCode::NOT_FOUND,
+            | ErrorCode::AccountSuspended
+            | ErrorCode::OAuthScopeInvalid
+            | ErrorCode::OrganizationSuspended => StatusCode::FORBIDDEN,
+            ErrorCode::NotFound | ErrorCode::EligibleAccountNotFound => StatusCode::NOT_FOUND,
             ErrorCode::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             ErrorCode::RevisionConflict => StatusCode::PRECONDITION_FAILED,
-            ErrorCode::InvalidTransition | ErrorCode::ProjectNotReady => StatusCode::CONFLICT,
+            ErrorCode::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
+            ErrorCode::InvalidTransition
+            | ErrorCode::ProjectNotReady
+            | ErrorCode::MembershipExists
+            | ErrorCode::FinalOwnerRequired
+            | ErrorCode::AdministratorLockoutPrevented
+            | ErrorCode::IdempotencyKeyReused => StatusCode::CONFLICT,
             ErrorCode::ProviderPermissionMissing
             | ErrorCode::ValidationFailed
             | ErrorCode::PolicyViolation => StatusCode::UNPROCESSABLE_ENTITY,

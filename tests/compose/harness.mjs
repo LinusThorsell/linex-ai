@@ -726,7 +726,11 @@ async function main() {
   await waitFor(`http://127.0.0.1:${proxyPort}/api/rawdata`, 404);
 
   const marker = '01991e31-6b31-7000-8000-000000000161';
-  postgres(`INSERT INTO linex.organizations(id, created_at) VALUES ('${marker}', now());\n`);
+  const markerUser = '01991e31-6b31-7000-8000-000000000162';
+  postgres(
+    `INSERT INTO linex.users(id, created_at, lifecycle_state, revision, updated_at) VALUES ('${markerUser}', now(), 'active', 1, now());\n` +
+      `INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id) VALUES ('${marker}', now(), 'Persistence marker', 'active', 1, now(), '${markerUser}');\n`,
+  );
   compose(['--profile', 'proxy', 'stop', '--timeout', '15']);
   const stoppedPostgres = inspectService('postgres');
   assert(stoppedPostgres.State.ExitCode === 0, 'PostgreSQL did not stop cleanly');
@@ -748,6 +752,7 @@ async function main() {
     'PostgreSQL restart required crash recovery after normal stop',
   );
   postgres(`DELETE FROM linex.organizations WHERE id = '${marker}';\n`);
+  postgres(`DELETE FROM linex.users WHERE id = '${markerUser}';\n`);
   compose(['run', '--rm', '--no-deps', 'object-store-init']);
 
   if (process.env.LINEX_SMOKE_INJECT_FAILURE === 'canary-file') {
@@ -765,7 +770,7 @@ async function main() {
   assertNoCanary(logs, 'Compose logs');
   assertNoCanariesOutsideSecrets(workspace);
   console.log(
-    `Compose smoke passed for ${project}: migration v5, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
+    `Compose smoke passed for ${project}: migration v6, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
   );
 }
 

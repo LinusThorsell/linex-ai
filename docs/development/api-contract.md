@@ -1,6 +1,6 @@
 # Manager API contract shell
 
-ADR-0004 defines the public compatibility and generation policy. M1.3 established `/api/v1` and the operational health endpoints. M2.1 adds GitHub OAuth initiation/completion and a read-only authenticated identity projection. M2.2 adds CSRF-token acquisition and committed current-session logout under ADR-0010.
+ADR-0004 defines the public compatibility and generation policy. M1.3 established `/api/v1` and the operational health endpoints. M2.1 adds GitHub OAuth initiation/completion and a read-only authenticated identity projection. M2.2 adds CSRF-token acquisition and committed current-session logout under ADR-0010. M2.3 adds organization, membership, suspension, and audited platform-administration contracts under ADR-0012.
 
 ## Health endpoints
 
@@ -56,10 +56,12 @@ short-lived OAuth state and PKCE challenge; no code, state, token, provider
 error, email, or other PII enters a Linex redirect or completion DTO.
 
 The self projection contains `id`, mutable `github_login`/`display_name`,
-`verified_email_status`, `invitation_eligible`, `organization_access:"none"`,
+`verified_email_status`, `invitation_eligible`, `organization_access`,
 and `platform_administrator`. The final field is derived only from the
 configured numeric GitHub-ID allowlist. It is informational in M2.1 and grants
-no platform-admin API path.
+no authority by itself; M2.3 admin handlers independently re-establish numeric
+allowlist authority. `organization_access` is `available` when at least one
+membership exists, including a suspended organization, and otherwise `none`.
 
 OAuth failures use only the stable codes `oauth_flow_invalid` (400),
 `oauth_provider_denied` (401), `oauth_email_verification_required` (403), `oauth_scope_invalid` (403),
@@ -79,6 +81,93 @@ Origin/CSRF is 403. Persistence failure before commit is 503 and leaves the
 cookie untouched. See [browser sessions and request security](browser-security.md)
 for the full route, cookie, and header matrices.
 
+## Organizations, memberships, and platform administration
+
+All routes below are under the M2.2 authenticated-browser boundary. Unsafe
+methods therefore require exact UI `Origin`, JSON content type, the current
+session's `X-CSRF-Token`, and valid Fetch Metadata when supplied. A client
+cannot opt out per route.
+
+| Route                                                                                | Authorization                                             | Success                                            |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------- | -------------------------------------------------- |
+| `GET /api/v1/me/organizations`                                                       | current active user                                       | 200 current-user page                              |
+| `GET /api/v1/organizations/{organization_id}`                                        | active organization member                                | 200 organization + `ETag`                          |
+| `PATCH /api/v1/organizations/{organization_id}`                                      | Owner                                                     | 200 organization + `ETag`                          |
+| `GET /api/v1/organizations/{organization_id}/members`                                | active organization member                                | 200 member page                                    |
+| `POST /api/v1/organizations/{organization_id}/members`                               | Owner                                                     | 201 member + `Location` + `ETag`                   |
+| `PATCH /api/v1/organizations/{organization_id}/members/{membership_id}`              | Owner                                                     | 200 member + `ETag`                                |
+| `DELETE /api/v1/organizations/{organization_id}/members/{membership_id}`             | Owner                                                     | 204                                                |
+| `GET /api/v1/admin/configuration`                                                    | configured platform administrator                         | 200 fingerprint and count                          |
+| `GET /api/v1/admin/organizations`                                                    | configured platform administrator                         | 200 organization page                              |
+| `POST /api/v1/admin/organizations`                                                   | configured platform administrator                         | 201 organization/first Owner + `Location` + `ETag` |
+| `GET/PATCH /api/v1/admin/organizations/{organization_id}`                            | reason-bearing organization-scoped platform administrator | 200 organization + `ETag`                          |
+| `POST /api/v1/admin/organizations/{organization_id}/suspend`                         | reason-bearing organization-scoped platform administrator | 200 organization + `ETag`                          |
+| `POST /api/v1/admin/organizations/{organization_id}/reactivate`                      | reason-bearing organization-scoped platform administrator | 200 organization + `ETag`                          |
+| `GET/POST /api/v1/admin/organizations/{organization_id}/members`                     | reason-bearing organization-scoped platform administrator | 200 page / 201 member                              |
+| `PATCH/DELETE /api/v1/admin/organizations/{organization_id}/members/{membership_id}` | reason-bearing organization-scoped platform administrator | 200 member / 204                                   |
+| `GET /api/v1/admin/users/{user_id}`                                                  | reason-bearing global platform administrator              | 200 user + `ETag`                                  |
+| `POST /api/v1/admin/users/{user_id}/suspend`                                         | reason-bearing global platform administrator              | 200 user + `ETag`                                  |
+| `POST /api/v1/admin/users/{user_id}/reactivate`                                      | reason-bearing global platform administrator              | 200 user + `ETag`                                  |
+
+Organization responses expose UUIDv7 ID, display name, `active`/`suspended`
+state, numeric revision, and UTC lifecycle timestamps. Current-user rows add
+the caller's membership ID, `owner`/`member` role, membership revision, and
+membership creation time. Ordinary member rows expose membership ID, GitHub
+login, optional display name, role, revision, creation time, and an authorized
+suspended-user indicator; only admin rows additionally expose internal user
+ID. Neither projection contains a verified email. User admin detail exposes
+only ID, GitHub metadata, lifecycle, revision, and lifecycle timestamps.
+
+Organization creation accepts `{display_name, first_owner_email}` and creates
+the organization and first Owner atomically. Membership creation accepts one
+complete `{email, role}`. Names are trimmed, NFC normalized, free of controls,
+and 1–120 UTF-8 bytes. Email is at most 320 bytes and is normalized with the
+same Unicode case-fold, NFC, and strict IDNA rules as the current GitHub
+snapshot. No partial lookup, candidate response, suggestion, directory,
+invitation, authentication, merge, or relink exists. Zero, multiple,
+unverified, and suspended matches all return 404
+`eligible_account_not_found`; an existing visible membership returns 409
+`membership_exists`.
+
+Organization and membership creation require exactly one `Idempotency-Key` of
+16–128 ASCII alphanumeric/`.`/`_`/`~`/`-` characters. Scope is authenticated
+actor + operation, plus organization for membership operations. The stored key
+is a SHA-256 digest and the privacy-preserving request fingerprint is HMAC-SHA-256;
+the exact email and key are not persisted. An identical replay within 24 hours
+returns the original status/body/ETag/Location. Changed input with the same key
+returns 409 `idempotency_key_reused`; a missing key is 400
+`idempotency_key_required`.
+
+Every returned mutable resource has a strong `ETag: "rev-N"`. PATCH, DELETE,
+suspend, and reactivate require exactly one matching `If-Match: "rev-N"`.
+Missing is 428 `precondition_required`; malformed input is 400
+`invalid_request`; stale input is 412 `revision_conflict`. Explicit transition
+endpoints use an empty JSON object and return 409 `invalid_transition` for a
+no-op/wrong transition. Final-Owner and administrator lockout protection return
+409 `final_owner_required` and `administrator_lockout_prevented`.
+
+Admin detail, member, organization transition, and user routes require exactly
+one trimmed, control-free `X-Linex-Admin-Reason` of 1–500 UTF-8 bytes. Global
+organization/configuration list and creation calls are inherently global and
+do not accept arbitrary reason text. Every cross-tenant admin read commits its
+required append-only audit event before returning protected data. Membership
+and admin mutations commit their audit event with the state change; audit
+failure fails the operation closed. Audit metadata never contains email,
+browser/OAuth/session/CSRF/idempotency credentials, source, or request bodies.
+
+Lists accept `limit` 1–100 (default 25) and an opaque canonical base64url v1
+cursor bound to route scope or organization. Ordering is ascending
+`(created_at, UUID)`. Invalid, oversized (>512 characters), noncanonical,
+wrong-version, or cross-scope cursors return 400 `invalid_request`, and every
+page independently repeats authorization/audit where applicable.
+
+Malformed/guessed organization, membership, and user IDs return the same 404
+`not_found` as an inaccessible target. A known suspended organization returns
+403 `organization_suspended` only to its own member; guesses remain
+non-enumerating. Missing/invalid session is 401; non-Owner/non-admin authority
+is 403; CSRF is 403; bounded validation is 422; persistence failure is 503.
+Every response retains the same safe request-ID contract.
+
 ## Public errors and request correlation
 
 Public HTTP errors contain exactly one nested object:
@@ -95,7 +184,7 @@ Public HTTP errors contain exactly one nested object:
 
 The request ID in the body matches `X-Request-ID`. Caller-supplied request IDs are removed and never become authoritative. Internal diagnostic sources, stack traces, secret values, raw input, and provider payloads cannot be mapped into this DTO.
 
-Compatible v1 changes may add operations, error codes, or optional response fields. Renames, removals, semantic/type changes, newly required response fields, and repurposed error codes require a new API version and a superseding ADR. M4.6 owns opaque signed/server-validated cursor encoding under ADR-0004; M1.3 implements no cursors, SSE, idempotency keys, or revision APIs.
+Compatible v1 changes may add operations, error codes, or optional response fields. Renames, removals, semantic/type changes, newly required response fields, and repurposed error codes require a new API version and a superseding ADR. M2.3 cursors are opaque, versioned, canonical, and scope-bound; M4.6 owns the stronger signed/server-validated cursor design for broader business collections and SSE. M2.3 introduces no SSE.
 
 ## Structured request tracing
 

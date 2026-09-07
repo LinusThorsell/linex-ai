@@ -2,6 +2,7 @@
 
 mod clock;
 mod identity;
+mod tenancy;
 
 pub use clock::{Clock, SystemClock};
 pub use identity::{
@@ -9,3 +10,4 @@ pub use identity::{
     OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter,
     SecureRandom, SessionAuthenticator, SessionIssuer, SessionRotator, UserSessionInvalidator,
 };
+pub use tenancy::TenancyRepository;

@@ -1,6 +1,10 @@
 //! Transaction-local installation of already-authorized application contexts.
 
-use linex_application::{PlatformAdminContext, PlatformScope, TenantContext};
+use linex_application::{
+    AuthenticatedUserContext, OrganizationMemberContext, PlatformAdminContext, PlatformScope,
+    TenantContext,
+};
+use linex_domain::UserId;
 use linex_domain::{Actor, SystemActor};
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -24,6 +28,17 @@ struct ContextValues {
 }
 
 impl ContextValues {
+    fn user_self(context: AuthenticatedUserContext) -> Self {
+        Self {
+            mode: "user_self",
+            organization_id: String::new(),
+            user_id: context.user_id().to_string(),
+            system_actor: "",
+            platform_admin_id: String::new(),
+            correlation_id: context.correlation_id().to_string(),
+        }
+    }
+
     fn tenant(context: TenantContext) -> Self {
         let (user_id, system_actor) = match context.actor() {
             Actor::User(user_id) => (user_id.to_string(), ""),
@@ -78,6 +93,24 @@ async fn begin_with_context(
     Ok(transaction)
 }
 
+async fn require_active_user(
+    transaction: &mut Transaction<'_, Postgres>,
+    user_id: UserId,
+) -> Result<(), PersistenceError> {
+    let active = sqlx::query_scalar::<_, bool>(
+        "SELECT lifecycle_state = 'active' FROM linex.users WHERE id = $1 FOR SHARE",
+    )
+    .bind(user_id.as_uuid())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?
+    .unwrap_or(false);
+    if !active {
+        return Err(PersistenceError::new(PersistenceErrorKind::InvalidSession));
+    }
+    Ok(())
+}
+
 /// Adapter-internal tenant transaction entry point. Repository modules may use
 /// the returned transaction only after this function has installed context.
 #[allow(dead_code, reason = "M2.5 repository methods will consume this seam")]
@@ -86,6 +119,25 @@ pub(crate) async fn begin_tenant(
     context: TenantContext,
 ) -> Result<Transaction<'_, Postgres>, PersistenceError> {
     begin_with_context(pool, ContextValues::tenant(context)).await
+}
+
+pub(crate) async fn begin_user_self(
+    pool: &PgPool,
+    context: AuthenticatedUserContext,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let mut transaction = begin_with_context(pool, ContextValues::user_self(context)).await?;
+    require_active_user(&mut transaction, context.user_id()).await?;
+    Ok(transaction)
+}
+
+pub(crate) async fn begin_member(
+    pool: &PgPool,
+    context: OrganizationMemberContext,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let mut transaction =
+        begin_with_context(pool, ContextValues::tenant(context.tenant_context())).await?;
+    require_active_user(&mut transaction, context.user_id()).await?;
+    Ok(transaction)
 }
 
 /// Adapter-internal platform transaction entry point with an explicit typed scope.
@@ -97,7 +149,9 @@ pub(crate) async fn begin_platform(
     pool: &PgPool,
     context: PlatformAdminContext,
 ) -> Result<Transaction<'_, Postgres>, PersistenceError> {
-    begin_with_context(pool, ContextValues::platform(context)).await
+    let mut transaction = begin_with_context(pool, ContextValues::platform(context)).await?;
+    require_active_user(&mut transaction, context.administrator_id()).await?;
+    Ok(transaction)
 }
 
 #[cfg(test)]

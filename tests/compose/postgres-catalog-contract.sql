@@ -36,9 +36,9 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE NOT success)
   INTO migration_count, dirty_count
   FROM linex._sqlx_migrations;
-  IF migration_count <> 5 OR dirty_count <> 0
-     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 5 THEN
-    RAISE EXCEPTION 'schema history is not clean at exact version 5';
+  IF migration_count <> 6 OR dirty_count <> 0
+     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 6 THEN
+    RAISE EXCEPTION 'schema history is not clean at exact version 6';
   END IF;
 
   IF (SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_catalog.pg_namespace WHERE nspname = 'linex')
@@ -53,13 +53,16 @@ BEGIN
     RAISE EXCEPTION 'migration role does not own every Linex schema object';
   END IF;
 
-  IF NOT EXISTS (
-    SELECT FROM pg_catalog.pg_class relation
+  IF (SELECT count(*) FROM pg_catalog.pg_class relation
     JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation.relnamespace
-    WHERE namespace.nspname = 'linex' AND relation.relname = 'organizations'
+    WHERE namespace.nspname = 'linex'
+      AND relation.relname IN (
+        'organizations', 'organization_memberships', 'audit_events',
+        'platform_idempotency_records', 'organization_idempotency_records'
+      )
       AND relation.relrowsecurity AND relation.relforcerowsecurity
-  ) THEN
-    RAISE EXCEPTION 'organizations RLS is not enabled and forced';
+  ) <> 5 THEN
+    RAISE EXCEPTION 'M2.3 tenant/audit/idempotency RLS is not enabled and forced';
   END IF;
 END
 $contract$;

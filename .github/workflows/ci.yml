@@ -102,7 +102,7 @@ jobs:
       - run: nix-shell --run 'make compose-smoke-failure'
 
   browser-e2e:
-    name: Browser OAuth E2E
+    name: Browser identity and tenancy E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

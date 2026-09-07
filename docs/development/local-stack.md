@@ -1,6 +1,6 @@
 # Local Compose stack
 
-M1.5 provides the one-command development stack, M2.1 adds a behavioral GitHub OAuth identity flow, and M2.2 adds the complete browser-session/logout/CSRF path. From the repository root inside `nix-shell`, run:
+M1.5 provides the one-command development stack, M2.1 adds a behavioral GitHub OAuth identity flow, M2.2 adds the complete browser-session/logout/CSRF path, and M2.3 adds organization administration against the same database and browser boundary. From the repository root inside `nix-shell`, run:
 
 ```console
 make dev
@@ -58,13 +58,20 @@ The stack reuses the ADR-0006 PostgreSQL 18.6 tag and digest. Its local-only boo
 - `linex_runtime`: fixed `NOLOGIN INHERIT` capability role;
 - `linex_local_manager`: constrained `LOGIN INHERIT`, with only non-settable/non-admin membership in `linex_runtime`.
 
-`postgres-bootstrap` proves the role attributes and grants before `manager-migrate` starts. The migrator alone mounts both `database_runtime_url` and `database_migration_url`; it applies and verifies schema version 5. The Manager mounts only `database_runtime_url`, performs the normal readiness contract, and never owns, creates, migrates, repairs, or bypasses RLS. Plain PostgreSQL traffic is accepted only on the Compose-internal development network. Production still requires `sslmode=verify-full`, operator-owned role provisioning, and the rollout in [PostgreSQL operations](../operations/postgresql.md); the disposable integration suite continues to prove both runtime and migration TLS contracts.
+`postgres-bootstrap` proves the role attributes and grants before `manager-migrate` starts. The migrator alone mounts both `database_runtime_url` and `database_migration_url`; it applies and verifies schema version 6. The Manager mounts only `database_runtime_url`, performs the normal readiness contract, and never owns, creates, migrates, repairs, or bypasses RLS. Plain PostgreSQL traffic is accepted only on the Compose-internal development network. Production still requires `sslmode=verify-full`, operator-owned role provisioning, and the rollout in [PostgreSQL operations](../operations/postgresql.md); the disposable integration suite continues to prove both runtime and migration TLS contracts.
+
+The behavioral fake returns GitHub numeric ID `4242424242`, which is the only
+local configured platform administrator, and the verified email
+`local.user@example.invalid`. Sign in, follow the no-access administration
+link, and create an organization with that exact email as first Owner. The
+allowlist is fixed in checked-in local Compose configuration and is not a
+database bootstrap value.
 
 ## Hot reload and UI HMR
 
 The Manager development image contains the exact Rust toolchain and digest/checksum-pinned Watchexec 2.5.1. Image build fetches the locked Cargo graph; normal container startup performs no installation or dependency resolution. Watchexec watches workspace manifests, Rust crates, and migrations, then restarts only `cargo run --offline --locked -p linex-manager -- serve`. A shared target volume retains compilation output.
 
-The UI image installs the frozen pnpm lockfile during image build and seeds named `node_modules` volumes at first start. Normal startup runs the existing workspace's Vite server directly; it does not run `pnpm install`. Source remains read-only while named volumes provide `node_modules` and `.svelte-kit`. The smoke suite verifies the development CSP/header policy, opens Vite's origin- and token-protected WebSocket transport, changes only a temporary checkout's `app.html`, and requires an HMR frame.
+The UI image installs the frozen pnpm lockfile during image build and seeds named `node_modules` volumes at first start. It records a fingerprint of the workspace manifests and lockfile in the image and reseeds only those generated dependency volumes when a rebuilt image detects a stale fingerprint. Normal startup runs the existing workspace's Vite server directly; it does not run `pnpm install`. Source remains read-only while named volumes provide `node_modules` and `.svelte-kit`; dependency reseeding never touches PostgreSQL, object storage, or repository source. The smoke suite verifies the development CSP/header policy, opens Vite's origin- and token-protected WebSocket transport, changes only a temporary checkout's `app.html`, and requires an HMR frame.
 
 ## Private local S3 service
 
@@ -116,7 +123,7 @@ For non-interactive local automation, use `CONFIRM=reset-linex-dev make reset-lo
 
 `make compose-smoke` copies a clean checkout to a unique temporary directory, proves Compose renders before hidden local files exist, chooses unique loopback ports, a unique project name, and a private `/24` that does not overlap existing Docker IPAM allocations, then runs the complete migration/readiness/HMR/S3/fake/proxy/security/persistence contract. It proves PostgreSQL exits with status zero and restarts without crash recovery. A `finally`-equivalent cleanup removes only resources labelled with that exact project, including after SIGINT, SIGTERM, or failure, then asserts no matching containers, networks, or volumes remain.
 
-`make test-e2e` starts its own disposable PostgreSQL, migrator, Manager, UI, and behavioral OAuth fake, then runs pinned Chromium through the real cross-origin authorization callback, generated-client completion, CSRF acquisition, and committed logout flow. It asserts keyboard operation, host-only cookie isolation/clearing, a clean no-access URL, authenticated `/me`, no persistent CSRF storage, token-free multi-tab logout notification, outage-safe errors/request IDs, the missing-verified-email warning, and axe accessibility. It uses only synthetic credentials and does not claim the M4.7 task walking skeleton exists.
+`make test-e2e` starts its own disposable PostgreSQL, migrator, Manager, UI, and behavioral OAuth fake on a probed collision-free private edge subnet, then runs pinned Chromium through the real cross-origin authorization callback, generated-client completion, CSRF acquisition, two atomic organization creations, audited admin entry, organization suspension, safe multi-organization switching, final-Owner protection, and committed logout. It asserts shadcn-svelte registry slots, keyboard and mobile operation, host-only cookie isolation/clearing, clean URLs, authenticated `/me`, central CSRF on every unsafe organization route, no persistent CSRF storage, token-free multi-tab logout notification, outage-safe errors/request IDs, suspended-organization state, and axe accessibility. It uses only synthetic credentials and does not claim the M4.7 task walking skeleton exists.
 
 Useful commands:
 

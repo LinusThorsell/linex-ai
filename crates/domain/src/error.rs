@@ -34,17 +34,26 @@ pub enum ErrorCode {
     OAuthFlowInvalid,
     OAuthProviderDenied,
     OAuthEmailVerificationRequired,
+    AccountSuspended,
     OAuthScopeInvalid,
     OAuthProviderUnavailable,
     RateLimited,
     MethodNotAllowed,
     ServiceUnavailable,
     InternalError,
+    OrganizationSuspended,
+    EligibleAccountNotFound,
+    MembershipExists,
+    FinalOwnerRequired,
+    AdministratorLockoutPrevented,
+    PreconditionRequired,
+    IdempotencyKeyRequired,
+    IdempotencyKeyReused,
 }
 
 impl ErrorCode {
     /// Every stable code known to this version, in compatibility order.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 37] = [
         Self::InvalidRequest,
         Self::AuthenticationRequired,
         Self::CsrfValidationFailed,
@@ -67,12 +76,21 @@ impl ErrorCode {
         Self::OAuthFlowInvalid,
         Self::OAuthProviderDenied,
         Self::OAuthEmailVerificationRequired,
+        Self::AccountSuspended,
         Self::OAuthScopeInvalid,
         Self::OAuthProviderUnavailable,
         Self::RateLimited,
         Self::MethodNotAllowed,
         Self::ServiceUnavailable,
         Self::InternalError,
+        Self::OrganizationSuspended,
+        Self::EligibleAccountNotFound,
+        Self::MembershipExists,
+        Self::FinalOwnerRequired,
+        Self::AdministratorLockoutPrevented,
+        Self::PreconditionRequired,
+        Self::IdempotencyKeyRequired,
+        Self::IdempotencyKeyReused,
     ];
 
     /// Returns the compatibility-stable serialized code.
@@ -101,12 +119,21 @@ impl ErrorCode {
             Self::OAuthFlowInvalid => "oauth_flow_invalid",
             Self::OAuthProviderDenied => "oauth_provider_denied",
             Self::OAuthEmailVerificationRequired => "oauth_email_verification_required",
+            Self::AccountSuspended => "account_suspended",
             Self::OAuthScopeInvalid => "oauth_scope_invalid",
             Self::OAuthProviderUnavailable => "oauth_provider_unavailable",
             Self::RateLimited => "rate_limited",
             Self::MethodNotAllowed => "method_not_allowed",
             Self::ServiceUnavailable => "service_unavailable",
             Self::InternalError => "internal_error",
+            Self::OrganizationSuspended => "organization_suspended",
+            Self::EligibleAccountNotFound => "eligible_account_not_found",
+            Self::MembershipExists => "membership_exists",
+            Self::FinalOwnerRequired => "final_owner_required",
+            Self::AdministratorLockoutPrevented => "administrator_lockout_prevented",
+            Self::PreconditionRequired => "precondition_required",
+            Self::IdempotencyKeyRequired => "idempotency_key_required",
+            Self::IdempotencyKeyReused => "idempotency_key_reused",
         }
     }
 
@@ -138,12 +165,25 @@ impl ErrorCode {
             Self::OAuthEmailVerificationRequired => {
                 "GitHub requires a verified primary email before sign-in."
             }
+            Self::AccountSuspended => "This account is suspended.",
             Self::OAuthScopeInvalid => "GitHub did not grant the required identity permissions.",
             Self::OAuthProviderUnavailable => "GitHub sign-in is temporarily unavailable.",
             Self::RateLimited => "Too many requests were received; try again later.",
             Self::MethodNotAllowed => "The request method is not allowed.",
             Self::ServiceUnavailable => "The service is temporarily unavailable.",
             Self::InternalError => "The operation could not be completed.",
+            Self::OrganizationSuspended => "This organization is suspended.",
+            Self::EligibleAccountNotFound => "An eligible existing account was not found.",
+            Self::MembershipExists => "That account is already a member.",
+            Self::FinalOwnerRequired => "The organization must retain at least one Owner.",
+            Self::AdministratorLockoutPrevented => {
+                "The operation would leave no usable Platform Administrator."
+            }
+            Self::PreconditionRequired => "A current resource revision is required.",
+            Self::IdempotencyKeyRequired => "An idempotency key is required.",
+            Self::IdempotencyKeyReused => {
+                "The idempotency key was already used for a different request."
+            }
         }
     }
 }

@@ -13,6 +13,7 @@ mod options;
 mod pool;
 mod rate_limit;
 mod session;
+mod tenancy;
 
 pub use error::{PersistenceError, PersistenceErrorKind};
 pub use migrations::PostgresMigrator;

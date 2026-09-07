@@ -4,8 +4,13 @@ pub mod context;
 pub mod error;
 pub mod identity;
 pub mod ports;
+pub mod tenancy;
 
-pub use context::{PlatformAdminContext, PlatformScope, TenantContext};
+pub use context::{
+    AuthenticatedUserContext, MembershipAuthorization, OrganizationMemberContext,
+    OrganizationOwnerContext, PlatformAdminContext, PlatformScope, TenantContext,
+    authorize_organization_member, authorize_organization_owner, authorize_platform_administrator,
+};
 pub use error::DiagnosticError;
 pub use identity::{
     AuthFailure, AuthenticatedIdentity, AuthenticatedSession, CsrfToken,
@@ -18,5 +23,11 @@ pub use ports::{
     BoxFuture, Clock, CurrentSessionInvalidator, ExternalIdentityProvider, IdentityRepository,
     OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter,
     SecureRandom, SessionAuthenticator, SessionIssuer, SessionRotator, SystemClock,
-    UserSessionInvalidator,
+    TenancyRepository, UserSessionInvalidator,
+};
+pub use tenancy::{
+    AddMembershipCommand, AdminAccessReason, CreateOrganizationCommand, CurrentOrganizationRecord,
+    IdempotencyInput, MembershipCreation, MembershipPagePosition, MembershipRecord,
+    OrganizationCreation, OrganizationPagePosition, OrganizationRecord, Page, TenancyFailure,
+    UserRecord,
 };

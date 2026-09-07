@@ -1,6 +1,6 @@
 # Development setup
 
-M1.5 completes the foundation milestone with a hardened local Compose stack and fork-safe CI around PostgreSQL persistence, explicit migration, fail-closed RLS, readiness, and generated API contracts. M2.1 adds GitHub OAuth identity and the final opaque session format. M2.2 completes its server-side renewal, rotation/invalidation, synchronizer-CSRF, logout UI, and browser-header lifecycle. Production S3 access, tenant membership/authorization, business repositories, workers, and later product UI remain in their owning packages.
+M1.5 completes the foundation milestone with a hardened local Compose stack and fork-safe CI around PostgreSQL persistence, explicit migration, fail-closed RLS, readiness, and generated API contracts. M2.1 adds GitHub OAuth identity and the final opaque session format. M2.2 completes its server-side renewal, rotation/invalidation, synchronizer-CSRF, logout UI, and browser-header lifecycle. M2.3 adds organizations, Owner/Member administration, exact-email admission, suspension, minimum durable audit, and the first tenant/admin UI. Production S3 access, project authorization/business repositories, workers, and later product UI remain in their owning packages.
 
 ## Supported hosts
 

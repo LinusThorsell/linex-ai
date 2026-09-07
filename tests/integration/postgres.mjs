@@ -151,10 +151,22 @@ ALTER TABLE linex.oauth_authorization_attempts OWNER TO ${owner};
 ALTER TABLE linex.oauth_completion_results OWNER TO ${owner};
 ALTER TABLE linex.sessions OWNER TO ${owner};
 ALTER TABLE linex.oauth_rate_limit_buckets OWNER TO ${owner};
+ALTER TABLE linex.organization_memberships OWNER TO ${owner};
+ALTER TABLE linex.audit_events OWNER TO ${owner};
+ALTER TABLE linex.platform_idempotency_records OWNER TO ${owner};
+ALTER TABLE linex.organization_idempotency_records OWNER TO ${owner};
 ALTER FUNCTION linex.try_uuid_v7(text) OWNER TO ${owner};
 ALTER FUNCTION linex.context_organization_id() OWNER TO ${owner};
+ALTER FUNCTION linex.context_user_id() OWNER TO ${owner};
 ALTER FUNCTION linex.context_is_valid() OWNER TO ${owner};
 ALTER FUNCTION linex.can_access_organization(uuid) OWNER TO ${owner};
+ALTER FUNCTION linex.current_user_is_member(uuid) OWNER TO ${owner};
+ALTER FUNCTION linex.purge_expired_sessions(integer) OWNER TO ${owner};
+ALTER FUNCTION linex.lock_session_user(uuid) OWNER TO ${owner};
+ALTER FUNCTION linex.purge_expired_platform_idempotency(integer) OWNER TO ${owner};
+ALTER FUNCTION linex.purge_expired_organization_idempotency(integer) OWNER TO ${owner};
+ALTER FUNCTION linex.delete_expired_platform_idempotency(uuid, bytea) OWNER TO ${owner};
+ALTER FUNCTION linex.delete_expired_organization_idempotency(uuid, uuid, bytea) OWNER TO ${owner};
 ALTER SCHEMA linex OWNER TO ${owner};
 `,
   );
@@ -651,9 +663,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   // demonstrated to expose both reads and writes through the real runtime role.
   const policyReadId = '01991e31-6b31-7000-8000-000000000091';
   const policyWriteId = '01991e31-6b31-7000-8000-000000000092';
+  const policyActorId = '01991e31-6b31-7000-8000-000000000090';
   psql(
     database,
-    `INSERT INTO linex.organizations(id, created_at) VALUES ('${policyReadId}', now());
+    `INSERT INTO linex.users(id, created_at, lifecycle_state, revision, updated_at)
+VALUES ('${policyActorId}', now(), 'active', 1, now());
+INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id)
+VALUES ('${policyReadId}', now(), 'Policy read', 'active', 1, now(), '${policyActorId}');
 CREATE POLICY review_backdoor ON linex.organizations AS PERMISSIVE FOR ALL TO linex_runtime USING (true) WITH CHECK (true);\n`,
   );
   const exposedOrganizations = psqlAs(
@@ -661,7 +677,8 @@ CREATE POLICY review_backdoor ON linex.organizations AS PERMISSIVE FOR ALL TO li
     runtimeRole,
     runtimePassword,
     `SELECT id FROM linex.organizations WHERE id = '${policyReadId}';
-INSERT INTO linex.organizations(id, created_at) VALUES ('${policyWriteId}', now()) RETURNING id;\n`,
+INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id)
+VALUES ('${policyWriteId}', now(), 'Policy write', 'active', 1, now(), '${policyActorId}') RETURNING id;\n`,
   );
   if (
     !exposedOrganizations.includes(policyReadId) ||
@@ -682,7 +699,8 @@ DELETE FROM linex.organizations WHERE id IN ('${policyReadId}', '${policyWriteId
   const globalUserId = '01991e31-6b31-7000-8000-000000000093';
   psql(
     database,
-    `INSERT INTO linex.users(id, created_at) VALUES ('${globalUserId}', now());
+    `INSERT INTO linex.users(id, created_at, lifecycle_state, revision, updated_at)
+VALUES ('${globalUserId}', now(), 'active', 1, now());
 GRANT SELECT(id) ON linex.users TO linex_runtime;\n`,
   );
   const exposedColumn = psqlAs(
@@ -739,7 +757,8 @@ GRANT SELECT ON linex.review_user_ids TO linex_runtime;\n`,
     database,
     `ALTER TABLE linex.organizations DROP CONSTRAINT organizations_id_uuid_v7;
 ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (true);
-INSERT INTO linex.organizations(id, created_at) VALUES ('${uuidV4}', now());\n`,
+INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id)
+VALUES ('${uuidV4}', now(), 'UUID check', 'active', 1, now(), '${policyActorId}');\n`,
   );
   await assertReadiness(managerPort, 503, 'weakened same-name UUIDv7 constraint');
   psql(
@@ -751,6 +770,7 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
 );\n`,
   );
   await assertReadiness(managerPort, 200, 'restored UUIDv7 constraint definition');
+  psql(database, `DELETE FROM linex.users WHERE id = '${policyActorId}';\n`);
 
   const testEnvironment = {
     ...process.env,
@@ -763,22 +783,14 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
   };
   const inventory = run(
     'cargo',
-    [
-      'test',
-      '-p',
-      'linex-persistence-postgres',
-      'postgres_m2_2_contract',
-      '--',
-      '--list',
-      '--ignored',
-    ],
+    ['test', '-p', 'linex-persistence-postgres', 'postgres_m2_', '--', '--list', '--ignored'],
     { env: testEnvironment, timeout: 120_000 },
   );
   const cases = inventory
     .split('\n')
-    .filter((line) => line.includes('postgres_m2_2_contract: test'));
-  if (cases.length !== 1)
-    fail(`expected exactly one PostgreSQL contract entry point, found ${cases.length}`);
+    .filter((line) => line.includes('postgres_m2_') && line.includes(': test'));
+  if (cases.length !== 2)
+    fail(`expected exactly two PostgreSQL contract entry points, found ${cases.length}`);
 
   const testOutput = run(
     'cargo',
@@ -786,15 +798,16 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
       'test',
       '-p',
       'linex-persistence-postgres',
-      'postgres_m2_2_contract',
+      'postgres_m2_',
       '--',
       '--ignored',
       '--nocapture',
+      '--test-threads=1',
     ],
     { env: testEnvironment, timeout: 300_000 },
   );
-  if (!testOutput.includes('1 passed'))
-    fail('PostgreSQL suite did not execute its contract entry point');
+  if (!testOutput.includes('2 passed'))
+    fail('PostgreSQL suite did not execute both contract entry points');
   assertNoCanary(testOutput, 'PostgreSQL test output');
 
   for (const generated of [

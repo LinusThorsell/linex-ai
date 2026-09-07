@@ -39,7 +39,7 @@ fn session_record(
     })
 }
 
-async fn lock_user(
+pub(crate) async fn lock_user(
     transaction: &mut Transaction<'_, Postgres>,
     user_id: UserId,
 ) -> Result<(), SessionFailure> {
@@ -49,6 +49,24 @@ async fn lock_user(
         .await
         .map_err(|_| unavailable())?;
     if !exists {
+        return Err(SessionFailure::Invalid);
+    }
+    Ok(())
+}
+
+async fn require_active_user(
+    transaction: &mut Transaction<'_, Postgres>,
+    user_id: UserId,
+) -> Result<(), SessionFailure> {
+    lock_user(transaction, user_id).await?;
+    let active: bool =
+        sqlx::query_scalar("SELECT lifecycle_state = 'active' FROM linex.users WHERE id = $1")
+            .bind(user_id.as_uuid())
+            .fetch_optional(&mut **transaction)
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or(SessionFailure::Invalid)?;
+    if !active {
         return Err(SessionFailure::Invalid);
     }
     Ok(())
@@ -135,7 +153,7 @@ impl SessionIssuer for PostgresPersistence {
     fn issue(&self, issue: SessionIssue) -> BoxFuture<'_, Result<SessionRecord, SessionFailure>> {
         Box::pin(async move {
             let mut transaction = self.pool.begin().await.map_err(|_| unavailable())?;
-            lock_user(&mut transaction, issue.user_id).await?;
+            require_active_user(&mut transaction, issue.user_id).await?;
             sqlx::query_scalar::<_, i32>("SELECT linex.purge_expired_sessions(1000)")
                 .fetch_one(&mut *transaction)
                 .await
@@ -181,6 +199,16 @@ impl SessionAuthenticator for PostgresPersistence {
     ) -> BoxFuture<'_, Result<AuthenticatedSession, SessionFailure>> {
         Box::pin(async move {
             let mut transaction = self.pool.begin().await.map_err(|_| unavailable())?;
+            let user_id = sqlx::query_scalar::<_, uuid::Uuid>(
+                "SELECT user_id FROM linex.sessions WHERE verifier_hash = $1",
+            )
+            .bind(verifier_hash.expose().as_slice())
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or(SessionFailure::Invalid)
+            .and_then(|value| UserId::from_uuid(value).map_err(|_| SessionFailure::Internal))?;
+            require_active_user(&mut transaction, user_id).await?;
             let row = sqlx::query(
                 "SELECT id, user_id, inactivity_expires_at, absolute_expires_at, csrf_token, \
                     revoked_at IS NULL \
@@ -209,11 +237,14 @@ impl SessionAuthenticator for PostgresPersistence {
 
             let id = SessionId::from_uuid(row.try_get("id").map_err(|_| SessionFailure::Internal)?)
                 .map_err(|_| SessionFailure::Internal)?;
-            let user_id = UserId::from_uuid(
+            let locked_user_id = UserId::from_uuid(
                 row.try_get("user_id")
                     .map_err(|_| SessionFailure::Internal)?,
             )
             .map_err(|_| SessionFailure::Internal)?;
+            if locked_user_id != user_id {
+                return Err(SessionFailure::Internal);
+            }
             let renewal_due: bool = row
                 .try_get("renewal_due")
                 .map_err(|_| SessionFailure::Internal)?;
@@ -306,7 +337,7 @@ impl SessionRotator for PostgresPersistence {
             .map_err(|_| unavailable())?
             .ok_or(SessionFailure::Invalid)
             .and_then(|value| UserId::from_uuid(value).map_err(|_| SessionFailure::Internal))?;
-            lock_user(&mut transaction, user_id).await?;
+            require_active_user(&mut transaction, user_id).await?;
             let current = sqlx::query(
                 "SELECT absolute_expires_at, inactivity_timeout_seconds, \
                     revoked_at IS NULL \

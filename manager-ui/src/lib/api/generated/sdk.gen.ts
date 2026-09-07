@@ -3,27 +3,90 @@
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
 import type {
+  AddAdminMemberData,
+  AddAdminMemberErrors,
+  AddAdminMemberResponses,
+  AddMemberData,
+  AddMemberErrors,
+  AddMemberResponses,
+  AdminConfigurationData,
+  AdminConfigurationErrors,
+  AdminConfigurationResponses,
   CallbackData,
+  ChangeAdminMemberData,
+  ChangeAdminMemberErrors,
+  ChangeAdminMemberResponses,
+  ChangeMemberData,
+  ChangeMemberErrors,
+  ChangeMemberResponses,
   ConsumeCompletionData,
   ConsumeCompletionErrors,
   ConsumeCompletionResponses,
   CreateAuthorizationData,
   CreateAuthorizationErrors,
   CreateAuthorizationResponses,
+  CreateOrganizationData,
+  CreateOrganizationErrors,
+  CreateOrganizationResponses,
   CsrfTokenData,
   CsrfTokenErrors,
   CsrfTokenResponses,
+  GetAdminOrganizationData,
+  GetAdminOrganizationErrors,
+  GetAdminOrganizationResponses,
+  GetAdminUserData,
+  GetAdminUserErrors,
+  GetAdminUserResponses,
   GetLivenessData,
   GetLivenessResponses,
+  GetOrganizationData,
+  GetOrganizationErrors,
+  GetOrganizationResponses,
   GetReadinessData,
   GetReadinessErrors,
   GetReadinessResponses,
+  ListAdminMembersData,
+  ListAdminMembersErrors,
+  ListAdminMembersResponses,
+  ListAdminOrganizationsData,
+  ListAdminOrganizationsErrors,
+  ListAdminOrganizationsResponses,
+  ListCurrentOrganizationsData,
+  ListCurrentOrganizationsErrors,
+  ListCurrentOrganizationsResponses,
+  ListMembersData,
+  ListMembersErrors,
+  ListMembersResponses,
   LogoutData,
   LogoutErrors,
   LogoutResponses,
   MeData,
   MeErrors,
   MeResponses,
+  ReactivateOrganizationData,
+  ReactivateOrganizationErrors,
+  ReactivateOrganizationResponses,
+  ReactivateUserData,
+  ReactivateUserErrors,
+  ReactivateUserResponses,
+  RemoveAdminMemberData,
+  RemoveAdminMemberErrors,
+  RemoveAdminMemberResponses,
+  RemoveMemberData,
+  RemoveMemberErrors,
+  RemoveMemberResponses,
+  RenameAdminOrganizationData,
+  RenameAdminOrganizationErrors,
+  RenameAdminOrganizationResponses,
+  RenameOrganizationData,
+  RenameOrganizationErrors,
+  RenameOrganizationResponses,
+  SuspendOrganizationData,
+  SuspendOrganizationErrors,
+  SuspendOrganizationResponses,
+  SuspendUserData,
+  SuspendUserErrors,
+  SuspendUserResponses,
 } from './types.gen';
 
 export type Options<
@@ -43,6 +106,216 @@ export type Options<
    */
   meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
 };
+
+/**
+ * Return a non-secret platform allowlist drift fingerprint.
+ */
+export const adminConfiguration = <ThrowOnError extends boolean = false>(
+  options?: Options<AdminConfigurationData, ThrowOnError>,
+): RequestResult<AdminConfigurationResponses, AdminConfigurationErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    AdminConfigurationResponses,
+    AdminConfigurationErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/configuration', ...options });
+
+/**
+ * List all organizations through the durable-audited platform path.
+ */
+export const listAdminOrganizations = <ThrowOnError extends boolean = false>(
+  options?: Options<ListAdminOrganizationsData, ThrowOnError>,
+): RequestResult<ListAdminOrganizationsResponses, ListAdminOrganizationsErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListAdminOrganizationsResponses,
+    ListAdminOrganizationsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations', ...options });
+
+/**
+ * Atomically create an organization and its first Owner.
+ */
+export const createOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<CreateOrganizationData, ThrowOnError>,
+): RequestResult<CreateOrganizationResponses, CreateOrganizationErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateOrganizationResponses,
+    CreateOrganizationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Inspect one organization through a reason-bearing audited admin path.
+ */
+export const getAdminOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<GetAdminOrganizationData, ThrowOnError>,
+): RequestResult<GetAdminOrganizationResponses, GetAdminOrganizationErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    GetAdminOrganizationResponses,
+    GetAdminOrganizationErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations/{organization_id}', ...options });
+
+/**
+ * Rename one organization through an audited admin path.
+ */
+export const renameAdminOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<RenameAdminOrganizationData, ThrowOnError>,
+): RequestResult<RenameAdminOrganizationResponses, RenameAdminOrganizationErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    RenameAdminOrganizationResponses,
+    RenameAdminOrganizationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * List organization members through an audited admin path.
+ */
+export const listAdminMembers = <ThrowOnError extends boolean = false>(
+  options: Options<ListAdminMembersData, ThrowOnError>,
+): RequestResult<ListAdminMembersResponses, ListAdminMembersErrors, ThrowOnError> =>
+  (options.client ?? client).get<ListAdminMembersResponses, ListAdminMembersErrors, ThrowOnError>({
+    url: '/api/v1/admin/organizations/{organization_id}/members',
+    ...options,
+  });
+
+/**
+ * Add an existing account through an audited admin path.
+ */
+export const addAdminMember = <ThrowOnError extends boolean = false>(
+  options: Options<AddAdminMemberData, ThrowOnError>,
+): RequestResult<AddAdminMemberResponses, AddAdminMemberErrors, ThrowOnError> =>
+  (options.client ?? client).post<AddAdminMemberResponses, AddAdminMemberErrors, ThrowOnError>({
+    url: '/api/v1/admin/organizations/{organization_id}/members',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Remove a membership through an audited admin path.
+ */
+export const removeAdminMember = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveAdminMemberData, ThrowOnError>,
+): RequestResult<RemoveAdminMemberResponses, RemoveAdminMemberErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RemoveAdminMemberResponses,
+    RemoveAdminMemberErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations/{organization_id}/members/{membership_id}', ...options });
+
+/**
+ * Change a membership through an audited admin path.
+ */
+export const changeAdminMember = <ThrowOnError extends boolean = false>(
+  options: Options<ChangeAdminMemberData, ThrowOnError>,
+): RequestResult<ChangeAdminMemberResponses, ChangeAdminMemberErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    ChangeAdminMemberResponses,
+    ChangeAdminMemberErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/members/{membership_id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Reactivate one organization.
+ */
+export const reactivateOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<ReactivateOrganizationData, ThrowOnError>,
+): RequestResult<ReactivateOrganizationResponses, ReactivateOrganizationErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    ReactivateOrganizationResponses,
+    ReactivateOrganizationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/reactivate',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Suspend one organization without revoking global sessions.
+ */
+export const suspendOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<SuspendOrganizationData, ThrowOnError>,
+): RequestResult<SuspendOrganizationResponses, SuspendOrganizationErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    SuspendOrganizationResponses,
+    SuspendOrganizationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/suspend',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Inspect a user by an already known internal ID through an audited admin path.
+ */
+export const getAdminUser = <ThrowOnError extends boolean = false>(
+  options: Options<GetAdminUserData, ThrowOnError>,
+): RequestResult<GetAdminUserResponses, GetAdminUserErrors, ThrowOnError> =>
+  (options.client ?? client).get<GetAdminUserResponses, GetAdminUserErrors, ThrowOnError>({
+    url: '/api/v1/admin/users/{user_id}',
+    ...options,
+  });
+
+/**
+ * Reactivate a user without reviving old sessions.
+ */
+export const reactivateUser = <ThrowOnError extends boolean = false>(
+  options: Options<ReactivateUserData, ThrowOnError>,
+): RequestResult<ReactivateUserResponses, ReactivateUserErrors, ThrowOnError> =>
+  (options.client ?? client).post<ReactivateUserResponses, ReactivateUserErrors, ThrowOnError>({
+    url: '/api/v1/admin/users/{user_id}/reactivate',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Suspend a user atomically with all-session revocation and audit.
+ */
+export const suspendUser = <ThrowOnError extends boolean = false>(
+  options: Options<SuspendUserData, ThrowOnError>,
+): RequestResult<SuspendUserResponses, SuspendUserErrors, ThrowOnError> =>
+  (options.client ?? client).post<SuspendUserResponses, SuspendUserErrors, ThrowOnError>({
+    url: '/api/v1/admin/users/{user_id}/suspend',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
 
 /**
  * Return the current session's synchronizer token for in-memory browser use.
@@ -131,6 +404,100 @@ export const me = <ThrowOnError extends boolean = false>(
   (options?.client ?? client).get<MeResponses, MeErrors, ThrowOnError>({
     url: '/api/v1/me',
     ...options,
+  });
+
+/**
+ * List organizations currently known to the authenticated user.
+ */
+export const listCurrentOrganizations = <ThrowOnError extends boolean = false>(
+  options?: Options<ListCurrentOrganizationsData, ThrowOnError>,
+): RequestResult<ListCurrentOrganizationsResponses, ListCurrentOrganizationsErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListCurrentOrganizationsResponses,
+    ListCurrentOrganizationsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/me/organizations', ...options });
+
+/**
+ * Return one active organization to one of its members.
+ */
+export const getOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<GetOrganizationData, ThrowOnError>,
+): RequestResult<GetOrganizationResponses, GetOrganizationErrors, ThrowOnError> =>
+  (options.client ?? client).get<GetOrganizationResponses, GetOrganizationErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}',
+    ...options,
+  });
+
+/**
+ * Rename an active organization as an Owner.
+ */
+export const renameOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<RenameOrganizationData, ThrowOnError>,
+): RequestResult<RenameOrganizationResponses, RenameOrganizationErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    RenameOrganizationResponses,
+    RenameOrganizationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * List members without exposing verified-email snapshots.
+ */
+export const listMembers = <ThrowOnError extends boolean = false>(
+  options: Options<ListMembersData, ThrowOnError>,
+): RequestResult<ListMembersResponses, ListMembersErrors, ThrowOnError> =>
+  (options.client ?? client).get<ListMembersResponses, ListMembersErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/members',
+    ...options,
+  });
+
+/**
+ * Admit one existing active account by exact current verified email.
+ */
+export const addMember = <ThrowOnError extends boolean = false>(
+  options: Options<AddMemberData, ThrowOnError>,
+): RequestResult<AddMemberResponses, AddMemberErrors, ThrowOnError> =>
+  (options.client ?? client).post<AddMemberResponses, AddMemberErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/members',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Remove one membership as an Owner.
+ */
+export const removeMember = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveMemberData, ThrowOnError>,
+): RequestResult<RemoveMemberResponses, RemoveMemberErrors, ThrowOnError> =>
+  (options.client ?? client).delete<RemoveMemberResponses, RemoveMemberErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/members/{membership_id}',
+    ...options,
+  });
+
+/**
+ * Change one membership role as an Owner.
+ */
+export const changeMember = <ThrowOnError extends boolean = false>(
+  options: Options<ChangeMemberData, ThrowOnError>,
+): RequestResult<ChangeMemberResponses, ChangeMemberErrors, ThrowOnError> =>
+  (options.client ?? client).patch<ChangeMemberResponses, ChangeMemberErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/members/{membership_id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
   });
 
 export const getLiveness = <ThrowOnError extends boolean = false>(

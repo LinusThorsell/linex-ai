@@ -109,7 +109,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/compose/images/manager-dev/Dockerfile
-    image: linex/manager-dev:m2.2
+    image: linex/manager-dev:m2.3
     user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
     environment:
       CARGO_BUILD_JOBS: '2'
@@ -144,7 +144,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/compose/images/manager-dev/Dockerfile
-    image: linex/manager-dev:m2.2
+    image: linex/manager-dev:m2.3
     user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
     environment:
       CARGO_BUILD_JOBS: '2'
@@ -164,6 +164,7 @@ services:
       LINEX_GITHUB_OAUTH_MODE: fake
       LINEX_GITHUB_OAUTH_TOKEN_URL: http://github-oauth-fake:8080/token
       LINEX_LOG_FILTER: linex_manager=info
+      LINEX_PLATFORM_ADMIN_GITHUB_IDS: '4242424242'
       LINEX_PUBLIC_URL: http://127.0.0.1:${LINEX_MANAGER_PORT:-8080}
       LINEX_SESSION_COOKIE_SECURE: 'false'
       LINEX_TRUSTED_PROXY_CIDRS: '${LINEX_COMPOSE_EDGE_PROXY_CIDR:-172.30.0.10/32}'
@@ -203,7 +204,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/compose/images/ui-dev/Dockerfile
-    image: linex/manager-ui-dev:m2.2
+    image: linex/manager-ui-dev:m2.3
     user: '${LINEX_HOST_UID:-1000}:${LINEX_HOST_GID:-1000}'
     environment:
       HOME: /tmp

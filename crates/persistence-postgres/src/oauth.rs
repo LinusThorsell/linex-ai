@@ -21,6 +21,7 @@ fn outcome_text(outcome: OAuthCompletionOutcome) -> &'static str {
         OAuthCompletionOutcome::InvalidFlow => "invalid_flow",
         OAuthCompletionOutcome::ProviderDenied => "provider_denied",
         OAuthCompletionOutcome::EmailVerificationRequired => "email_verification_required",
+        OAuthCompletionOutcome::AccountSuspended => "account_suspended",
         OAuthCompletionOutcome::InvalidScope => "invalid_scope",
         OAuthCompletionOutcome::ProviderUnavailable => "provider_unavailable",
         OAuthCompletionOutcome::RateLimited(_) => "rate_limited",
@@ -43,6 +44,7 @@ fn parse_outcome(
         "invalid_flow" => Ok(OAuthCompletionOutcome::InvalidFlow),
         "provider_denied" => Ok(OAuthCompletionOutcome::ProviderDenied),
         "email_verification_required" => Ok(OAuthCompletionOutcome::EmailVerificationRequired),
+        "account_suspended" => Ok(OAuthCompletionOutcome::AccountSuspended),
         "invalid_scope" => Ok(OAuthCompletionOutcome::InvalidScope),
         "provider_unavailable" => Ok(OAuthCompletionOutcome::ProviderUnavailable),
         "rate_limited" => {
@@ -228,12 +230,60 @@ impl OAuthCompletionStore for PostgresPersistence {
 }
 
 impl OAuthCallbackFinalizer for PostgresPersistence {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "OAuth completion and active-user session handoff must remain one atomic transaction"
+    )]
     fn finalize_login(
         &self,
         finalization: OAuthLoginFinalization,
     ) -> BoxFuture<'_, Result<SessionRecord, AuthFailure>> {
         Box::pin(async move {
             let mut transaction = self.pool.begin().await.map_err(|_| unavailable())?;
+            let user_exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
+                .bind(finalization.user_id.as_uuid())
+                .fetch_one(&mut *transaction)
+                .await
+                .map_err(|_| unavailable())?;
+            if !user_exists {
+                return Err(AuthFailure::Internal);
+            }
+            let active: bool = sqlx::query_scalar(
+                "SELECT lifecycle_state = 'active' FROM linex.users WHERE id = $1",
+            )
+            .bind(finalization.user_id.as_uuid())
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(|_| unavailable())?;
+            if !active {
+                let affected = sqlx::query(
+                    "UPDATE linex.oauth_authorization_attempts \
+                     SET status = 'failed', completed_at = transaction_timestamp(), \
+                         failure_code = 'account_suspended' \
+                     WHERE id = $1 AND status = 'processing'",
+                )
+                .bind(finalization.attempt_id.as_uuid())
+                .execute(&mut *transaction)
+                .await
+                .map_err(|_| unavailable())?
+                .rows_affected();
+                if affected != 1 {
+                    return Err(AuthFailure::InvalidFlow);
+                }
+                sqlx::query(
+                    "INSERT INTO linex.oauth_completion_results (\
+                        completion_hash, outcome, request_id, retry_after_seconds, created_at, expires_at\
+                     ) VALUES ($1, 'account_suspended', $2, NULL, transaction_timestamp(), \
+                        transaction_timestamp() + interval '5 minutes')",
+                )
+                .bind(finalization.completion_verifier_hash.as_slice())
+                .bind(finalization.request_id.as_uuid())
+                .execute(&mut *transaction)
+                .await
+                .map_err(|_| unavailable())?;
+                transaction.commit().await.map_err(|_| unavailable())?;
+                return Err(AuthFailure::AccountSuspended);
+            }
             let affected = sqlx::query(
                 "UPDATE linex.oauth_authorization_attempts \
                  SET status = 'succeeded', completed_at = transaction_timestamp(), user_id = $2 \
@@ -247,14 +297,6 @@ impl OAuthCallbackFinalizer for PostgresPersistence {
             .rows_affected();
             if affected != 1 {
                 return Err(AuthFailure::InvalidFlow);
-            }
-            let user_exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
-                .bind(finalization.user_id.as_uuid())
-                .fetch_one(&mut *transaction)
-                .await
-                .map_err(|_| unavailable())?;
-            if !user_exists {
-                return Err(AuthFailure::Internal);
             }
             sqlx::query_scalar::<_, i32>("SELECT linex.purge_expired_sessions(1000)")
                 .fetch_one(&mut *transaction)

@@ -29,8 +29,9 @@ new cookie because the cookie is already capped by absolute lifetime.
 
 `POST /api/v1/auth/logout` invalidates only the authenticated current session.
 Multiple sessions per user remain supported. The internal user-wide primitive
-is reserved for M2.3 user suspension and later identity-wide security events;
-there is no M2.2 public log-out-all route or active-session screen. Rotation
+is used by M2.3 in the same transaction as user suspension and required audit;
+there remains no public log-out-all route or active-session screen.
+Reactivation never revives a credential. Rotation
 atomically installs a new credential/CSRF value, preserves the original absolute
 deadline, and invalidates the old session before its cookie can be emitted.
 Revocation samples one PostgreSQL clock value only after acquiring the user or
@@ -92,14 +93,19 @@ and explicitly named methods/headers. SameSite=Lax remains defense in depth.
 
 ## Routes and failures
 
-| Route                                     | Session boundary                 | CSRF                         | Result                                                                             |
-| ----------------------------------------- | -------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------- |
-| `POST /api/v1/auth/github/authorizations` | no                               | separate exact Origin        | creates OAuth attempt                                                              |
-| `GET /api/v1/auth/github/callback`        | no                               | exempt; provider redirect    | fixed clean UI redirect                                                            |
-| `POST /api/v1/auth/github/completion`     | no authorization from completion | separate exact Origin/header | consumes non-authorizing result; validates final session for authenticated outcome |
-| `GET /api/v1/me`                          | yes                              | safe method                  | current identity projection                                                        |
-| `GET /api/v1/auth/csrf-token`             | yes                              | safe method                  | session-bound token                                                                |
-| `POST /api/v1/auth/logout`                | yes                              | automatic                    | 204 only after committed invalidation                                              |
+| Route                                       | Session boundary                 | CSRF                         | Result                                                                             |
+| ------------------------------------------- | -------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------- |
+| `POST /api/v1/auth/github/authorizations`   | no                               | separate exact Origin        | creates OAuth attempt                                                              |
+| `GET /api/v1/auth/github/callback`          | no                               | exempt; provider redirect    | fixed clean UI redirect                                                            |
+| `POST /api/v1/auth/github/completion`       | no authorization from completion | separate exact Origin/header | consumes non-authorizing result; validates final session for authenticated outcome |
+| `GET /api/v1/me`                            | yes                              | safe method                  | current identity projection                                                        |
+| `GET /api/v1/auth/csrf-token`               | yes                              | safe method                  | session-bound token                                                                |
+| `POST /api/v1/auth/logout`                  | yes                              | automatic                    | 204 only after committed invalidation                                              |
+| `GET /api/v1/me/organizations`              | yes                              | safe method                  | current user's memberships                                                         |
+| `GET /api/v1/organizations/*`               | yes                              | safe method                  | member/Owner tenant reads                                                          |
+| `PATCH/POST/DELETE /api/v1/organizations/*` | yes                              | automatic                    | Owner mutations after authoritative recheck                                        |
+| `GET /api/v1/admin/*`                       | yes                              | safe method                  | numeric-allowlist authorization and required durable audit                         |
+| `PATCH/POST/DELETE /api/v1/admin/*`         | yes                              | automatic                    | reasoned audited platform mutation                                                 |
 
 Missing, malformed, unknown, expired, and revoked credentials are publicly
 indistinguishable 401 responses. A confirmed malformed/invalid credential
@@ -108,6 +114,13 @@ commit failure returns safe 503 and never clears the cookie. Internal invariant
 failure is 500. This lets the UI remain on its current screen with a request ID
 during an outage rather than redirecting in a loop or discarding a potentially
 valid session.
+
+Every M2.3 transaction also locks and rechecks the authenticated user's active
+state after installing its transaction-local context. User suspension takes
+the corresponding exclusive user serialization lock. A request therefore
+either commits before suspension and is followed by all-session revocation, or
+runs after suspension and fails closed; stale tenant/admin work cannot commit
+after the suspension transaction.
 
 The logout UI announces pending/success/failure state, exposes only the stable
 message and request ID, supports keyboard operation, and redirects only after a
@@ -153,10 +166,22 @@ Traefik may duplicate/normalize the exact approved HSTS value at a future
 production TLS edge, but it must not broaden CSP, HSTS domain scope, or cache
 policy. Forwarded scheme and TLS trust remain governed by ADR-0005.
 
-## M2.3–M2.6 extension rules
+## Manager UI component and asset policy
 
-- M2.3 user suspension must update user state and call the transaction-compatible
-  user-wide revocation seam atomically inside the PostgreSQL adapter.
+ADR-0013 applies official shadcn-svelte registry components to every Manager UI
+route. Tailwind CSS is compiled into fingerprinted application assets; Inter
+font files and Lucide icons are bundled from exact-pinned packages. Production
+does not fetch a component registry, font CDN, icon CDN, or runtime stylesheet,
+so the existing `style-src 'self'` and `font-src 'self'` policy remains intact.
+Native shadcn select compositions provide organization and role selection
+without overlay-positioning style injection. Repository checks reject authored
+route-local style blocks and raw button/input/select/textarea controls, and the
+built-server test remains authoritative for emitted CSP and local asset paths.
+
+## M2.3 behavior and later extension rules
+
+- M2.3 user suspension updates user state, calls the transaction-compatible
+  user-wide revocation seam, and appends required audit atomically inside the PostgreSQL adapter.
 - Organization suspension preserves the global session and access to other
   organizations; it denies the affected tenant through current authoritative
   membership/org state.
@@ -165,8 +190,9 @@ policy. Forwarded scheme and TLS trust remain governed by ADR-0005.
   SSE streams.
 - Current-browser privilege/security changes rotate the current session.
   Identity-wide compromise or suspension revokes every session.
-- M2.6 translates session lifecycle events into immutable safe audits; raw
-  credentials and CSRF values never become audit metadata.
+- M2.3 records its suspension and administration events in the minimum
+  append-only audit foundation. M2.6 expands the complete lifecycle/export
+  product; raw credentials and CSRF values never become audit metadata.
 
 ## Verification commands
 

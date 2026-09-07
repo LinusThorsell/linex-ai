@@ -94,6 +94,10 @@ test('built UI responses allow exact Manager origins and never cache immutable-p
   const immutableRoot = join(uiRoot, 'build/client/_app/immutable');
   const asset = files(immutableRoot).find((path) => path.endsWith('.js'));
   assert(asset, 'production build must contain a fingerprinted JavaScript asset');
+  assert(
+    files(immutableRoot).some((path) => path.endsWith('.woff2')),
+    'production build must contain the locally bundled Manager UI font',
+  );
   const assetPath = `/_app/immutable/${relative(immutableRoot, asset)}`;
 
   await withBuiltServer(

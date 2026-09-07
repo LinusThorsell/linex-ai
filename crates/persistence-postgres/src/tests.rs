@@ -1,15 +1,20 @@
-use std::{borrow::Cow, sync::Arc, time::Duration};
+use std::{borrow::Cow, collections::BTreeSet, sync::Arc, time::Duration};
 
 use linex_application::{
-    CsrfToken, CurrentSessionInvalidator, IdentityRepository, NormalizedProviderIdentity,
-    OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionOutcome,
-    OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization, PreAuthRateLimiter,
-    ProtocolSecret, RetryAfterSeconds, SessionAuthenticator, SessionFailure, SessionIssue,
-    SessionIssuer, SessionRotation, SessionRotator, SessionVerifierHash, UserSessionInvalidator,
+    AddMembershipCommand, AuthFailure, AuthenticatedUserContext, CreateOrganizationCommand,
+    CsrfToken, CurrentSessionInvalidator, IdempotencyInput, IdentityRepository,
+    NormalizedProviderIdentity, OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer,
+    OAuthCompletionOutcome, OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization,
+    PlatformScope, PreAuthRateLimiter, ProtocolSecret, RetryAfterSeconds, SessionAuthenticator,
+    SessionFailure, SessionIssue, SessionIssuer, SessionRotation, SessionRotator,
+    SessionVerifierHash, TenancyFailure, TenancyRepository, UserSessionInvalidator,
+    authorize_organization_member, authorize_organization_owner, authorize_platform_administrator,
 };
 use linex_domain::{
-    CorrelationId, DisplayName, GitHubLogin, GitHubUserId, OAuthAttemptId, OrganizationId,
-    SessionId, UserId, VerifiedEmail, VerifiedEmailSnapshot, VerifiedEmailStatus,
+    AdministrativeReason, CorrelationId, DisplayName, GitHubLogin, GitHubUserId,
+    IdempotencyRecordId, MembershipId, NormalizedEmail, OAuthAttemptId, OrganizationId,
+    OrganizationName, OrganizationRole, OrganizationState, Revision, SessionId, UserId, UserState,
+    VerifiedEmail, VerifiedEmailSnapshot, VerifiedEmailStatus,
 };
 use sqlx::{
     Connection, Executor, PgConnection, SqlSafeStr,
@@ -92,6 +97,30 @@ async fn migration_connection(url: &str) -> PgConnection {
         .expect("synthetic migration connection must succeed")
 }
 
+async fn install_platform_test_context(
+    connection: &mut PgConnection,
+    mode: &'static str,
+    organization_id: String,
+    administrator_id: UserId,
+) {
+    sqlx::query(
+        "SELECT \
+            pg_catalog.set_config('linex.context_mode', $1, false), \
+            pg_catalog.set_config('linex.organization_id', $2, false), \
+            pg_catalog.set_config('linex.user_id', '', false), \
+            pg_catalog.set_config('linex.system_actor', '', false), \
+            pg_catalog.set_config('linex.platform_admin_id', $3, false), \
+            pg_catalog.set_config('linex.correlation_id', $4, false)",
+    )
+    .bind(mode)
+    .bind(organization_id)
+    .bind(administrator_id.to_string())
+    .bind(CorrelationId::generate().to_string())
+    .execute(connection)
+    .await
+    .unwrap();
+}
+
 async fn reset_schema(url: &str) {
     let mut connection = migration_connection(url).await;
     connection
@@ -124,6 +153,89 @@ fn provider_identity(
         display_name: DisplayName::new("Synthetic Person").unwrap(),
         verified_emails: VerifiedEmailSnapshot::new(emails).unwrap(),
     }
+}
+
+const fn test_idempotency(value: u8) -> IdempotencyInput {
+    IdempotencyInput {
+        key_hash: [value; 32],
+        request_fingerprint: [value.wrapping_add(1); 32],
+    }
+}
+
+async fn insert_expired_platform_idempotency_backlog(
+    persistence: &PostgresPersistence,
+    actor: UserId,
+) {
+    let mut transaction = begin_test_context(
+        persistence.test_pool(),
+        "platform_global",
+        String::new(),
+        String::new(),
+        "",
+        actor.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    for index in 0_u16..1_001 {
+        let mut key_hash = [0xE1; 32];
+        key_hash[..2].copy_from_slice(&index.to_be_bytes());
+        sqlx::query(
+            "INSERT INTO linex.platform_idempotency_records (\
+                id, actor_user_id, operation, key_hash, request_fingerprint, response_status, \
+                response_body, created_at, expires_at\
+             ) VALUES ($1, $2, 'organization.create', $3, $4, 201, '{}'::jsonb, \
+                transaction_timestamp() - interval '72 hours', \
+                transaction_timestamp() - interval '48 hours')",
+        )
+        .bind(IdempotencyRecordId::generate().as_uuid())
+        .bind(actor.as_uuid())
+        .bind(key_hash.as_slice())
+        .bind([0xE2_u8; 32].as_slice())
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    }
+    transaction.commit().await.unwrap();
+}
+
+async fn insert_expired_organization_idempotency_backlog(
+    persistence: &PostgresPersistence,
+    organization_id: OrganizationId,
+    actor: UserId,
+) {
+    let mut transaction = begin_test_context(
+        persistence.test_pool(),
+        "platform_organization",
+        organization_id.to_string(),
+        String::new(),
+        "",
+        actor.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    for index in 0_u16..1_001 {
+        let mut key_hash = [0xE3; 32];
+        key_hash[..2].copy_from_slice(&index.to_be_bytes());
+        sqlx::query(
+            "INSERT INTO linex.organization_idempotency_records (\
+                id, organization_id, actor_user_id, operation, key_hash, request_fingerprint, \
+                response_status, response_body, created_at, expires_at\
+             ) VALUES ($1, $2, $3, 'membership.add', $4, $5, 201, '{}'::jsonb, \
+                transaction_timestamp() - interval '72 hours', \
+                transaction_timestamp() - interval '48 hours')",
+        )
+        .bind(IdempotencyRecordId::generate().as_uuid())
+        .bind(organization_id.as_uuid())
+        .bind(actor.as_uuid())
+        .bind(key_hash.as_slice())
+        .bind([0xE4_u8; 32].as_slice())
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    }
+    transaction.commit().await.unwrap();
 }
 
 fn custom_migrator(schema: &'static str, table: &'static str, sql: &'static str) -> Migrator {
@@ -1498,7 +1610,21 @@ async fn postgres_m2_2_contract() {
     let organization_a = OrganizationId::generate();
     let organization_b = OrganizationId::generate();
     let administrator = UserId::generate();
+    let member_a = UserId::generate();
+    let member_b = UserId::generate();
     let correlation = CorrelationId::generate();
+    let mut migration = migration_connection(&migration_url).await;
+    for user_id in [administrator, member_a, member_b] {
+        sqlx::query(
+            "INSERT INTO linex.users (id, created_at, lifecycle_state, revision, updated_at) \
+             VALUES ($1, transaction_timestamp(), 'active', 1, transaction_timestamp())",
+        )
+        .bind(user_id.as_uuid())
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    }
+    drop(migration);
     let mut platform_global = begin_test_context(
         persistence.test_pool(),
         "platform_global",
@@ -1512,11 +1638,27 @@ async fn postgres_m2_2_contract() {
     .unwrap();
     for organization in [organization_a, organization_b] {
         sqlx::query(
-            "INSERT INTO linex.organizations (id, created_at) \
-             VALUES ($1::uuid, $2::timestamptz)",
+            "INSERT INTO linex.organizations (\
+                id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id\
+             ) VALUES ($1::uuid, $2::timestamptz, $3, 'active', 1, transaction_timestamp(), $4)",
         )
         .bind(organization.to_string())
         .bind("2026-09-04T02:00:00+02:00")
+        .bind(format!("Organization {organization}"))
+        .bind(administrator.as_uuid())
+        .execute(&mut *platform_global)
+        .await
+        .unwrap();
+    }
+    for (organization, user_id) in [(organization_a, member_a), (organization_b, member_b)] {
+        sqlx::query(
+            "INSERT INTO linex.organization_memberships (\
+                id, organization_id, user_id, role, revision, created_at, updated_at\
+             ) VALUES ($1, $2, $3, 'member', 1, transaction_timestamp(), transaction_timestamp())",
+        )
+        .bind(MembershipId::generate().as_uuid())
+        .bind(organization.as_uuid())
+        .bind(user_id.as_uuid())
         .execute(&mut *platform_global)
         .await
         .unwrap();
@@ -1530,22 +1672,23 @@ async fn postgres_m2_2_contract() {
         .unwrap();
     assert_eq!(no_context_count, 0);
     assert!(
-        sqlx::query("INSERT INTO linex.organizations (id, created_at) VALUES ($1::uuid, now())",)
+        sqlx::query("INSERT INTO linex.organizations (id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id) VALUES ($1::uuid, now(), 'No context', 'active', 1, now(), $2)")
             .bind(OrganizationId::generate().to_string())
+            .bind(administrator.as_uuid())
             .execute(persistence.test_pool())
             .await
             .is_err()
     );
 
-    for (selected, hidden) in [
-        (organization_a, organization_b),
-        (organization_b, organization_a),
+    for (selected, hidden, member_id) in [
+        (organization_a, organization_b, member_a),
+        (organization_b, organization_a, member_b),
     ] {
         let mut tenant = begin_test_context(
             persistence.test_pool(),
             "tenant",
             selected.to_string(),
-            UserId::generate().to_string(),
+            member_id.to_string(),
             "",
             String::new(),
             CorrelationId::generate().to_string(),
@@ -1612,7 +1755,37 @@ async fn postgres_m2_2_contract() {
         .await
         .unwrap();
     assert_eq!(platform_count, 1);
+    let foreign_exact_delete = sqlx::query_scalar::<_, i32>(
+        "SELECT linex.delete_expired_organization_idempotency($1, $2, $3)",
+    )
+    .bind(organization_b.as_uuid())
+    .bind(administrator.as_uuid())
+    .bind([0xC7_u8; 32].as_slice())
+    .fetch_one(&mut *platform_organization)
+    .await;
+    assert!(foreign_exact_delete.is_err());
     platform_organization.rollback().await.unwrap();
+    assert_context_cleared(&persistence).await;
+
+    let mut platform_wrong_actor = begin_test_context(
+        persistence.test_pool(),
+        "platform_global",
+        String::new(),
+        String::new(),
+        "",
+        administrator.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let wrong_actor_exact_delete =
+        sqlx::query_scalar::<_, i32>("SELECT linex.delete_expired_platform_idempotency($1, $2)")
+            .bind(member_a.as_uuid())
+            .bind([0xC8_u8; 32].as_slice())
+            .fetch_one(&mut *platform_wrong_actor)
+            .await;
+    assert!(wrong_actor_exact_delete.is_err());
+    platform_wrong_actor.rollback().await.unwrap();
     assert_context_cleared(&persistence).await;
 
     let temporary_organization = OrganizationId::generate();
@@ -1628,10 +1801,12 @@ async fn postgres_m2_2_contract() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO linex.organizations (id, created_at) VALUES ($1::uuid, $2::timestamptz)",
+        "INSERT INTO linex.organizations (id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id) \
+         VALUES ($1::uuid, $2::timestamptz, 'Temporary', 'active', 1, transaction_timestamp(), $3)",
     )
     .bind(temporary_organization.to_string())
     .bind("2026-09-04T00:00:00Z")
+    .bind(administrator.as_uuid())
     .execute(&mut *platform_global)
     .await
     .unwrap();
@@ -1735,10 +1910,11 @@ async fn postgres_m2_2_contract() {
         .unwrap();
         assert!(
             sqlx::query(
-                "INSERT INTO linex.organizations (id, created_at) \
-                 VALUES ($1::uuid, now())",
+                "INSERT INTO linex.organizations (id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id) \
+                 VALUES ($1::uuid, now(), 'Invalid', 'active', 1, now(), $2)",
             )
             .bind(invalid_id)
+            .bind(administrator.as_uuid())
             .execute(&mut *invalid_version)
             .await
             .is_err()
@@ -1804,11 +1980,11 @@ async fn postgres_m2_2_contract() {
 
     // Exact history failures all remain not-ready and are never repaired.
     for mutation in [
-        "DELETE FROM linex._sqlx_migrations WHERE version = 5",
-        "UPDATE linex._sqlx_migrations SET success = false WHERE version = 5",
+        "DELETE FROM linex._sqlx_migrations WHERE version = 6",
+        "UPDATE linex._sqlx_migrations SET success = false WHERE version = 6",
         "UPDATE linex._sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
         "DELETE FROM linex._sqlx_migrations WHERE version = 1",
-        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (6, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
+        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (7, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
     ] {
         reset_schema(&migration_url).await;
         migrate(&runtime_url, &migration_url).await;
@@ -1894,7 +2070,7 @@ async fn postgres_m2_2_contract() {
             .fetch_all(&mut connection)
             .await
             .unwrap();
-    assert_eq!(applied_versions, [1, 2, 3, 4, 5]);
+    assert_eq!(applied_versions, [1, 2, 3, 4, 5, 6]);
 
     // A deliberately slow SQLx migration proves advisory-lock serialization.
     connection
@@ -1963,6 +2139,991 @@ async fn postgres_m2_2_contract() {
         assert_eq!(error.kind(), PersistenceErrorKind::Unavailable);
     }
 
+    reset_schema(&migration_url).await;
+    migrate(&runtime_url, &migration_url).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one real-database scenario verifies the coupled M2.3 invariants"
+)]
+async fn postgres_m2_3_contract() {
+    let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
+    let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
+    reset_schema(&migration_url).await;
+    migrate(&runtime_url, &migration_url).await;
+
+    let persistence = Arc::new(
+        PostgresPersistence::connect_lazy(
+            runtime_options(&runtime_url),
+            RuntimePoolConfig::new(8).unwrap(),
+        )
+        .unwrap(),
+    );
+    let admin_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            9_001,
+            "numeric-admin",
+            Some(("admin@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let owner_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            9_002,
+            "first-owner",
+            Some(("Owner@BÜCHER.example", true)),
+        ))
+        .await
+        .unwrap();
+    let target_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            9_003,
+            "second-owner",
+            Some(("second@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let ambiguous_a = persistence
+        .resolve_and_refresh(provider_identity(
+            9_004,
+            "ambiguous-a",
+            Some(("shared@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let _ambiguous_b = persistence
+        .resolve_and_refresh(provider_identity(
+            9_005,
+            "ambiguous-b",
+            Some(("SHARED@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let unverified_identity = persistence
+        .resolve_and_refresh(provider_identity(9_006, "unverified", None))
+        .await
+        .unwrap();
+    let suspended_admission_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            9_007,
+            "suspended-admission",
+            Some(("suspended@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let concurrent_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            9_008,
+            "concurrent-admission",
+            Some(("concurrent@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let refresh_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            9_009,
+            "refresh-race",
+            Some(("race@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let oauth_race_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            9_010,
+            "oauth-suspension-race",
+            Some(("oauth-race@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let expired_key_member_a = persistence
+        .resolve_and_refresh(provider_identity(
+            9_011,
+            "expired-key-member-a",
+            Some(("expired-key-a@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let expired_key_member_b = persistence
+        .resolve_and_refresh(provider_identity(
+            9_012,
+            "expired-key-member-b",
+            Some(("expired-key-b@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+
+    let allowlist = BTreeSet::from([9_001_i64]);
+    let admin_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        admin_identity.user_id,
+        CorrelationId::generate(),
+    );
+    let global_admin = authorize_platform_administrator(
+        admin_authenticated,
+        &admin_identity,
+        &allowlist,
+        PlatformScope::Global,
+    )
+    .unwrap();
+    let organization_id = OrganizationId::generate();
+    let create = CreateOrganizationCommand {
+        organization_id,
+        display_name: OrganizationName::new("  Acme Café  ").unwrap(),
+        first_membership_id: MembershipId::generate(),
+        first_owner_email: NormalizedEmail::new("owner@bücher.example").unwrap(),
+        idempotency: test_idempotency(0x11),
+    };
+    let created = persistence
+        .create_organization(global_admin, create.clone())
+        .await
+        .unwrap();
+    assert!(!created.replayed);
+    assert_eq!(created.first_owner.user_id, owner_identity.user_id);
+    assert_eq!(created.first_owner.role, OrganizationRole::Owner);
+    let replay = persistence
+        .create_organization(global_admin, create.clone())
+        .await
+        .unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.organization.id, created.organization.id);
+    assert_eq!(replay.first_owner.id, created.first_owner.id);
+    let mut mismatch = create.clone();
+    mismatch.idempotency.request_fingerprint = [0xFE; 32];
+    assert_eq!(
+        persistence
+            .create_organization(global_admin, mismatch)
+            .await,
+        Err(TenancyFailure::IdempotencyKeyReused)
+    );
+
+    let owner_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        owner_identity.user_id,
+        CorrelationId::generate(),
+    );
+    let owner_authorization = persistence
+        .membership_authorization(owner_authenticated, organization_id)
+        .await
+        .unwrap();
+    let owner_context = authorize_organization_owner(
+        authorize_organization_member(owner_authenticated, organization_id, owner_authorization)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        persistence
+            .remove_membership_as_owner(
+                owner_context,
+                created.first_owner.id,
+                Revision::new(1).unwrap(),
+            )
+            .await,
+        Err(TenancyFailure::FinalOwnerRequired)
+    );
+
+    let add = AddMembershipCommand {
+        membership_id: MembershipId::generate(),
+        email: NormalizedEmail::new("SECOND@example.invalid").unwrap(),
+        role: OrganizationRole::Member,
+        idempotency: test_idempotency(0x21),
+    };
+    let added = persistence
+        .add_membership_as_owner(owner_context, add.clone())
+        .await
+        .unwrap();
+    assert!(!added.replayed);
+    let add_replay = persistence
+        .add_membership_as_owner(owner_context, add.clone())
+        .await
+        .unwrap();
+    assert!(add_replay.replayed);
+    assert_eq!(add_replay.membership.id, added.membership.id);
+    let duplicate = AddMembershipCommand {
+        membership_id: MembershipId::generate(),
+        idempotency: test_idempotency(0x22),
+        ..add
+    };
+    assert_eq!(
+        persistence
+            .add_membership_as_owner(owner_context, duplicate)
+            .await,
+        Err(TenancyFailure::MembershipExists)
+    );
+
+    let organization_two = OrganizationId::generate();
+    let created_two = persistence
+        .create_organization(
+            global_admin,
+            CreateOrganizationCommand {
+                organization_id: organization_two,
+                display_name: OrganizationName::new("Other organization").unwrap(),
+                first_membership_id: MembershipId::generate(),
+                first_owner_email: NormalizedEmail::new("owner@xn--bcher-kva.example").unwrap(),
+                idempotency: test_idempotency(0x31),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(created_two.first_owner.user_id, owner_identity.user_id);
+
+    let scoped_admin_two = authorize_platform_administrator(
+        admin_authenticated,
+        &admin_identity,
+        &allowlist,
+        PlatformScope::Organization(organization_two),
+    )
+    .unwrap();
+    let reason = AdministrativeReason::new("M2.3 integration verification").unwrap();
+    let expiring_membership_command = AddMembershipCommand {
+        membership_id: MembershipId::generate(),
+        email: NormalizedEmail::new("expired-key-a@example.invalid").unwrap(),
+        role: OrganizationRole::Member,
+        idempotency: test_idempotency(0x3B),
+    };
+    let expiring_membership = persistence
+        .add_membership_as_admin(
+            scoped_admin_two,
+            &reason,
+            expiring_membership_command.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        expiring_membership.membership.user_id,
+        expired_key_member_a.user_id
+    );
+    assert!(
+        persistence
+            .add_membership_as_admin(
+                scoped_admin_two,
+                &reason,
+                expiring_membership_command.clone(),
+            )
+            .await
+            .unwrap()
+            .replayed
+    );
+    let changed_reason = AdministrativeReason::new("different support reason").unwrap();
+    let mut changed_reason_command = expiring_membership_command.clone();
+    changed_reason_command.membership_id = MembershipId::generate();
+    changed_reason_command.idempotency.request_fingerprint = [0xBC; 32];
+    assert_eq!(
+        persistence
+            .add_membership_as_admin(scoped_admin_two, &changed_reason, changed_reason_command,)
+            .await,
+        Err(TenancyFailure::IdempotencyKeyReused)
+    );
+
+    insert_expired_organization_idempotency_backlog(
+        &persistence,
+        organization_two,
+        admin_identity.user_id,
+    )
+    .await;
+    let mut membership_expiry = migration_connection(&migration_url).await;
+    install_platform_test_context(
+        &mut membership_expiry,
+        "platform_organization",
+        organization_two.to_string(),
+        admin_identity.user_id,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE linex.organization_idempotency_records \
+         SET created_at = transaction_timestamp() - interval '25 hours', \
+             expires_at = transaction_timestamp() - interval '1 hour' \
+         WHERE organization_id = $1 AND actor_user_id = $2 \
+           AND operation = 'membership.add' AND key_hash = $3",
+    )
+    .bind(organization_two.as_uuid())
+    .bind(admin_identity.user_id.as_uuid())
+    .bind(expiring_membership_command.idempotency.key_hash.as_slice())
+    .execute(&mut membership_expiry)
+    .await
+    .unwrap();
+    let reused_membership_key = persistence
+        .add_membership_as_admin(
+            scoped_admin_two,
+            &reason,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new("expired-key-b@example.invalid").unwrap(),
+                role: OrganizationRole::Member,
+                idempotency: expiring_membership_command.idempotency,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!reused_membership_key.replayed);
+    assert_eq!(
+        reused_membership_key.membership.user_id,
+        expired_key_member_b.user_id
+    );
+    let older_membership_backlog: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM linex.organization_idempotency_records \
+         WHERE organization_id = $1 AND expires_at <= transaction_timestamp()",
+    )
+    .bind(organization_two.as_uuid())
+    .fetch_one(&mut membership_expiry)
+    .await
+    .unwrap();
+    assert_eq!(older_membership_backlog, 1);
+    drop(membership_expiry);
+
+    let organization_three = OrganizationId::generate();
+    let created_three = persistence
+        .create_organization(
+            global_admin,
+            CreateOrganizationCommand {
+                organization_id: organization_three,
+                display_name: OrganizationName::new("Final Owner proof").unwrap(),
+                first_membership_id: MembershipId::generate(),
+                first_owner_email: NormalizedEmail::new("owner@xn--bcher-kva.example").unwrap(),
+                idempotency: test_idempotency(0x39),
+            },
+        )
+        .await
+        .unwrap();
+    let scoped_admin_three = authorize_platform_administrator(
+        admin_authenticated,
+        &admin_identity,
+        &allowlist,
+        PlatformScope::Organization(organization_three),
+    )
+    .unwrap();
+    assert_eq!(
+        persistence
+            .remove_membership_as_admin(
+                scoped_admin_three,
+                &reason,
+                created_three.first_owner.id,
+                created_three.first_owner.revision,
+            )
+            .await,
+        Err(TenancyFailure::FinalOwnerRequired)
+    );
+    assert_eq!(
+        persistence
+            .add_membership_as_admin(
+                scoped_admin_two,
+                &reason,
+                AddMembershipCommand {
+                    membership_id: MembershipId::generate(),
+                    email: NormalizedEmail::new("shared@example.invalid").unwrap(),
+                    role: OrganizationRole::Member,
+                    idempotency: test_idempotency(0x32),
+                },
+            )
+            .await,
+        Err(TenancyFailure::EligibleAccountNotFound)
+    );
+    for (email, key) in [
+        ("missing@example.invalid", 0x33),
+        ("unverified@example.invalid", 0x34),
+    ] {
+        assert_eq!(
+            persistence
+                .add_membership_as_admin(
+                    scoped_admin_two,
+                    &reason,
+                    AddMembershipCommand {
+                        membership_id: MembershipId::generate(),
+                        email: NormalizedEmail::new(email).unwrap(),
+                        role: OrganizationRole::Member,
+                        idempotency: test_idempotency(key),
+                    },
+                )
+                .await,
+            Err(TenancyFailure::EligibleAccountNotFound)
+        );
+    }
+    let suspended_admission = persistence
+        .transition_user(
+            global_admin,
+            &reason,
+            suspended_admission_identity.user_id,
+            Revision::new(1).unwrap(),
+            UserState::Suspended,
+            &[9_001],
+        )
+        .await
+        .unwrap();
+    assert_eq!(suspended_admission.state, UserState::Suspended);
+    assert_eq!(
+        persistence
+            .add_membership_as_admin(
+                scoped_admin_two,
+                &reason,
+                AddMembershipCommand {
+                    membership_id: MembershipId::generate(),
+                    email: NormalizedEmail::new("suspended@example.invalid").unwrap(),
+                    role: OrganizationRole::Member,
+                    idempotency: test_idempotency(0x35),
+                },
+            )
+            .await,
+        Err(TenancyFailure::EligibleAccountNotFound)
+    );
+
+    let concurrent_add_one = {
+        let persistence = persistence.clone();
+        let reason = reason.clone();
+        tokio::spawn(async move {
+            persistence
+                .add_membership_as_admin(
+                    scoped_admin_two,
+                    &reason,
+                    AddMembershipCommand {
+                        membership_id: MembershipId::generate(),
+                        email: NormalizedEmail::new("concurrent@example.invalid").unwrap(),
+                        role: OrganizationRole::Member,
+                        idempotency: test_idempotency(0x36),
+                    },
+                )
+                .await
+        })
+    };
+    let concurrent_add_two = {
+        let persistence = persistence.clone();
+        let reason = reason.clone();
+        tokio::spawn(async move {
+            persistence
+                .add_membership_as_admin(
+                    scoped_admin_two,
+                    &reason,
+                    AddMembershipCommand {
+                        membership_id: MembershipId::generate(),
+                        email: NormalizedEmail::new("CONCURRENT@example.invalid").unwrap(),
+                        role: OrganizationRole::Member,
+                        idempotency: test_idempotency(0x37),
+                    },
+                )
+                .await
+        })
+    };
+    let (concurrent_add_one, concurrent_add_two) =
+        tokio::join!(concurrent_add_one, concurrent_add_two);
+    let concurrent_outcomes = [concurrent_add_one.unwrap(), concurrent_add_two.unwrap()];
+    assert_eq!(
+        concurrent_outcomes
+            .iter()
+            .filter(|outcome| outcome.is_ok())
+            .count(),
+        1
+    );
+    assert_eq!(
+        concurrent_outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, Err(TenancyFailure::MembershipExists)))
+            .count(),
+        1
+    );
+
+    let admission_race = {
+        let persistence = persistence.clone();
+        let reason = reason.clone();
+        tokio::spawn(async move {
+            persistence
+                .add_membership_as_admin(
+                    scoped_admin_two,
+                    &reason,
+                    AddMembershipCommand {
+                        membership_id: MembershipId::generate(),
+                        email: NormalizedEmail::new("race@example.invalid").unwrap(),
+                        role: OrganizationRole::Member,
+                        idempotency: test_idempotency(0x38),
+                    },
+                )
+                .await
+        })
+    };
+    let refresh_race = {
+        let persistence = persistence.clone();
+        tokio::spawn(async move {
+            persistence
+                .resolve_and_refresh(provider_identity(
+                    9_009,
+                    "refresh-race-renamed",
+                    Some(("after-race@example.invalid", true)),
+                ))
+                .await
+        })
+    };
+    let (admission_race, refresh_race) = tokio::join!(admission_race, refresh_race);
+    let admission_race = admission_race.unwrap();
+    refresh_race.unwrap().unwrap();
+    assert!(matches!(
+        &admission_race,
+        Ok(_) | Err(TenancyFailure::EligibleAccountNotFound)
+    ));
+    let admin_members = persistence
+        .list_admin_members(scoped_admin_two, &reason, None, 100)
+        .await
+        .unwrap();
+    assert_eq!(
+        admin_members
+            .items
+            .iter()
+            .any(|member| member.user_id == refresh_identity.user_id),
+        admission_race.is_ok()
+    );
+    assert!(
+        admin_members
+            .items
+            .iter()
+            .any(|member| member.user_id == concurrent_identity.user_id)
+    );
+    assert_eq!(
+        unverified_identity.verified_email_status,
+        VerifiedEmailStatus::Missing
+    );
+
+    persistence
+        .resolve_and_refresh(provider_identity(
+            9_003,
+            "renamed-second-owner",
+            Some(("changed@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let members = persistence
+        .list_members(owner_context.member(), None, 25)
+        .await
+        .unwrap();
+    assert!(
+        members
+            .items
+            .iter()
+            .any(|membership| membership.user_id == target_identity.user_id)
+    );
+
+    let promoted = persistence
+        .change_membership_as_owner(
+            owner_context,
+            added.membership.id,
+            Revision::new(1).unwrap(),
+            OrganizationRole::Owner,
+        )
+        .await
+        .unwrap();
+    let target_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        target_identity.user_id,
+        CorrelationId::generate(),
+    );
+    let target_authorization = persistence
+        .membership_authorization(target_authenticated, organization_id)
+        .await
+        .unwrap();
+    let target_owner = authorize_organization_owner(
+        authorize_organization_member(target_authenticated, organization_id, target_authorization)
+            .unwrap(),
+    )
+    .unwrap();
+    let first = {
+        let persistence = persistence.clone();
+        tokio::spawn(async move {
+            persistence
+                .change_membership_as_owner(
+                    owner_context,
+                    created.first_owner.id,
+                    Revision::new(1).unwrap(),
+                    OrganizationRole::Member,
+                )
+                .await
+        })
+    };
+    let second = {
+        let persistence = persistence.clone();
+        tokio::spawn(async move {
+            persistence
+                .change_membership_as_owner(
+                    target_owner,
+                    promoted.id,
+                    promoted.revision,
+                    OrganizationRole::Member,
+                )
+                .await
+        })
+    };
+    let (first, second) = tokio::join!(first, second);
+    let outcomes = [first.unwrap(), second.unwrap()];
+    assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|result| matches!(result, Err(TenancyFailure::FinalOwnerRequired)))
+            .count(),
+        1
+    );
+
+    let scoped_admin = authorize_platform_administrator(
+        admin_authenticated,
+        &admin_identity,
+        &allowlist,
+        PlatformScope::Organization(organization_id),
+    )
+    .unwrap();
+    let suspended = persistence
+        .transition_organization(
+            scoped_admin,
+            &AdministrativeReason::new("Security review hold").unwrap(),
+            Revision::new(1).unwrap(),
+            OrganizationState::Suspended,
+        )
+        .await
+        .unwrap();
+    assert_eq!(suspended.state, OrganizationState::Suspended);
+    let suspended_authorization = persistence
+        .membership_authorization(owner_authenticated, organization_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        authorize_organization_member(
+            owner_authenticated,
+            organization_id,
+            suspended_authorization,
+        ),
+        Err(TenancyFailure::OrganizationSuspended)
+    );
+    let active_authorization = persistence
+        .membership_authorization(owner_authenticated, organization_two)
+        .await
+        .unwrap();
+    let active_member =
+        authorize_organization_member(owner_authenticated, organization_two, active_authorization)
+            .unwrap();
+    assert_eq!(
+        persistence
+            .get_organization(active_member)
+            .await
+            .unwrap()
+            .state,
+        OrganizationState::Active
+    );
+    let self_organizations = persistence
+        .list_current_organizations(owner_authenticated, None, 25)
+        .await
+        .unwrap();
+    assert_eq!(self_organizations.items.len(), 3);
+
+    let oauth_race_attempt_id = OAuthAttemptId::generate();
+    OAuthAttemptStore::create(
+        persistence.as_ref(),
+        OAuthAttemptCreate {
+            id: oauth_race_attempt_id,
+            state_hash: [0xE1; 32],
+            browser_binding_hash: [0xE2; 32],
+            pkce_verifier: ProtocolSecret::new(vec![b'R'; 43]),
+        },
+    )
+    .await
+    .unwrap();
+    persistence.claim([0xE1; 32], [0xE2; 32]).await.unwrap();
+    let oauth_session_verifier = [0xE3; 32];
+    let oauth_completion_verifier = [0xE4; 32];
+    let oauth_finalize_race = {
+        let persistence = persistence.clone();
+        tokio::spawn(async move {
+            persistence
+                .finalize_login(OAuthLoginFinalization {
+                    attempt_id: oauth_race_attempt_id,
+                    user_id: oauth_race_identity.user_id,
+                    session_id: SessionId::generate(),
+                    session_verifier_hash: SessionVerifierHash::new(oauth_session_verifier),
+                    session_csrf_token: CsrfToken::new([0xE5; 32]),
+                    previous_session_verifier_hash: None,
+                    completion_verifier_hash: oauth_completion_verifier,
+                    request_id: CorrelationId::generate(),
+                })
+                .await
+        })
+    };
+    let oauth_suspension_race = {
+        let persistence = persistence.clone();
+        let reason = reason.clone();
+        tokio::spawn(async move {
+            persistence
+                .transition_user(
+                    global_admin,
+                    &reason,
+                    oauth_race_identity.user_id,
+                    Revision::new(1).unwrap(),
+                    UserState::Suspended,
+                    &[9_001],
+                )
+                .await
+        })
+    };
+    let (oauth_finalize_race, oauth_suspension_race) =
+        tokio::join!(oauth_finalize_race, oauth_suspension_race);
+    let oauth_finalize_race = oauth_finalize_race.unwrap();
+    assert_eq!(
+        oauth_suspension_race.unwrap().unwrap().state,
+        UserState::Suspended
+    );
+    let completion = persistence
+        .consume(oauth_completion_verifier)
+        .await
+        .unwrap();
+    match oauth_finalize_race {
+        Ok(session) => {
+            assert_eq!(session.user_id, oauth_race_identity.user_id);
+            assert_eq!(completion.outcome, OAuthCompletionOutcome::Authenticated);
+        }
+        Err(AuthFailure::AccountSuspended) => {
+            assert_eq!(completion.outcome, OAuthCompletionOutcome::AccountSuspended);
+        }
+        other => panic!("unexpected OAuth/suspension race outcome: {other:?}"),
+    }
+    assert!(matches!(
+        persistence
+            .authenticate_and_renew(SessionVerifierHash::new(oauth_session_verifier))
+            .await,
+        Err(SessionFailure::Invalid)
+    ));
+
+    insert_expired_platform_idempotency_backlog(&persistence, admin_identity.user_id).await;
+    let mut expiry_check = migration_connection(&migration_url).await;
+    install_platform_test_context(
+        &mut expiry_check,
+        "platform_global",
+        String::new(),
+        admin_identity.user_id,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE linex.platform_idempotency_records \
+         SET created_at = transaction_timestamp() - interval '25 hours', \
+             expires_at = transaction_timestamp() - interval '1 hour' \
+         WHERE response_location = $1",
+    )
+    .bind(format!("/api/v1/admin/organizations/{organization_id}"))
+    .execute(&mut expiry_check)
+    .await
+    .unwrap();
+    let reused_platform_key = persistence
+        .create_organization(
+            global_admin,
+            CreateOrganizationCommand {
+                organization_id: OrganizationId::generate(),
+                display_name: OrganizationName::new("Exact idempotency replacement proof").unwrap(),
+                first_membership_id: MembershipId::generate(),
+                first_owner_email: NormalizedEmail::new("owner@xn--bcher-kva.example").unwrap(),
+                idempotency: test_idempotency(0x11),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!reused_platform_key.replayed);
+    let expired_record_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM linex.platform_idempotency_records \
+         WHERE response_location = $1)",
+    )
+    .bind(format!("/api/v1/admin/organizations/{organization_id}"))
+    .fetch_one(&mut expiry_check)
+    .await
+    .unwrap();
+    assert!(!expired_record_exists);
+    let older_platform_backlog: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM linex.platform_idempotency_records \
+         WHERE expires_at <= transaction_timestamp()",
+    )
+    .fetch_one(&mut expiry_check)
+    .await
+    .unwrap();
+    assert_eq!(older_platform_backlog, 1);
+    drop(expiry_check);
+
+    let verifier = [0xD1; 32];
+    let rotating_session = persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: target_identity.user_id,
+            verifier_hash: SessionVerifierHash::new(verifier),
+            csrf_token: CsrfToken::new([0xD2; 32]),
+        })
+        .await
+        .unwrap();
+    let replacement_verifier = [0xD3; 32];
+    let rotation_race = {
+        let persistence = persistence.clone();
+        tokio::spawn(async move {
+            persistence
+                .rotate(SessionRotation {
+                    current_session_id: rotating_session.id,
+                    replacement_session_id: SessionId::generate(),
+                    replacement_verifier_hash: SessionVerifierHash::new(replacement_verifier),
+                    replacement_csrf_token: CsrfToken::new([0xD4; 32]),
+                })
+                .await
+        })
+    };
+    let suspension_race = {
+        let persistence = persistence.clone();
+        tokio::spawn(async move {
+            persistence
+                .transition_user(
+                    global_admin,
+                    &AdministrativeReason::new("Confirmed account compromise").unwrap(),
+                    target_identity.user_id,
+                    Revision::new(1).unwrap(),
+                    UserState::Suspended,
+                    &[9_001],
+                )
+                .await
+        })
+    };
+    let (rotation_race, suspension_race) = tokio::join!(rotation_race, suspension_race);
+    assert!(matches!(
+        rotation_race.unwrap(),
+        Ok(_) | Err(SessionFailure::Invalid)
+    ));
+    let suspended_user = suspension_race.unwrap().unwrap();
+    assert_eq!(suspended_user.state, UserState::Suspended);
+    let replica = PostgresPersistence::connect_lazy(
+        runtime_options(&runtime_url),
+        RuntimePoolConfig::new(2).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        replica
+            .authenticate_and_renew(SessionVerifierHash::new(verifier))
+            .await,
+        Err(SessionFailure::Invalid)
+    ));
+    assert!(matches!(
+        replica
+            .authenticate_and_renew(SessionVerifierHash::new(replacement_verifier))
+            .await,
+        Err(SessionFailure::Invalid)
+    ));
+    persistence
+        .transition_user(
+            global_admin,
+            &AdministrativeReason::new("Investigation completed").unwrap(),
+            target_identity.user_id,
+            suspended_user.revision,
+            UserState::Active,
+            &[9_001],
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        replica
+            .authenticate_and_renew(SessionVerifierHash::new(verifier))
+            .await,
+        Err(SessionFailure::Invalid)
+    ));
+    assert_eq!(
+        persistence
+            .transition_user(
+                global_admin,
+                &reason,
+                admin_identity.user_id,
+                Revision::new(1).unwrap(),
+                UserState::Suspended,
+                &[9_001],
+            )
+            .await,
+        Err(TenancyFailure::AdministratorLockoutPrevented)
+    );
+    replica.close().await;
+
+    let mut migration = migration_connection(&migration_url).await;
+    sqlx::query("REVOKE INSERT ON linex.audit_events FROM linex_runtime")
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    let failed = persistence
+        .transition_organization(
+            scoped_admin_two,
+            &AdministrativeReason::new("Audit failure rollback proof").unwrap(),
+            Revision::new(1).unwrap(),
+            OrganizationState::Suspended,
+        )
+        .await;
+    assert_eq!(failed, Err(TenancyFailure::Unavailable));
+    let mut platform_check = begin_test_context(
+        persistence.test_pool(),
+        "platform_organization",
+        organization_two.to_string(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let unchanged: (String, i64) =
+        sqlx::query_as("SELECT lifecycle_state, revision FROM linex.organizations WHERE id = $1")
+            .bind(organization_two.as_uuid())
+            .fetch_one(&mut *platform_check)
+            .await
+            .unwrap();
+    platform_check.rollback().await.unwrap();
+    assert_eq!(unchanged, ("active".to_owned(), 1));
+    sqlx::query("GRANT INSERT ON linex.audit_events TO linex_runtime")
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE linex.audit_events DISABLE ROW LEVEL SECURITY")
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    let audit: (i64, bool) = sqlx::query_as(
+        "SELECT count(*), bool_and( \
+            position('@' in COALESCE(before_state::text, '')) = 0 \
+            AND position('@' in COALESCE(after_state::text, '')) = 0) \
+         FROM linex.audit_events",
+    )
+    .fetch_one(&mut migration)
+    .await
+    .unwrap();
+    sqlx::query("ALTER TABLE linex.audit_events ENABLE ROW LEVEL SECURITY")
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE linex.audit_events FORCE ROW LEVEL SECURITY")
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    assert!(audit.0 >= 9);
+    assert!(audit.1);
+    let mut platform_check = begin_test_context(
+        persistence.test_pool(),
+        "platform_global",
+        String::new(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let structural: (i64, i64) = sqlx::query_as(
+        "SELECT \
+            (SELECT count(*) FROM linex.organizations WHERE id = $1), \
+            (SELECT count(*) FROM linex.organization_memberships WHERE organization_id = $1)",
+    )
+    .bind(organization_id.as_uuid())
+    .fetch_one(&mut *platform_check)
+    .await
+    .unwrap();
+    assert_eq!(structural.0, 1);
+    assert_eq!(structural.1, 2);
+    platform_check.rollback().await.unwrap();
+    drop(migration);
+
+    let no_context_memberships: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM linex.organization_memberships")
+            .fetch_one(persistence.test_pool())
+            .await
+            .unwrap();
+    assert_eq!(no_context_memberships, 0);
+    assert_eq!(ambiguous_a.github_user_id.get(), 9_004);
+
+    persistence.close().await;
     reset_schema(&migration_url).await;
     migrate(&runtime_url, &migration_url).await;
 }

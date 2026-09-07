@@ -325,7 +325,6 @@ pub struct PlatformDefaults {
 }
 
 /// Complete M1.3 configuration model, including typed deferred families.
-#[derive(Debug)]
 pub struct ManagerConfig {
     pub runtime: RuntimeConfig,
     pub database: DatabaseConfig,
@@ -334,11 +333,31 @@ pub struct ManagerConfig {
     pub github_app: Option<GitHubAppConfig>,
     pub hetzner: Option<HetznerConfig>,
     pub encryption: Option<EncryptionConfig>,
-    pub platform_admin_github_ids: Vec<u64>,
+    pub platform_admin_github_ids: Vec<i64>,
     pub codex: Option<CodexConfig>,
     pub worker: Option<WorkerConfig>,
     pub session: SessionConfig,
     pub defaults: PlatformDefaults,
+}
+
+impl fmt::Debug for ManagerConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ManagerConfig")
+            .field("runtime", &self.runtime)
+            .field("database", &self.database)
+            .field("s3", &self.s3)
+            .field("github_oauth", &self.github_oauth)
+            .field("github_app", &self.github_app)
+            .field("hetzner", &self.hetzner)
+            .field("encryption", &self.encryption)
+            .field("platform_admin_github_ids", &"<redacted>")
+            .field("codex", &self.codex)
+            .field("worker", &self.worker)
+            .field("session", &self.session)
+            .field("defaults", &self.defaults)
+            .finish()
+    }
 }
 
 /// Successful configuration load plus deferred development/test warnings.
@@ -381,10 +400,10 @@ impl ManagerConfig {
         let (github_oauth, github_app) = load_github(&values, secret_reader, environment)?;
         let hetzner = load_hetzner(&values, secret_reader)?;
         let encryption = load_encryption(&values, secret_reader, environment)?;
-        let platform_admin_github_ids = parse_id_list(
+        let platform_admin_github_ids = parse_platform_admin_ids(
             optional(&values, "LINEX_PLATFORM_ADMIN_GITHUB_IDS").unwrap_or_default(),
             "LINEX_PLATFORM_ADMIN_GITHUB_IDS",
-            true,
+            !environment.is_production(),
         )?;
         let codex = load_codex(&values, environment)?;
         let worker = load_worker(&values)?;
@@ -1447,6 +1466,28 @@ fn parse_id_list(value: &str, setting: &str, allow_empty: bool) -> Result<Vec<u6
         result.push(id);
     }
     Ok(result)
+}
+
+fn parse_platform_admin_ids(
+    value: &str,
+    setting: &str,
+    allow_empty: bool,
+) -> Result<Vec<i64>, ConfigError> {
+    if value.is_empty() {
+        return if allow_empty {
+            Ok(Vec::new())
+        } else {
+            Err(ConfigError::new(setting, ConfigErrorKind::InvalidValue))
+        };
+    }
+    let mut unique = BTreeSet::new();
+    for item in value.split(',') {
+        let id = parse_bounded(item, setting, 1_i64, i64::MAX)?;
+        if !unique.insert(id) || unique.len() > 32 {
+            return Err(ConfigError::new(setting, ConfigErrorKind::InvalidValue));
+        }
+    }
+    Ok(unique.into_iter().collect())
 }
 
 fn valid_date_version(value: &str) -> bool {

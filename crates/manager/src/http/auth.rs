@@ -10,9 +10,9 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use linex_application::{
-    AuthFailure, AuthenticatedIdentity, CsrfToken, OAuthAttemptClaim, OAuthAttemptCreate,
-    OAuthCompletionOutcome, OAuthFailureFinalization, OAuthLoginFinalization, ProtocolSecret,
-    SessionFailure,
+    AuthFailure, AuthenticatedIdentity, AuthenticatedUserContext, CsrfToken, OAuthAttemptClaim,
+    OAuthAttemptCreate, OAuthCompletionOutcome, OAuthFailureFinalization, OAuthLoginFinalization,
+    ProtocolSecret, SessionFailure,
 };
 use linex_domain::{CorrelationId, ErrorCode, OAuthAttemptId, SessionId, VerifiedEmailStatus};
 use serde::{Deserialize, Serialize};
@@ -80,6 +80,7 @@ pub enum VerifiedEmailStatusDto {
 #[serde(rename_all = "snake_case")]
 pub enum OrganizationAccessDto {
     None,
+    Available,
 }
 
 /// Create a short-lived browser-bound GitHub OAuth authorization.
@@ -335,7 +336,7 @@ async fn callback_inner(
         .and_then(|value| decode_cookie_secret(&value))
         .ok()
         .map(|value| hash_secret(b"human-session", value.expose()));
-    let session = state
+    let session = match state
         .callback_finalizer
         .finalize_login(OAuthLoginFinalization {
             attempt_id,
@@ -349,7 +350,14 @@ async fn callback_inner(
             completion_verifier_hash: hash_secret(b"oauth-completion", completion_raw.expose()),
             request_id,
         })
-        .await?;
+        .await
+    {
+        Ok(session) => session,
+        Err(AuthFailure::AccountSuspended) => {
+            return Ok(completion_response(state, &completion_raw, None));
+        }
+        Err(failure) => return Err(failure),
+    };
     Ok(completion_response(
         state,
         &completion_raw,
@@ -578,6 +586,7 @@ async fn consume_completion_inner(
         OAuthCompletionOutcome::EmailVerificationRequired => {
             Err(AuthFailure::EmailVerificationRequired.into())
         }
+        OAuthCompletionOutcome::AccountSuspended => Err(AuthFailure::AccountSuspended.into()),
         OAuthCompletionOutcome::InvalidScope => Err(AuthFailure::InvalidScope.into()),
         OAuthCompletionOutcome::ProviderUnavailable => Err(AuthFailure::ProviderUnavailable.into()),
         OAuthCompletionOutcome::RateLimited(retry_after) => {
@@ -618,6 +627,23 @@ pub async fn me(
         .await
         .map_err(|failure| api_error(failure, request_id))?;
     let invitation_eligible = identity.verified_email_status == VerifiedEmailStatus::Available;
+    let organization_access = if let Some(tenancy) = &state.tenancy {
+        let page = tenancy
+            .list_current_organizations(
+                AuthenticatedUserContext::from_authenticated_session(identity.user_id, request_id),
+                None,
+                1,
+            )
+            .await
+            .map_err(|failure| super::organizations::tenancy_error(failure, request_id))?;
+        if page.items.is_empty() {
+            OrganizationAccessDto::None
+        } else {
+            OrganizationAccessDto::Available
+        }
+    } else {
+        OrganizationAccessDto::None
+    };
     Ok(Json(CurrentUserResponse {
         id: identity.user_id,
         github_login: identity.login,
@@ -627,7 +653,7 @@ pub async fn me(
             VerifiedEmailStatus::Missing => VerifiedEmailStatusDto::Missing,
         },
         invitation_eligible,
-        organization_access: OrganizationAccessDto::None,
+        organization_access,
         platform_administrator: state
             .platform_admin_github_ids
             .contains(&identity.github_user_id.get()),
@@ -714,7 +740,6 @@ pub async fn logout(
             tracing::info!(
                 target: "linex_manager",
                 request_id = %request_id,
-                session_id = %browser.0.id,
                 user_id = %browser.0.user_id,
                 revocation_reason = "current_logout",
                 "browser_session_revoked"
@@ -812,6 +837,7 @@ const fn completion_outcome(failure: AuthFailure) -> OAuthCompletionOutcome {
         AuthFailure::InvalidFlow => OAuthCompletionOutcome::InvalidFlow,
         AuthFailure::ProviderDenied => OAuthCompletionOutcome::ProviderDenied,
         AuthFailure::EmailVerificationRequired => OAuthCompletionOutcome::EmailVerificationRequired,
+        AuthFailure::AccountSuspended => OAuthCompletionOutcome::AccountSuspended,
         AuthFailure::InvalidScope => OAuthCompletionOutcome::InvalidScope,
         AuthFailure::InvalidProviderResponse
         | AuthFailure::ProviderUnavailable
@@ -826,6 +852,7 @@ const fn api_error(failure: AuthFailure, request_id: CorrelationId) -> ApiError 
         AuthFailure::InvalidFlow => ErrorCode::OAuthFlowInvalid,
         AuthFailure::ProviderDenied => ErrorCode::OAuthProviderDenied,
         AuthFailure::EmailVerificationRequired => ErrorCode::OAuthEmailVerificationRequired,
+        AuthFailure::AccountSuspended => ErrorCode::AccountSuspended,
         AuthFailure::InvalidScope => ErrorCode::OAuthScopeInvalid,
         AuthFailure::InvalidProviderResponse | AuthFailure::ProviderUnavailable => {
             ErrorCode::OAuthProviderUnavailable
@@ -878,6 +905,7 @@ const fn callback_failure_category(failure: AuthFailure) -> &'static str {
         AuthFailure::InvalidFlow => "invalid_flow",
         AuthFailure::ProviderDenied => "provider_denied",
         AuthFailure::EmailVerificationRequired => "email_verification_required",
+        AuthFailure::AccountSuspended => "account_suspended",
         AuthFailure::InvalidScope => "invalid_scope",
         AuthFailure::InvalidProviderResponse => "invalid_provider_response",
         AuthFailure::ProviderUnavailable => "provider_unavailable",

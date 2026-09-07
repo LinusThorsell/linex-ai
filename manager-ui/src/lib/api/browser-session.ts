@@ -16,6 +16,17 @@ export type LogoutResult =
   | { kind: 'already_inactive'; failure: SafeApiFailure }
   | { kind: 'failure'; failure: SafeApiFailure };
 
+type ApiOperationResult = {
+  data?: unknown;
+  error?: unknown;
+  response?: Response;
+};
+
+export type AuthenticatedMutationResult<T extends ApiOperationResult> =
+  | { kind: 'response'; result: T }
+  | { kind: 'already_inactive'; failure: SafeApiFailure }
+  | { kind: 'failure'; failure: SafeApiFailure };
+
 function clearCsrfToken() {
   csrfTokenInMemory = undefined;
   csrfRequest = undefined;
@@ -43,6 +54,35 @@ async function loadCsrfToken(): Promise<CsrfLoadResult> {
   const result = await csrfRequest;
   csrfRequest = undefined;
   return result;
+}
+
+export async function runAuthenticatedMutation<T extends ApiOperationResult>(
+  operation: (csrfToken: string) => Promise<T>,
+): Promise<AuthenticatedMutationResult<T>> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const csrf = await loadCsrfToken();
+    if (csrf.kind !== 'available') return csrf;
+    try {
+      const result = await operation(csrf.token);
+      const failure = safeApiFailure(result.error);
+      if (result.response?.status === 401) {
+        clearCsrfToken();
+        return { kind: 'already_inactive', failure };
+      }
+      if (
+        result.response?.status === 403 &&
+        failure.code === 'csrf_validation_failed' &&
+        attempt === 0
+      ) {
+        clearCsrfToken();
+        continue;
+      }
+      return { kind: 'response', result };
+    } catch {
+      return { kind: 'failure', failure: safeApiFailure(undefined) };
+    }
+  }
+  return { kind: 'failure', failure: safeApiFailure(undefined) };
 }
 
 export async function logoutCurrentSession(): Promise<LogoutResult> {

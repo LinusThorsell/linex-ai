@@ -49,3 +49,18 @@ test('generated client keeps all lint rules except its generator-owned explicit-
     1,
   );
 });
+
+test('generic registry Button alone may delegate internal route resolution to callers', async () => {
+  const source = '<script lang="ts">let href = "/";</script><a {href}>Go</a>';
+  const rule = 'svelte/no-navigation-without-resolve';
+
+  assert.equal(
+    (await ruleMessages(source, 'manager-ui/src/lib/components/ui/button/button.svelte', rule))
+      .length,
+    0,
+  );
+  assert.equal(
+    (await ruleMessages(source, 'manager-ui/src/lib/components/another-link.svelte', rule)).length,
+    1,
+  );
+});
