@@ -1,6 +1,6 @@
 # Manager API contract shell
 
-ADR-0004 defines the public compatibility and generation policy. M1.3 established `/api/v1` and the operational health endpoints. M2.1 adds GitHub OAuth initiation/completion and a read-only authenticated identity projection. M2.2 adds CSRF-token acquisition and committed current-session logout under ADR-0010. M2.3 adds organization, membership, suspension, and audited platform-administration contracts under ADR-0012.
+ADR-0004 defines the public compatibility and generation policy. M1.3 established `/api/v1` and the operational health endpoints. M2.1 adds GitHub OAuth initiation/completion and a read-only authenticated identity projection. M2.2 adds CSRF-token acquisition and committed current-session logout under ADR-0010. M2.3 adds organization, membership, suspension, and audited platform-administration contracts under ADR-0012. M2.4 adds project-role administration and capability-specific current-authority checks under ADR-0014.
 
 ## Health endpoints
 
@@ -88,26 +88,30 @@ methods therefore require exact UI `Origin`, JSON content type, the current
 session's `X-CSRF-Token`, and valid Fetch Metadata when supplied. A client
 cannot opt out per route.
 
-| Route                                                                                | Authorization                                             | Success                                            |
-| ------------------------------------------------------------------------------------ | --------------------------------------------------------- | -------------------------------------------------- |
-| `GET /api/v1/me/organizations`                                                       | current active user                                       | 200 current-user page                              |
-| `GET /api/v1/organizations/{organization_id}`                                        | active organization member                                | 200 organization + `ETag`                          |
-| `PATCH /api/v1/organizations/{organization_id}`                                      | Owner                                                     | 200 organization + `ETag`                          |
-| `GET /api/v1/organizations/{organization_id}/members`                                | active organization member                                | 200 member page                                    |
-| `POST /api/v1/organizations/{organization_id}/members`                               | Owner                                                     | 201 member + `Location` + `ETag`                   |
-| `PATCH /api/v1/organizations/{organization_id}/members/{membership_id}`              | Owner                                                     | 200 member + `ETag`                                |
-| `DELETE /api/v1/organizations/{organization_id}/members/{membership_id}`             | Owner                                                     | 204                                                |
-| `GET /api/v1/admin/configuration`                                                    | configured platform administrator                         | 200 fingerprint and count                          |
-| `GET /api/v1/admin/organizations`                                                    | configured platform administrator                         | 200 organization page                              |
-| `POST /api/v1/admin/organizations`                                                   | configured platform administrator                         | 201 organization/first Owner + `Location` + `ETag` |
-| `GET/PATCH /api/v1/admin/organizations/{organization_id}`                            | reason-bearing organization-scoped platform administrator | 200 organization + `ETag`                          |
-| `POST /api/v1/admin/organizations/{organization_id}/suspend`                         | reason-bearing organization-scoped platform administrator | 200 organization + `ETag`                          |
-| `POST /api/v1/admin/organizations/{organization_id}/reactivate`                      | reason-bearing organization-scoped platform administrator | 200 organization + `ETag`                          |
-| `GET/POST /api/v1/admin/organizations/{organization_id}/members`                     | reason-bearing organization-scoped platform administrator | 200 page / 201 member                              |
-| `PATCH/DELETE /api/v1/admin/organizations/{organization_id}/members/{membership_id}` | reason-bearing organization-scoped platform administrator | 200 member / 204                                   |
-| `GET /api/v1/admin/users/{user_id}`                                                  | reason-bearing global platform administrator              | 200 user + `ETag`                                  |
-| `POST /api/v1/admin/users/{user_id}/suspend`                                         | reason-bearing global platform administrator              | 200 user + `ETag`                                  |
-| `POST /api/v1/admin/users/{user_id}/reactivate`                                      | reason-bearing global platform administrator              | 200 user + `ETag`                                  |
+| Route                                                                                                    | Authorization                                             | Success                                            |
+| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | -------------------------------------------------- |
+| `GET /api/v1/me/organizations`                                                                           | current active user                                       | 200 current-user page                              |
+| `GET /api/v1/organizations/{organization_id}`                                                            | active organization member                                | 200 organization + `ETag`                          |
+| `PATCH /api/v1/organizations/{organization_id}`                                                          | Owner                                                     | 200 organization + `ETag`                          |
+| `GET /api/v1/organizations/{organization_id}/members`                                                    | active organization member                                | 200 member page                                    |
+| `POST /api/v1/organizations/{organization_id}/members`                                                   | Owner                                                     | 201 member + `Location` + `ETag`                   |
+| `PATCH /api/v1/organizations/{organization_id}/members/{membership_id}`                                  | Owner                                                     | 200 member + `ETag`                                |
+| `DELETE /api/v1/organizations/{organization_id}/members/{membership_id}`                                 | Owner                                                     | 204                                                |
+| `GET /api/v1/admin/configuration`                                                                        | configured platform administrator                         | 200 fingerprint and count                          |
+| `GET /api/v1/admin/organizations`                                                                        | configured platform administrator                         | 200 organization page                              |
+| `POST /api/v1/admin/organizations`                                                                       | configured platform administrator                         | 201 organization/first Owner + `Location` + `ETag` |
+| `GET/PATCH /api/v1/admin/organizations/{organization_id}`                                                | reason-bearing organization-scoped platform administrator | 200 organization + `ETag`                          |
+| `POST /api/v1/admin/organizations/{organization_id}/suspend`                                             | reason-bearing organization-scoped platform administrator | 200 organization + `ETag`                          |
+| `POST /api/v1/admin/organizations/{organization_id}/reactivate`                                          | reason-bearing organization-scoped platform administrator | 200 organization + `ETag`                          |
+| `GET/POST /api/v1/admin/organizations/{organization_id}/members`                                         | reason-bearing organization-scoped platform administrator | 200 page / 201 member                              |
+| `PATCH/DELETE /api/v1/admin/organizations/{organization_id}/members/{membership_id}`                     | reason-bearing organization-scoped platform administrator | 200 member / 204                                   |
+| `GET /api/v1/admin/users/{user_id}`                                                                      | reason-bearing global platform administrator              | 200 user + `ETag`                                  |
+| `POST /api/v1/admin/users/{user_id}/suspend`                                                             | reason-bearing global platform administrator              | 200 user + `ETag`                                  |
+| `POST /api/v1/admin/users/{user_id}/reactivate`                                                          | reason-bearing global platform administrator              | 200 user + `ETag`                                  |
+| `GET/POST /api/v1/projects/{project_id}/roles`                                                           | current Organization Owner                                | 200 assignment page / 201 assignment               |
+| `PATCH/DELETE /api/v1/projects/{project_id}/roles/{assignment_id}`                                       | current Organization Owner                                | 200 assignment + `ETag` / 204                      |
+| `GET/POST /api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles`                     | reason-bearing organization-scoped platform administrator | 200 assignment page / 201 assignment               |
+| `PATCH/DELETE /api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles/{assignment_id}` | reason-bearing organization-scoped platform administrator | 200 assignment + `ETag` / 204                      |
 
 Organization responses expose UUIDv7 ID, display name, `active`/`suspended`
 state, numeric revision, and UTC lifecycle timestamps. Current-user rows add
@@ -117,6 +121,15 @@ login, optional display name, role, revision, creation time, and an authorized
 suspended-user indicator; only admin rows additionally expose internal user
 ID. Neither projection contains a verified email. User admin detail exposes
 only ID, GitHub metadata, lifecycle, revision, and lifecycle timestamps.
+
+Project-role responses expose assignment and project UUIDv7 IDs, the stable
+organization-membership discriminator, current GitHub login/display name,
+`operator`/`developer`/`viewer` role, positive revision, and UTC timestamps.
+They never expose email or infer authority from the response. Owners have
+implicit project authority and therefore never appear as explicit assignment
+rows. A Member without an assignment has no project access. Operator includes
+Developer and Viewer; Developer includes Viewer. Role administration itself is
+Owner/platform-administrator-only, so an Operator cannot list or mutate it.
 
 Organization creation accepts `{display_name, first_owner_email}` and creates
 the organization and first Owner atomically. Membership creation accepts one
@@ -137,6 +150,12 @@ the exact email and key are not persisted. An identical replay within 24 hours
 returns the original status/body/ETag/Location. Changed input with the same key
 returns 409 `idempotency_key_reused`; a missing key is 400
 `idempotency_key_required`.
+
+Project-role creation uses the same bounded header and 24-hour durable replay
+rules. Its fingerprint includes the exact project, target membership, role,
+route audience, and—on a platform route—the normalized administrative reason.
+The server-generated assignment ID is not caller input. The same key with any
+different effect or audit meaning returns `idempotency_key_reused`.
 
 Every returned mutable resource has a strong `ETag: "rev-N"`. PATCH, DELETE,
 suspend, and reactivate require exactly one matching `If-Match: "rev-N"`.
@@ -161,8 +180,19 @@ cursor bound to route scope or organization. Ordering is ascending
 wrong-version, or cross-scope cursors return 400 `invalid_request`, and every
 page independently repeats authorization/audit where applicable.
 
-Malformed/guessed organization, membership, and user IDs return the same 404
-`not_found` as an inaccessible target. A known suspended organization returns
+Role cursors additionally bind the effective organization, project, and
+ordinary-Owner versus platform-administrator audience. A cursor copied to a
+different project, tenant, or admin route is invalid. Ordinary role requests
+reload current PostgreSQL-backed user, organization, membership, project, and
+assignment authority. Admin role lists first re-establish current numeric
+administrator authority, then validate the path/audience-bound cursor, and only
+then load project authority; a malformed cursor cannot cause an unaudited
+project lookup or existence-dependent response. Role responses or UI visibility
+are never authorization.
+
+Malformed/guessed organization, project, assignment, membership, and user IDs
+return the same 404 `not_found` as an inaccessible target. Insufficient
+authority for a project the actor can otherwise access is 403. A known suspended organization returns
 403 `organization_suspended` only to its own member; guesses remain
 non-enumerating. Missing/invalid session is 401; non-Owner/non-admin authority
 is 403; CSRF is 403; bounded validation is 422; persistence failure is 503.

@@ -93,19 +93,21 @@ and explicitly named methods/headers. SameSite=Lax remains defense in depth.
 
 ## Routes and failures
 
-| Route                                       | Session boundary                 | CSRF                         | Result                                                                             |
-| ------------------------------------------- | -------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------- |
-| `POST /api/v1/auth/github/authorizations`   | no                               | separate exact Origin        | creates OAuth attempt                                                              |
-| `GET /api/v1/auth/github/callback`          | no                               | exempt; provider redirect    | fixed clean UI redirect                                                            |
-| `POST /api/v1/auth/github/completion`       | no authorization from completion | separate exact Origin/header | consumes non-authorizing result; validates final session for authenticated outcome |
-| `GET /api/v1/me`                            | yes                              | safe method                  | current identity projection                                                        |
-| `GET /api/v1/auth/csrf-token`               | yes                              | safe method                  | session-bound token                                                                |
-| `POST /api/v1/auth/logout`                  | yes                              | automatic                    | 204 only after committed invalidation                                              |
-| `GET /api/v1/me/organizations`              | yes                              | safe method                  | current user's memberships                                                         |
-| `GET /api/v1/organizations/*`               | yes                              | safe method                  | member/Owner tenant reads                                                          |
-| `PATCH/POST/DELETE /api/v1/organizations/*` | yes                              | automatic                    | Owner mutations after authoritative recheck                                        |
-| `GET /api/v1/admin/*`                       | yes                              | safe method                  | numeric-allowlist authorization and required durable audit                         |
-| `PATCH/POST/DELETE /api/v1/admin/*`         | yes                              | automatic                    | reasoned audited platform mutation                                                 |
+| Route                                        | Session boundary                 | CSRF                         | Result                                                                             |
+| -------------------------------------------- | -------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------- |
+| `POST /api/v1/auth/github/authorizations`    | no                               | separate exact Origin        | creates OAuth attempt                                                              |
+| `GET /api/v1/auth/github/callback`           | no                               | exempt; provider redirect    | fixed clean UI redirect                                                            |
+| `POST /api/v1/auth/github/completion`        | no authorization from completion | separate exact Origin/header | consumes non-authorizing result; validates final session for authenticated outcome |
+| `GET /api/v1/me`                             | yes                              | safe method                  | current identity projection                                                        |
+| `GET /api/v1/auth/csrf-token`                | yes                              | safe method                  | session-bound token                                                                |
+| `POST /api/v1/auth/logout`                   | yes                              | automatic                    | 204 only after committed invalidation                                              |
+| `GET /api/v1/me/organizations`               | yes                              | safe method                  | current user's memberships                                                         |
+| `GET /api/v1/organizations/*`                | yes                              | safe method                  | member/Owner tenant reads                                                          |
+| `PATCH/POST/DELETE /api/v1/organizations/*`  | yes                              | automatic                    | Owner mutations after authoritative recheck                                        |
+| `GET /api/v1/projects/*/roles`               | yes                              | safe method                  | current Owner role read after PostgreSQL-backed capability check                   |
+| `PATCH/POST/DELETE /api/v1/projects/*/roles` | yes                              | automatic                    | current Owner role mutation with conditional/idempotent contract                   |
+| `GET /api/v1/admin/*`                        | yes                              | safe method                  | numeric-allowlist authorization and required durable audit                         |
+| `PATCH/POST/DELETE /api/v1/admin/*`          | yes                              | automatic                    | reasoned audited platform mutation                                                 |
 
 Missing, malformed, unknown, expired, and revoked credentials are publicly
 indistinguishable 401 responses. A confirmed malformed/invalid credential
@@ -115,7 +117,7 @@ failure is 500. This lets the UI remain on its current screen with a request ID
 during an outage rather than redirecting in a loop or discarding a potentially
 valid session.
 
-Every M2.3 transaction also locks and rechecks the authenticated user's active
+Every M2.3/M2.4 protected transaction also locks and rechecks the authenticated user's active
 state after installing its transaction-local context. User suspension takes
 the corresponding exclusive user serialization lock. A request therefore
 either commits before suspension and is followed by all-session revocation, or
@@ -178,7 +180,7 @@ without overlay-positioning style injection. Repository checks reject authored
 route-local style blocks and raw button/input/select/textarea controls, and the
 built-server test remains authoritative for emitted CSP and local asset paths.
 
-## M2.3 behavior and later extension rules
+## M2.3–M2.4 behavior and later extension rules
 
 - M2.3 user suspension updates user state, calls the transaction-compatible
   user-wide revocation seam, and appends required audit atomically inside the PostgreSQL adapter.
@@ -186,8 +188,17 @@ built-server test remains authoritative for emitted CSP and local asset paths.
   organizations; it denies the affected tenant through current authoritative
   membership/org state.
 - M2.4 role and membership changes do not put authority in or terminate the
-  global session. They invalidate only tenant authorization caches and later
-  SSE streams.
+  global session. They increment the durable organization authorization
+  generation in the same transaction; future caches and SSE streams compare
+  that generation and fully reauthorize. M2.4 implements neither a cache nor
+  SSE and never relies on a process-local broadcast or `LISTEN/NOTIFY`.
+- Every role route is under the same central cookie/Origin/JSON/CSRF boundary.
+  Ordinary routes reconstruct current Owner authority; admin routes reconstruct
+  current numeric-ID allowlist authority with explicit organization scope and
+  bounded reason. Generated client types and UI state grant no authority.
+- No M2.4 project-role UI is rendered before M3.4 supplies product-created
+  projects. The existing no-project state remains truthful and contains no
+  fixture-only or hidden authorization control.
 - Current-browser privilege/security changes rotate the current session.
   Identity-wide compromise or suspension revokes every session.
 - M2.3 records its suspension and administration events in the minimum

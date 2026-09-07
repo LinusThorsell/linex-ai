@@ -26,10 +26,10 @@ INSERT INTO linex.users(
 
 INSERT INTO linex.organizations(
   id, created_at, display_name, lifecycle_state, revision, updated_at,
-  created_by_user_id, suspended_at
+  created_by_user_id, suspended_at, authorization_generation
 ) VALUES (
   '01991e31-6b31-7000-8000-000000000151', now(), 'Runtime contract',
-  'active', 1, now(), '01991e31-6b31-7000-8000-000000000153', NULL
+  'active', 1, now(), '01991e31-6b31-7000-8000-000000000153', NULL, 1
 );
 
 DO $contract$

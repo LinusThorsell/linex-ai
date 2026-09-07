@@ -1,20 +1,25 @@
-use std::{borrow::Cow, collections::BTreeSet, sync::Arc, time::Duration};
+use std::{borrow::Cow, collections::BTreeSet, future::Future, sync::Arc, time::Duration};
 
 use linex_application::{
-    AddMembershipCommand, AuthFailure, AuthenticatedUserContext, CreateOrganizationCommand,
-    CsrfToken, CurrentSessionInvalidator, IdempotencyInput, IdentityRepository,
-    NormalizedProviderIdentity, OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer,
-    OAuthCompletionOutcome, OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization,
-    PlatformScope, PreAuthRateLimiter, ProtocolSecret, RetryAfterSeconds, SessionAuthenticator,
-    SessionFailure, SessionIssue, SessionIssuer, SessionRotation, SessionRotator,
-    SessionVerifierHash, TenancyFailure, TenancyRepository, UserSessionInvalidator,
+    AcceptedAuthorization, AddMembershipCommand, AddProjectRoleCommand, AuthFailure,
+    AuthenticatedUserContext, AuthorizationBasis, CreateOrganizationCommand, CsrfToken,
+    CurrentSessionInvalidator, IdempotencyInput, IdentityRepository, ListProjectRoleAssignments,
+    ManageProjectRoleAssignments, NormalizedProviderIdentity, OAuthAttemptCreate,
+    OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionOutcome, OAuthCompletionStore,
+    OAuthFailureFinalization, OAuthLoginFinalization, PlatformAdminContext, PlatformScope,
+    PreAuthRateLimiter, ProjectAuthorizationRepository, ProtocolSecret, RecheckedAuthorization,
+    RequestMerge, RetryAfterSeconds, SessionAuthenticator, SessionFailure, SessionIssue,
+    SessionIssuer, SessionRotation, SessionRotator, SessionVerifierHash, TenancyFailure,
+    TenancyRepository, UserSessionInvalidator, ViewProjectOperationalStatus,
     authorize_organization_member, authorize_organization_owner, authorize_platform_administrator,
+    authorize_project, authorize_project_as_admin, recheck_project,
 };
 use linex_domain::{
     AdministrativeReason, CorrelationId, DisplayName, GitHubLogin, GitHubUserId,
     IdempotencyRecordId, MembershipId, NormalizedEmail, OAuthAttemptId, OrganizationId,
-    OrganizationName, OrganizationRole, OrganizationState, Revision, SessionId, UserId, UserState,
-    VerifiedEmail, VerifiedEmailSnapshot, VerifiedEmailStatus,
+    OrganizationName, OrganizationRole, OrganizationState, ProjectId, ProjectRole,
+    ProjectRoleAssignmentId, Revision, SessionId, UserId, UserState, VerifiedEmail,
+    VerifiedEmailSnapshot, VerifiedEmailStatus,
 };
 use sqlx::{
     Connection, Executor, PgConnection, SqlSafeStr,
@@ -25,7 +30,7 @@ use crate::{
     ConnectionSecurity, MigrationDatabaseOptions, PersistenceErrorKind, PostgresMigrator,
     PostgresPersistence, ReadinessState, RuntimeDatabaseOptions, RuntimePoolConfig, SessionPolicy,
     compatibility::verify_history,
-    context::begin_test_context,
+    context::{begin_test_context, install_active_tenant_barrier},
     migrations::embedded_migrator,
     session::{revoke_all_for_user_in_transaction, revoke_current_in_transaction},
 };
@@ -159,6 +164,93 @@ const fn test_idempotency(value: u8) -> IdempotencyInput {
     IdempotencyInput {
         key_hash: [value; 32],
         request_fingerprint: [value.wrapping_add(1); 32],
+    }
+}
+
+async fn assert_user_suspension_serializes_after_role_operation<T>(
+    persistence: Arc<PostgresPersistence>,
+    global_admin: PlatformAdminContext,
+    reason: AdministrativeReason,
+    actor: UserId,
+    actor_revision: Revision,
+    operation: impl Future<Output = Result<T, TenancyFailure>> + Send + 'static,
+) -> (T, Revision)
+where
+    T: Send + 'static,
+{
+    let (entered, release) = install_active_tenant_barrier(actor);
+    let operation = tokio::spawn(operation);
+    tokio::time::timeout(Duration::from_secs(5), entered.wait())
+        .await
+        .expect("protected role operation must reach the post-user-lock barrier");
+
+    let suspension_started = Arc::new(tokio::sync::Barrier::new(2));
+    let suspension = {
+        let persistence = Arc::clone(&persistence);
+        let reason = reason.clone();
+        let started = Arc::clone(&suspension_started);
+        tokio::spawn(async move {
+            started.wait().await;
+            persistence
+                .transition_user(
+                    global_admin,
+                    &reason,
+                    actor,
+                    actor_revision,
+                    UserState::Suspended,
+                    &[10_001],
+                )
+                .await
+        })
+    };
+    suspension_started.wait().await;
+    let mut suspension = suspension;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), &mut suspension)
+            .await
+            .is_err(),
+        "suspension must wait for the protected role transaction's actor lock"
+    );
+
+    release.wait().await;
+    let result = operation
+        .await
+        .expect("protected role operation task must not panic")
+        .expect("protected role operation must commit before suspension");
+    let suspended = suspension
+        .await
+        .expect("suspension task must not panic")
+        .expect("suspension must commit after the protected role operation");
+    let active = persistence
+        .transition_user(
+            global_admin,
+            &reason,
+            actor,
+            suspended.revision,
+            UserState::Active,
+            &[10_001],
+        )
+        .await
+        .expect("test actor must be reactivated for the next race");
+    (result, active.revision)
+}
+
+#[derive(Default)]
+struct FakeDelayedMergeConsumer {
+    effects: usize,
+    audited_forbidden: usize,
+}
+
+impl FakeDelayedMergeConsumer {
+    fn consume(
+        &mut self,
+        authorization: Result<RecheckedAuthorization<RequestMerge>, TenancyFailure>,
+    ) {
+        match authorization {
+            Ok(_) => self.effects += 1,
+            Err(TenancyFailure::Forbidden) => self.audited_forbidden += 1,
+            Err(error) => panic!("unexpected delayed authorization outcome: {error:?}"),
+        }
     }
 }
 
@@ -1639,8 +1731,8 @@ async fn postgres_m2_2_contract() {
     for organization in [organization_a, organization_b] {
         sqlx::query(
             "INSERT INTO linex.organizations (\
-                id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id\
-             ) VALUES ($1::uuid, $2::timestamptz, $3, 'active', 1, transaction_timestamp(), $4)",
+                id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id, authorization_generation\
+             ) VALUES ($1::uuid, $2::timestamptz, $3, 'active', 1, transaction_timestamp(), $4, 1)",
         )
         .bind(organization.to_string())
         .bind("2026-09-04T02:00:00+02:00")
@@ -1672,7 +1764,7 @@ async fn postgres_m2_2_contract() {
         .unwrap();
     assert_eq!(no_context_count, 0);
     assert!(
-        sqlx::query("INSERT INTO linex.organizations (id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id) VALUES ($1::uuid, now(), 'No context', 'active', 1, now(), $2)")
+        sqlx::query("INSERT INTO linex.organizations (id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id, authorization_generation) VALUES ($1::uuid, now(), 'No context', 'active', 1, now(), $2, 1)")
             .bind(OrganizationId::generate().to_string())
             .bind(administrator.as_uuid())
             .execute(persistence.test_pool())
@@ -1801,8 +1893,8 @@ async fn postgres_m2_2_contract() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO linex.organizations (id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id) \
-         VALUES ($1::uuid, $2::timestamptz, 'Temporary', 'active', 1, transaction_timestamp(), $3)",
+        "INSERT INTO linex.organizations (id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id, authorization_generation) \
+         VALUES ($1::uuid, $2::timestamptz, 'Temporary', 'active', 1, transaction_timestamp(), $3, 1)",
     )
     .bind(temporary_organization.to_string())
     .bind("2026-09-04T00:00:00Z")
@@ -1910,8 +2002,8 @@ async fn postgres_m2_2_contract() {
         .unwrap();
         assert!(
             sqlx::query(
-                "INSERT INTO linex.organizations (id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id) \
-                 VALUES ($1::uuid, now(), 'Invalid', 'active', 1, now(), $2)",
+                "INSERT INTO linex.organizations (id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id, authorization_generation) \
+                 VALUES ($1::uuid, now(), 'Invalid', 'active', 1, now(), $2, 1)",
             )
             .bind(invalid_id)
             .bind(administrator.as_uuid())
@@ -1984,7 +2076,7 @@ async fn postgres_m2_2_contract() {
         "UPDATE linex._sqlx_migrations SET success = false WHERE version = 6",
         "UPDATE linex._sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
         "DELETE FROM linex._sqlx_migrations WHERE version = 1",
-        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (7, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
+        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (8, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
     ] {
         reset_schema(&migration_url).await;
         migrate(&runtime_url, &migration_url).await;
@@ -2070,7 +2162,7 @@ async fn postgres_m2_2_contract() {
             .fetch_all(&mut connection)
             .await
             .unwrap();
-    assert_eq!(applied_versions, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(applied_versions, [1, 2, 3, 4, 5, 6, 7]);
 
     // A deliberately slow SQLx migration proves advisory-lock serialization.
     connection
@@ -3123,6 +3215,1111 @@ async fn postgres_m2_3_contract() {
     assert_eq!(no_context_memberships, 0);
     assert_eq!(ambiguous_a.github_user_id.get(), 9_004);
 
+    persistence.close().await;
+    reset_schema(&migration_url).await;
+    migrate(&runtime_url, &migration_url).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one real-database scenario verifies the coupled M2.4 authorization invariants"
+)]
+async fn postgres_m2_4_contract() {
+    let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
+    let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
+
+    // A populated schema-6 installation upgrades in place and receives the
+    // conservative initial authorization generation.
+    reset_schema(&migration_url).await;
+    let upgrade_user = UserId::generate();
+    let upgrade_organization = OrganizationId::generate();
+    let mut upgrade = migration_connection(&migration_url).await;
+    embedded_migrator()
+        .run_direct(Some(6), &mut upgrade, false)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE linex.organizations DISABLE ROW LEVEL SECURITY")
+        .execute(&mut upgrade)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO linex.users (id, created_at, lifecycle_state, revision, updated_at) \
+         VALUES ($1, transaction_timestamp(), 'active', 1, transaction_timestamp())",
+    )
+    .bind(upgrade_user.as_uuid())
+    .execute(&mut upgrade)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO linex.organizations (id, created_at, display_name, lifecycle_state, \
+            revision, updated_at, created_by_user_id) \
+         VALUES ($1, transaction_timestamp(), 'Upgrade fixture', 'active', 1, \
+            transaction_timestamp(), $2)",
+    )
+    .bind(upgrade_organization.as_uuid())
+    .bind(upgrade_user.as_uuid())
+    .execute(&mut upgrade)
+    .await
+    .unwrap();
+    sqlx::query("ALTER TABLE linex.organizations ENABLE ROW LEVEL SECURITY")
+        .execute(&mut upgrade)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE linex.organizations FORCE ROW LEVEL SECURITY")
+        .execute(&mut upgrade)
+        .await
+        .unwrap();
+    drop(upgrade);
+    migrate(&runtime_url, &migration_url).await;
+    let mut upgraded = migration_connection(&migration_url).await;
+    sqlx::query("ALTER TABLE linex.organizations DISABLE ROW LEVEL SECURITY")
+        .execute(&mut upgraded)
+        .await
+        .unwrap();
+    let upgraded_generation: i64 = sqlx::query_scalar(
+        "SELECT authorization_generation FROM linex.organizations WHERE id = $1",
+    )
+    .bind(upgrade_organization.as_uuid())
+    .fetch_one(&mut upgraded)
+    .await
+    .unwrap();
+    assert_eq!(upgraded_generation, 1);
+    sqlx::query("ALTER TABLE linex.organizations ENABLE ROW LEVEL SECURITY")
+        .execute(&mut upgraded)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE linex.organizations FORCE ROW LEVEL SECURITY")
+        .execute(&mut upgraded)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM linex._sqlx_migrations WHERE version = 7 AND success",
+        )
+        .fetch_one(&mut upgraded)
+        .await
+        .unwrap(),
+        1
+    );
+    drop(upgraded);
+
+    reset_schema(&migration_url).await;
+    migrate(&runtime_url, &migration_url).await;
+    let persistence = Arc::new(
+        PostgresPersistence::connect_lazy(
+            runtime_options(&runtime_url),
+            RuntimePoolConfig::new(8).unwrap(),
+        )
+        .unwrap(),
+    );
+    let replica = Arc::new(
+        PostgresPersistence::connect_lazy(
+            runtime_options(&runtime_url),
+            RuntimePoolConfig::new(4).unwrap(),
+        )
+        .unwrap(),
+    );
+
+    let admin_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            10_001,
+            "roles-admin",
+            Some(("roles-admin@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let owner_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            10_002,
+            "roles-owner",
+            Some(("roles-owner@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let member_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            10_003,
+            "roles-member",
+            Some(("roles-member@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let concurrent_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            10_004,
+            "roles-concurrent",
+            Some(("roles-concurrent@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let outsider_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            10_005,
+            "roles-outsider",
+            Some(("roles-outsider@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+
+    let allowlist = BTreeSet::from([10_001_i64]);
+    let admin_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        admin_identity.user_id,
+        CorrelationId::generate(),
+    );
+    let global_admin = authorize_platform_administrator(
+        admin_authenticated,
+        &admin_identity,
+        &allowlist,
+        PlatformScope::Global,
+    )
+    .unwrap();
+    let organization_id = OrganizationId::generate();
+    let organization = persistence
+        .create_organization(
+            global_admin,
+            CreateOrganizationCommand {
+                organization_id,
+                display_name: OrganizationName::new("Project role organization").unwrap(),
+                first_membership_id: MembershipId::generate(),
+                first_owner_email: NormalizedEmail::new("roles-owner@example.invalid").unwrap(),
+                idempotency: test_idempotency(0x41),
+            },
+        )
+        .await
+        .unwrap();
+    let other_organization_id = OrganizationId::generate();
+    let other_organization = persistence
+        .create_organization(
+            global_admin,
+            CreateOrganizationCommand {
+                organization_id: other_organization_id,
+                display_name: OrganizationName::new("Other role organization").unwrap(),
+                first_membership_id: MembershipId::generate(),
+                first_owner_email: NormalizedEmail::new("roles-concurrent@example.invalid")
+                    .unwrap(),
+                idempotency: test_idempotency(0x42),
+            },
+        )
+        .await
+        .unwrap();
+
+    let owner_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        owner_identity.user_id,
+        CorrelationId::generate(),
+    );
+    let owner_membership = persistence
+        .membership_authorization(owner_authenticated, organization_id)
+        .await
+        .unwrap();
+    let owner = authorize_organization_owner(
+        authorize_organization_member(owner_authenticated, organization_id, owner_membership)
+            .unwrap(),
+    )
+    .unwrap();
+    let member = persistence
+        .add_membership_as_owner(
+            owner,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new("roles-member@example.invalid").unwrap(),
+                role: OrganizationRole::Member,
+                idempotency: test_idempotency(0x43),
+            },
+        )
+        .await
+        .unwrap()
+        .membership;
+    let concurrent_member = persistence
+        .add_membership_as_owner(
+            owner,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new("roles-concurrent@example.invalid").unwrap(),
+                role: OrganizationRole::Member,
+                idempotency: test_idempotency(0x44),
+            },
+        )
+        .await
+        .unwrap()
+        .membership;
+
+    // Migration-owner fixtures create only the final-compatible project roots;
+    // no product project-creation path exists in M2.4.
+    let project_id = ProjectId::generate();
+    let second_project_id = ProjectId::generate();
+    let other_project_id = ProjectId::generate();
+    let mut fixtures = migration_connection(&migration_url).await;
+    sqlx::query("ALTER TABLE linex.projects DISABLE ROW LEVEL SECURITY")
+        .execute(&mut fixtures)
+        .await
+        .unwrap();
+    for (project, organization_id, creator) in [
+        (project_id, organization_id, owner_identity.user_id),
+        (second_project_id, organization_id, owner_identity.user_id),
+        (
+            other_project_id,
+            other_organization_id,
+            concurrent_identity.user_id,
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO linex.projects (id, organization_id, created_by_user_id, created_at) \
+             VALUES ($1, $2, $3, transaction_timestamp())",
+        )
+        .bind(project.as_uuid())
+        .bind(organization_id.as_uuid())
+        .bind(creator.as_uuid())
+        .execute(&mut fixtures)
+        .await
+        .unwrap();
+    }
+    sqlx::query("ALTER TABLE linex.projects ENABLE ROW LEVEL SECURITY")
+        .execute(&mut fixtures)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE linex.projects FORCE ROW LEVEL SECURITY")
+        .execute(&mut fixtures)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE linex.project_role_assignments DISABLE ROW LEVEL SECURITY")
+        .execute(&mut fixtures)
+        .await
+        .unwrap();
+
+    // Composite parentage, Owner exclusion, and one-role-per-project are hard
+    // database invariants in addition to application checks.
+    assert!(
+        sqlx::query(
+            "INSERT INTO linex.project_role_assignments (id, organization_id, project_id, \
+                organization_membership_id, role, revision, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, 'viewer', 1, transaction_timestamp(), transaction_timestamp())",
+        )
+        .bind(ProjectRoleAssignmentId::generate().as_uuid())
+        .bind(organization_id.as_uuid())
+        .bind(other_project_id.as_uuid())
+        .bind(member.id.as_uuid())
+        .execute(&mut fixtures)
+        .await
+        .is_err()
+    );
+    assert!(
+        sqlx::query(
+            "INSERT INTO linex.project_role_assignments (id, organization_id, project_id, \
+                organization_membership_id, role, revision, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, 'viewer', 1, transaction_timestamp(), transaction_timestamp())",
+        )
+        .bind(ProjectRoleAssignmentId::generate().as_uuid())
+        .bind(organization_id.as_uuid())
+        .bind(project_id.as_uuid())
+        .bind(organization.first_owner.id.as_uuid())
+        .execute(&mut fixtures)
+        .await
+        .is_err()
+    );
+    sqlx::query("ALTER TABLE linex.project_role_assignments ENABLE ROW LEVEL SECURITY")
+        .execute(&mut fixtures)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE linex.project_role_assignments FORCE ROW LEVEL SECURITY")
+        .execute(&mut fixtures)
+        .await
+        .unwrap();
+    drop(fixtures);
+
+    let owner_list = authorize_project::<ListProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let member_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        member_identity.user_id,
+        CorrelationId::generate(),
+    );
+    assert_eq!(
+        authorize_project::<RequestMerge>(persistence.as_ref(), member_authenticated, project_id)
+            .await,
+        Err(TenancyFailure::NotFound)
+    );
+    let outsider_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        outsider_identity.user_id,
+        CorrelationId::generate(),
+    );
+    assert_eq!(
+        authorize_project::<RequestMerge>(
+            persistence.as_ref(),
+            outsider_authenticated,
+            project_id,
+        )
+        .await,
+        Err(TenancyFailure::NotFound)
+    );
+
+    // Every protected ordinary role transaction locks its active actor before
+    // acquiring organization locks. Suspension therefore cannot commit while
+    // list/add/change/remove is paused after that user lock.
+    let race_member = persistence
+        .add_membership_as_owner(
+            owner,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new("roles-outsider@example.invalid").unwrap(),
+                role: OrganizationRole::Member,
+                idempotency: test_idempotency(0x50),
+            },
+        )
+        .await
+        .unwrap()
+        .membership;
+    let race_reason = AdministrativeReason::new("Actor lock race verification").unwrap();
+    let list_operation = {
+        let persistence = Arc::clone(&persistence);
+        async move {
+            persistence
+                .list_project_roles(owner_list, None, None, 100)
+                .await
+        }
+    };
+    let (_, mut owner_user_revision) = assert_user_suspension_serializes_after_role_operation(
+        Arc::clone(&persistence),
+        global_admin,
+        race_reason.clone(),
+        owner_identity.user_id,
+        Revision::new(1).unwrap(),
+        list_operation,
+    )
+    .await;
+
+    let owner_manage = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let race_assignment_id = ProjectRoleAssignmentId::generate();
+    let add_operation = {
+        let persistence = Arc::clone(&persistence);
+        async move {
+            persistence
+                .add_project_role(
+                    owner_manage,
+                    None,
+                    AddProjectRoleCommand {
+                        assignment_id: race_assignment_id,
+                        membership_id: race_member.id,
+                        role: ProjectRole::Viewer,
+                        idempotency: test_idempotency(0x51),
+                    },
+                )
+                .await
+        }
+    };
+    let (race_assignment, revision) = assert_user_suspension_serializes_after_role_operation(
+        Arc::clone(&persistence),
+        global_admin,
+        race_reason.clone(),
+        owner_identity.user_id,
+        owner_user_revision,
+        add_operation,
+    )
+    .await;
+    owner_user_revision = revision;
+    let race_assignment = race_assignment.assignment;
+
+    let owner_manage = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let change_operation = {
+        let persistence = Arc::clone(&persistence);
+        async move {
+            persistence
+                .change_project_role(
+                    owner_manage,
+                    None,
+                    race_assignment.id,
+                    race_assignment.revision,
+                    ProjectRole::Developer,
+                )
+                .await
+        }
+    };
+    let (race_assignment, revision) = assert_user_suspension_serializes_after_role_operation(
+        Arc::clone(&persistence),
+        global_admin,
+        race_reason.clone(),
+        owner_identity.user_id,
+        owner_user_revision,
+        change_operation,
+    )
+    .await;
+    owner_user_revision = revision;
+
+    let owner_manage = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let remove_operation = {
+        let persistence = Arc::clone(&persistence);
+        async move {
+            persistence
+                .remove_project_role(
+                    owner_manage,
+                    None,
+                    race_assignment.id,
+                    race_assignment.revision,
+                )
+                .await
+        }
+    };
+    let _ = assert_user_suspension_serializes_after_role_operation(
+        Arc::clone(&persistence),
+        global_admin,
+        race_reason,
+        owner_identity.user_id,
+        owner_user_revision,
+        remove_operation,
+    )
+    .await;
+
+    let owner_manage = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+
+    let add = AddProjectRoleCommand {
+        assignment_id: ProjectRoleAssignmentId::generate(),
+        membership_id: member.id,
+        role: ProjectRole::Developer,
+        idempotency: test_idempotency(0x45),
+    };
+    let assignment = persistence
+        .add_project_role(owner_manage, None, add)
+        .await
+        .unwrap();
+    assert!(!assignment.replayed);
+    let replay = persistence
+        .add_project_role(owner_manage, None, add)
+        .await
+        .unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.assignment.id, assignment.assignment.id);
+    let mut reused = add;
+    reused.idempotency.request_fingerprint = [0xFF; 32];
+    assert_eq!(
+        persistence
+            .add_project_role(owner_manage, None, reused)
+            .await,
+        Err(TenancyFailure::IdempotencyKeyReused)
+    );
+    assert_eq!(
+        persistence
+            .add_project_role(
+                owner_manage,
+                None,
+                AddProjectRoleCommand {
+                    assignment_id: ProjectRoleAssignmentId::generate(),
+                    membership_id: organization.first_owner.id,
+                    role: ProjectRole::Viewer,
+                    idempotency: test_idempotency(0x46),
+                },
+            )
+            .await,
+        Err(TenancyFailure::ProjectRoleNotAssignable)
+    );
+    assert_eq!(
+        persistence
+            .add_project_role(
+                owner_manage,
+                None,
+                AddProjectRoleCommand {
+                    assignment_id: ProjectRoleAssignmentId::generate(),
+                    membership_id: other_organization.first_owner.id,
+                    role: ProjectRole::Viewer,
+                    idempotency: test_idempotency(0x47),
+                },
+            )
+            .await,
+        Err(TenancyFailure::NotFound)
+    );
+
+    assert_eq!(
+        authorize_project::<RequestMerge>(
+            replica.as_ref(),
+            member_authenticated,
+            second_project_id
+        )
+        .await,
+        Err(TenancyFailure::NotFound)
+    );
+    let second_project_manage = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        second_project_id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        persistence
+            .remove_project_role(
+                second_project_manage,
+                None,
+                assignment.assignment.id,
+                assignment.assignment.revision,
+            )
+            .await,
+        Err(TenancyFailure::NotFound)
+    );
+
+    let merge_grant =
+        authorize_project::<RequestMerge>(replica.as_ref(), member_authenticated, project_id)
+            .await
+            .unwrap();
+    let accepted = AcceptedAuthorization::from_grant(merge_grant);
+    let generation_before = merge_grant.authority_revision().organization_generation;
+    let downgraded = persistence
+        .change_project_role(
+            owner_manage,
+            None,
+            assignment.assignment.id,
+            assignment.assignment.revision,
+            ProjectRole::Viewer,
+        )
+        .await
+        .unwrap();
+    assert_eq!(downgraded.role, ProjectRole::Viewer);
+    assert_eq!(
+        persistence
+            .change_project_role(
+                owner_manage,
+                None,
+                assignment.assignment.id,
+                assignment.assignment.revision,
+                ProjectRole::Operator,
+            )
+            .await,
+        Err(TenancyFailure::RevisionConflict)
+    );
+    assert_eq!(
+        recheck_project(replica.as_ref(), accepted).await,
+        Err(TenancyFailure::Forbidden)
+    );
+    let downgraded_view = authorize_project::<ViewProjectOperationalStatus>(
+        replica.as_ref(),
+        member_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    assert_ne!(
+        downgraded_view.authority_revision().organization_generation,
+        generation_before
+    );
+
+    // Independent replicas serialize concurrent creation for the same target.
+    let concurrent_grant = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let first_create = {
+        let persistence = persistence.clone();
+        tokio::spawn(async move {
+            persistence
+                .add_project_role(
+                    concurrent_grant,
+                    None,
+                    AddProjectRoleCommand {
+                        assignment_id: ProjectRoleAssignmentId::generate(),
+                        membership_id: concurrent_member.id,
+                        role: ProjectRole::Operator,
+                        idempotency: test_idempotency(0x48),
+                    },
+                )
+                .await
+        })
+    };
+    let second_create = {
+        let replica = replica.clone();
+        tokio::spawn(async move {
+            replica
+                .add_project_role(
+                    concurrent_grant,
+                    None,
+                    AddProjectRoleCommand {
+                        assignment_id: ProjectRoleAssignmentId::generate(),
+                        membership_id: concurrent_member.id,
+                        role: ProjectRole::Viewer,
+                        idempotency: test_idempotency(0x49),
+                    },
+                )
+                .await
+        })
+    };
+    let (first_create, second_create) = tokio::join!(first_create, second_create);
+    let creates = [first_create.unwrap(), second_create.unwrap()];
+    assert_eq!(creates.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        creates
+            .iter()
+            .filter(|result| matches!(result, Err(TenancyFailure::ProjectRoleAssignmentExists)))
+            .count(),
+        1
+    );
+    let concurrent_assignment = creates.into_iter().find_map(Result::ok).unwrap().assignment;
+
+    // The same organization lock and assignment revision serialize changes
+    // and removals across independent Manager replicas.
+    let first_change = {
+        let persistence = persistence.clone();
+        tokio::spawn(async move {
+            persistence
+                .change_project_role(
+                    concurrent_grant,
+                    None,
+                    concurrent_assignment.id,
+                    concurrent_assignment.revision,
+                    ProjectRole::Developer,
+                )
+                .await
+        })
+    };
+    let second_change = {
+        let replica = replica.clone();
+        tokio::spawn(async move {
+            replica
+                .change_project_role(
+                    concurrent_grant,
+                    None,
+                    concurrent_assignment.id,
+                    concurrent_assignment.revision,
+                    ProjectRole::Developer,
+                )
+                .await
+        })
+    };
+    let (first_change, second_change) = tokio::join!(first_change, second_change);
+    let changes = [first_change.unwrap(), second_change.unwrap()];
+    assert_eq!(changes.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        changes
+            .iter()
+            .filter(|result| matches!(result, Err(TenancyFailure::RevisionConflict)))
+            .count(),
+        1
+    );
+    let concurrent_assignment = changes.into_iter().find_map(Result::ok).unwrap();
+    let concurrent_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        concurrent_identity.user_id,
+        CorrelationId::generate(),
+    );
+    let accepted_assignment_removal = AcceptedAuthorization::from_grant(
+        authorize_project::<RequestMerge>(replica.as_ref(), concurrent_authenticated, project_id)
+            .await
+            .unwrap(),
+    );
+
+    let first_remove = {
+        let persistence = persistence.clone();
+        tokio::spawn(async move {
+            persistence
+                .remove_project_role(
+                    concurrent_grant,
+                    None,
+                    concurrent_assignment.id,
+                    concurrent_assignment.revision,
+                )
+                .await
+        })
+    };
+    let second_remove = {
+        let replica = replica.clone();
+        tokio::spawn(async move {
+            replica
+                .remove_project_role(
+                    concurrent_grant,
+                    None,
+                    concurrent_assignment.id,
+                    concurrent_assignment.revision,
+                )
+                .await
+        })
+    };
+    let (first_remove, second_remove) = tokio::join!(first_remove, second_remove);
+    let removals = [first_remove.unwrap(), second_remove.unwrap()];
+    assert_eq!(removals.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        removals
+            .iter()
+            .filter(|result| matches!(result, Err(TenancyFailure::NotFound)))
+            .count(),
+        1
+    );
+    let mut assignment_removal_consumer = FakeDelayedMergeConsumer::default();
+    assignment_removal_consumer
+        .consume(recheck_project(replica.as_ref(), accepted_assignment_removal).await);
+    assert_eq!(assignment_removal_consumer.effects, 0);
+    assert_eq!(assignment_removal_consumer.audited_forbidden, 1);
+    assert_eq!(
+        authorize_project::<RequestMerge>(replica.as_ref(), concurrent_authenticated, project_id)
+            .await,
+        Err(TenancyFailure::NotFound)
+    );
+
+    // Promotion implicitly revokes every explicit assignment. Demotion never
+    // resurrects one, and a fresh assignment is removed with membership.
+    let promoted = persistence
+        .change_membership_as_owner(owner, member.id, member.revision, OrganizationRole::Owner)
+        .await
+        .unwrap();
+    assert!(
+        authorize_project::<RequestMerge>(persistence.as_ref(), member_authenticated, project_id,)
+            .await
+            .is_ok()
+    );
+    let demoted = persistence
+        .change_membership_as_owner(
+            owner,
+            promoted.id,
+            promoted.revision,
+            OrganizationRole::Member,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        authorize_project::<RequestMerge>(replica.as_ref(), member_authenticated, project_id).await,
+        Err(TenancyFailure::NotFound)
+    );
+
+    let owner_manage = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let removal_assignment = persistence
+        .add_project_role(
+            owner_manage,
+            None,
+            AddProjectRoleCommand {
+                assignment_id: ProjectRoleAssignmentId::generate(),
+                membership_id: demoted.id,
+                role: ProjectRole::Developer,
+                idempotency: test_idempotency(0x4A),
+            },
+        )
+        .await
+        .unwrap()
+        .assignment;
+    let accepted_membership_removal = AcceptedAuthorization::from_grant(
+        authorize_project::<RequestMerge>(replica.as_ref(), member_authenticated, project_id)
+            .await
+            .unwrap(),
+    );
+    persistence
+        .remove_membership_as_owner(owner, demoted.id, demoted.revision)
+        .await
+        .unwrap();
+    let mut membership_removal_consumer = FakeDelayedMergeConsumer::default();
+    membership_removal_consumer
+        .consume(recheck_project(replica.as_ref(), accepted_membership_removal).await);
+    assert_eq!(membership_removal_consumer.effects, 0);
+    assert_eq!(membership_removal_consumer.audited_forbidden, 1);
+    assert_eq!(
+        authorize_project::<RequestMerge>(replica.as_ref(), member_authenticated, project_id).await,
+        Err(TenancyFailure::NotFound)
+    );
+    let readmitted = persistence
+        .add_membership_as_owner(
+            owner,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new("roles-member@example.invalid").unwrap(),
+                role: OrganizationRole::Member,
+                idempotency: test_idempotency(0x4B),
+            },
+        )
+        .await
+        .unwrap()
+        .membership;
+    assert_ne!(readmitted.id, demoted.id);
+    assert_eq!(
+        authorize_project::<RequestMerge>(persistence.as_ref(), member_authenticated, project_id,)
+            .await,
+        Err(TenancyFailure::NotFound)
+    );
+
+    // Suspension is current PostgreSQL authority, not session or process state.
+    let owner_manage = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let suspended_assignment = persistence
+        .add_project_role(
+            owner_manage,
+            None,
+            AddProjectRoleCommand {
+                assignment_id: ProjectRoleAssignmentId::generate(),
+                membership_id: readmitted.id,
+                role: ProjectRole::Developer,
+                idempotency: test_idempotency(0x4C),
+            },
+        )
+        .await
+        .unwrap()
+        .assignment;
+    let scoped_admin = authorize_platform_administrator(
+        admin_authenticated,
+        &admin_identity,
+        &allowlist,
+        PlatformScope::Organization(organization_id),
+    )
+    .unwrap();
+    let reason = AdministrativeReason::new("M2.4 authorization verification").unwrap();
+    persistence
+        .transition_user(
+            global_admin,
+            &reason,
+            member_identity.user_id,
+            Revision::new(1).unwrap(),
+            UserState::Suspended,
+            &[10_001],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        authorize_project::<RequestMerge>(replica.as_ref(), member_authenticated, project_id).await,
+        Err(TenancyFailure::Forbidden)
+    );
+    assert_eq!(
+        persistence
+            .change_project_role(
+                owner_manage,
+                None,
+                suspended_assignment.id,
+                suspended_assignment.revision,
+                ProjectRole::Viewer,
+            )
+            .await,
+        Err(TenancyFailure::NotFound)
+    );
+    persistence
+        .transition_user(
+            global_admin,
+            &reason,
+            member_identity.user_id,
+            Revision::new(2).unwrap(),
+            UserState::Active,
+            &[10_001],
+        )
+        .await
+        .unwrap();
+
+    let suspended_organization = persistence
+        .transition_organization(
+            scoped_admin,
+            &reason,
+            Revision::new(1).unwrap(),
+            OrganizationState::Suspended,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        authorize_project::<ListProjectRoleAssignments>(
+            persistence.as_ref(),
+            owner_authenticated,
+            project_id,
+        )
+        .await,
+        Err(TenancyFailure::OrganizationSuspended)
+    );
+    let admin_list = authorize_project_as_admin::<ListProjectRoleAssignments>(
+        persistence.as_ref(),
+        scoped_admin,
+        project_id,
+    )
+    .await
+    .unwrap();
+    assert!(
+        persistence
+            .list_project_roles(admin_list, Some(&reason), None, 100)
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| item.id == suspended_assignment.id)
+    );
+    let admin_manage = authorize_project_as_admin::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        scoped_admin,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let suspended_assignment = persistence
+        .change_project_role(
+            admin_manage,
+            Some(&reason),
+            suspended_assignment.id,
+            suspended_assignment.revision,
+            ProjectRole::Viewer,
+        )
+        .await
+        .unwrap();
+    persistence
+        .transition_organization(
+            scoped_admin,
+            &reason,
+            suspended_organization.revision,
+            OrganizationState::Active,
+        )
+        .await
+        .unwrap();
+
+    // A failed audit insert rolls back the protected mutation and generation.
+    let owner_manage = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let before_failed_change = authorize_project::<ViewProjectOperationalStatus>(
+        persistence.as_ref(),
+        member_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let mut migration = migration_connection(&migration_url).await;
+    sqlx::query("REVOKE INSERT ON linex.audit_events FROM linex_runtime")
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    assert_eq!(
+        persistence
+            .change_project_role(
+                owner_manage,
+                None,
+                suspended_assignment.id,
+                suspended_assignment.revision,
+                ProjectRole::Developer,
+            )
+            .await,
+        Err(TenancyFailure::Unavailable)
+    );
+    let after_failed_change = authorize_project::<ViewProjectOperationalStatus>(
+        replica.as_ref(),
+        member_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        after_failed_change
+            .authority_revision()
+            .organization_generation,
+        before_failed_change
+            .authority_revision()
+            .organization_generation
+    );
+    assert!(matches!(
+        after_failed_change.basis(),
+        AuthorizationBasis::ProjectRoleAssignment {
+            role: ProjectRole::Viewer,
+            ..
+        }
+    ));
+    sqlx::query("GRANT INSERT ON linex.audit_events TO linex_runtime")
+        .execute(&mut migration)
+        .await
+        .unwrap();
+
+    // All explicit and implicit changes are project-attributed and contain
+    // only safe role/revision metadata.
+    sqlx::query("ALTER TABLE linex.audit_events DISABLE ROW LEVEL SECURITY")
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    let audit: (i64, i64, i64, bool) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE project_id = $1), \
+            count(*) FILTER (WHERE action = 'project_role.implicit_revoke' AND target_id IN ($2, $3)), \
+            count(*) FILTER (WHERE action = 'project_role.change' \
+                AND effective_scope = 'platform_organization' AND reason IS NOT NULL), \
+            bool_and(position('@' in COALESCE(before_state::text, '')) = 0 \
+                AND position('@' in COALESCE(after_state::text, '')) = 0) \
+         FROM linex.audit_events WHERE project_id IS NOT NULL",
+    )
+    .bind(project_id.as_uuid())
+    .bind(removal_assignment.id.as_uuid())
+    .bind(assignment.assignment.id.as_uuid())
+    .fetch_one(&mut migration)
+    .await
+    .unwrap();
+    assert!(audit.0 >= 6);
+    assert_eq!(audit.1, 2);
+    assert!(audit.2 >= 1);
+    assert!(audit.3);
+    sqlx::query("ALTER TABLE linex.audit_events ENABLE ROW LEVEL SECURITY")
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE linex.audit_events FORCE ROW LEVEL SECURITY")
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    drop(migration);
+
+    // Cross-tenant project/assignment identifiers remain non-enumerating for
+    // ordinary and incorrectly scoped administrator lookups.
+    assert_eq!(
+        authorize_project::<RequestMerge>(
+            persistence.as_ref(),
+            member_authenticated,
+            other_project_id,
+        )
+        .await,
+        Err(TenancyFailure::NotFound)
+    );
+    assert_eq!(
+        authorize_project_as_admin::<ListProjectRoleAssignments>(
+            persistence.as_ref(),
+            scoped_admin,
+            other_project_id,
+        )
+        .await,
+        Err(TenancyFailure::NotFound)
+    );
+    let no_context_projects: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM linex.projects), \
+            (SELECT count(*) FROM linex.project_role_assignments)",
+    )
+    .fetch_one(persistence.test_pool())
+    .await
+    .unwrap();
+    assert_eq!(no_context_projects, (0, 0));
+    assert_context_cleared(&persistence).await;
+
+    replica.close().await;
     persistence.close().await;
     reset_schema(&migration_url).await;
     migrate(&runtime_url, &migration_url).await;

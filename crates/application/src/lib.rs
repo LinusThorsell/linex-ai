@@ -1,11 +1,13 @@
 //! Application-layer foundations for the Linex modular monolith.
 
+pub mod authorization;
 pub mod context;
 pub mod error;
 pub mod identity;
 pub mod ports;
 pub mod tenancy;
 
+pub use authorization::*;
 pub use context::{
     AuthenticatedUserContext, MembershipAuthorization, OrganizationMemberContext,
     OrganizationOwnerContext, PlatformAdminContext, PlatformScope, TenantContext,
@@ -22,12 +24,13 @@ pub use identity::{
 pub use ports::{
     BoxFuture, Clock, CurrentSessionInvalidator, ExternalIdentityProvider, IdentityRepository,
     OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter,
-    SecureRandom, SessionAuthenticator, SessionIssuer, SessionRotator, SystemClock,
-    TenancyRepository, UserSessionInvalidator,
+    ProjectAuthorizationRepository, SecureRandom, SessionAuthenticator, SessionIssuer,
+    SessionRotator, SystemClock, TenancyRepository, UserSessionInvalidator,
 };
 pub use tenancy::{
-    AddMembershipCommand, AdminAccessReason, CreateOrganizationCommand, CurrentOrganizationRecord,
-    IdempotencyInput, MembershipCreation, MembershipPagePosition, MembershipRecord,
-    OrganizationCreation, OrganizationPagePosition, OrganizationRecord, Page, TenancyFailure,
+    AddMembershipCommand, AddProjectRoleCommand, AdminAccessReason, CreateOrganizationCommand,
+    CurrentOrganizationRecord, IdempotencyInput, MembershipCreation, MembershipPagePosition,
+    MembershipRecord, OrganizationCreation, OrganizationPagePosition, OrganizationRecord, Page,
+    ProjectRoleAssignmentRecord, ProjectRoleCreation, ProjectRolePagePosition, TenancyFailure,
     UserRecord,
 };

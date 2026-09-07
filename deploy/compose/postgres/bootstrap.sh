@@ -1,18 +1,36 @@
 #!/bin/sh
 set -eu
 
-operator_password=$(sed -n '1p' "$POSTGRES_OPERATOR_PASSWORD_FILE")
-migration_password=$(sed -n '1p' "$POSTGRES_MIGRATION_PASSWORD_FILE")
-runtime_password=$(sed -n '1p' "$POSTGRES_RUNTIME_PASSWORD_FILE")
-if [ -z "$operator_password" ] || [ -z "$migration_password" ] || [ -z "$runtime_password" ]; then
-  echo "local PostgreSQL credential files are empty" >&2
-  exit 1
-fi
+read_secret() {
+  secret_label=$1
+  secret_path=$2
+  if [ ! -r "$secret_path" ]; then
+    echo "local PostgreSQL ${secret_label} credential file is unreadable" >&2
+    return 1
+  fi
+  if ! secret_value=$(sed -n '1p' "$secret_path"); then
+    echo "local PostgreSQL ${secret_label} credential file could not be read" >&2
+    return 1
+  fi
+  if [ -z "$secret_value" ]; then
+    echo "local PostgreSQL ${secret_label} credential file is empty" >&2
+    return 1
+  fi
+  printf '%s' "$secret_value"
+}
+
+operator_password=$(read_secret operator "$POSTGRES_OPERATOR_PASSWORD_FILE")
+migration_password=$(read_secret migration "$POSTGRES_MIGRATION_PASSWORD_FILE")
+runtime_password=$(read_secret runtime "$POSTGRES_RUNTIME_PASSWORD_FILE")
 
 export PGPASSWORD="$operator_password"
+export PGCONNECT_TIMEOUT=3
 unset operator_password
 
-psql -X --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --file=- <<SQL
+bootstrap_attempt=1
+bootstrap_max_attempts=10
+while :; do
+  if psql -X --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --file=- <<SQL
 DO \$bootstrap\$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'linex_runtime') THEN
@@ -59,6 +77,27 @@ GRANT CONNECT, CREATE ON DATABASE linex_local TO linex_local_migrator;
 GRANT CONNECT ON DATABASE linex_local TO linex_local_manager;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 SQL
+  then
+    break
+  else
+    psql_status=$?
+  fi
 
-unset PGPASSWORD migration_password runtime_password
+  # psql reserves status 2 for a lost/unavailable non-interactive connection.
+  # Every statement above is idempotent so retrying that class cannot weaken the
+  # role contract. SQL and contract failures use another status and fail closed.
+  if [ "$psql_status" -ne 2 ]; then
+    echo "local PostgreSQL bootstrap failed with a non-retryable database error" >&2
+    exit "$psql_status"
+  fi
+  if [ "$bootstrap_attempt" -ge "$bootstrap_max_attempts" ]; then
+    echo "local PostgreSQL bootstrap could not establish a stable database connection after ${bootstrap_max_attempts} attempts" >&2
+    exit 2
+  fi
+  echo "local PostgreSQL bootstrap connection unavailable; retrying after attempt ${bootstrap_attempt}/${bootstrap_max_attempts}" >&2
+  bootstrap_attempt=$((bootstrap_attempt + 1))
+  sleep 1
+done
+
+unset PGPASSWORD PGCONNECT_TIMEOUT migration_password runtime_password
 echo "local PostgreSQL roles satisfy the ADR-0006 bootstrap contract"

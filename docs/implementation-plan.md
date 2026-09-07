@@ -262,6 +262,93 @@ Owner | Member -------------- If-Match / audit ------------------> absent
                      (demote/remove denied when Owner count would be zero)
 ```
 
+### M2.4 implementation record
+
+M2.4 is represented by accepted ADR-0014, forward-only schema version 7, the
+complete v1 semantic capability vocabulary, sealed capability-specific
+authorization grants, the PostgreSQL project-authority/role adapter, ordinary
+Owner and explicitly scoped platform-administrator role routes, and the
+deterministically regenerated OpenAPI client. It extends rather than replaces
+M2.3 membership, session, transaction-context, RLS, idempotency, and audit
+boundaries. Sessions and browser state still contain no organization, project,
+role, authorization generation, or administrator claim.
+
+Schema 7 introduces only the final-compatible `projects` authorization root:
+UUIDv7 identity, direct organization ownership, creating user, and UTC creation
+time. It has no public create route and no provider mapping, readiness,
+lifecycle, deletion, or setup behavior; migration-owner integration fixtures
+create project roots until M3.4 extends this same table. Project-role
+assignments bind one UUIDv7 row to one organization-membership lifecycle and
+one same-organization project through composite foreign keys. The database
+allows only Operator, Developer, or Viewer, positive revisions, ordered UTC
+timestamps, and one assignment per membership/project. Owners have implicit
+project authority and explicit Owner assignments are rejected.
+
+The authorization kernel maps every v1 capability to a platform,
+organization, or project scope and minimum tier. Operator includes Developer
+and Viewer; Developer includes Viewer. Operational status is distinct from all
+source-bearing content, logs, evidence, attachments, prompt/output, validation,
+artifact-URL, and action capabilities. A typed grant has private construction
+and records actor, exact sealed capability, non-null scope, Owner/assignment/
+administrator basis, request correlation, current user revision,
+organization authorization generation, basis revisions, and PostgreSQL check
+time. Transport callers can request an application authorization operation but
+cannot construct authority facts, call the raw evaluator, substitute a boolean
+or supplied role, omit organization scope, or switch capability/project. The
+application lends an unconstructible fact factory only for the duration of its
+repository reload and exposes only the resulting typed grant.
+
+Every request loads current active user, organization, membership, project,
+and assignment facts from PostgreSQL. Inaccessible and cross-tenant identifiers
+fail closed without revealing a project or assignment. The adapter starts every
+ordinary protected role transaction by locking and rechecking the active actor,
+before it acquires organization/project locks, then rechecks Owner authority in
+that transaction. The scoped-administrator path performs the corresponding
+active-user and authority checks; RLS remains defense in depth. Organization
+suspension blocks ordinary access, while a currently allowlisted, normally
+authenticated, reason-bearing scoped administrator may only list or repair role
+assignments for recovery.
+
+Each successful membership, organization suspension/reactivation, or project-
+role authority change increments the organization's positive monotonic
+`authorization_generation` in the same transaction. Member-to-Owner promotion
+and membership removal lock, audit, and explicitly delete every assignment;
+later demotion or re-admission restores none. Distinct ordinary and scoped-
+administrator application recheck operations invoke distinct repository reloads
+at effect-execution time; the administrator path first recreates its context
+from normal authentication and the current numeric-ID allowlist. Accepted
+evidence and request-time facts cannot invoke the test effect; only a
+capability-matched fresh recheck proof can do so. Disappearance of an accepted
+membership or assignment is normalized to the audited `forbidden` delayed
+outcome, while initial requests retain non-enumerating `not_found` behavior.
+Independent-pool tests prove accept-then-downgrade, assignment removal, and
+membership removal are denied without an effect.
+M2.4 adds no cache, SSE endpoint, event feed, `LISTEN/NOTIFY` dependency, task,
+merge, secret, deletion, provider effect, or artifact URL.
+
+Role collection routes are
+`/api/v1/projects/{project_id}/roles` for current Owners and
+`/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles`
+for scoped administrators. POST is organization-scoped/idempotent; PATCH and
+DELETE require strong revision `If-Match`; lists use bounded canonical
+project-and-audience-bound keyset cursors. Admin reads and mutations require a
+bounded reason. Admin role lists re-establish numeric allowlist authority and
+validate the path-bound cursor before any project lookup, so malformed cursors
+cannot create an unaudited existence oracle. Add/change/remove and
+per-assignment implicit revocation append safe project-attributed audit metadata
+atomically. No M2.4 role UI is exposed: without product-created projects it
+would be unusable, so the existing truthful pre-M3.4 state remains.
+
+Verification owns exhaustive role/capability tables, private-construction and
+wrong-capability compile failures, version-6 upgrade and clean schema checks,
+exact grants/forced RLS/readiness, cross-parent/Owner/uniqueness constraints,
+idempotency and CAS, concurrent assignment creation/change/removal, lifecycle/re-admission,
+audit rollback/safe fields, barrier-controlled Owner-suspension races for every
+role operation, independent-replica invalidation/recheck with exact delayed
+denial outcomes, guessed IDs, malformed-admin-cursor no-lookup behavior, HTTP
+CSRF/extractor/body/header/cursor/reason behavior, and generated
+contract drift.
+
 ## Milestone 3 — Projects and connections
 
 | Package                                                                   | Relevant spec            | Dependencies    | Concrete deliverables                                                                                                                                                                                                   | Required tests                                                                                                     | Completion criteria                                                                                                                  | Security implications                                                                                                    |

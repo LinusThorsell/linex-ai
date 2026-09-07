@@ -56,6 +56,8 @@ pub enum ErrorCodeDto {
     PreconditionRequired,
     IdempotencyKeyRequired,
     IdempotencyKeyReused,
+    ProjectRoleAssignmentExists,
+    ProjectRoleNotAssignable,
 }
 
 impl From<ErrorCode> for ErrorCodeDto {
@@ -98,6 +100,8 @@ impl From<ErrorCode> for ErrorCodeDto {
             ErrorCode::PreconditionRequired => Self::PreconditionRequired,
             ErrorCode::IdempotencyKeyRequired => Self::IdempotencyKeyRequired,
             ErrorCode::IdempotencyKeyReused => Self::IdempotencyKeyReused,
+            ErrorCode::ProjectRoleAssignmentExists => Self::ProjectRoleAssignmentExists,
+            ErrorCode::ProjectRoleNotAssignable => Self::ProjectRoleNotAssignable,
         }
     }
 }
@@ -171,10 +175,12 @@ impl ApiError {
             | ErrorCode::MembershipExists
             | ErrorCode::FinalOwnerRequired
             | ErrorCode::AdministratorLockoutPrevented
-            | ErrorCode::IdempotencyKeyReused => StatusCode::CONFLICT,
+            | ErrorCode::IdempotencyKeyReused
+            | ErrorCode::ProjectRoleAssignmentExists => StatusCode::CONFLICT,
             ErrorCode::ProviderPermissionMissing
             | ErrorCode::ValidationFailed
-            | ErrorCode::PolicyViolation => StatusCode::UNPROCESSABLE_ENTITY,
+            | ErrorCode::PolicyViolation
+            | ErrorCode::ProjectRoleNotAssignable => StatusCode::UNPROCESSABLE_ENTITY,
             ErrorCode::ProviderRateLimited | ErrorCode::RateLimited => {
                 StatusCode::TOO_MANY_REQUESTS
             }

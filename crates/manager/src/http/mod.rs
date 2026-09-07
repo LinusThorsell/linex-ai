@@ -7,6 +7,7 @@ pub mod conditional;
 pub mod error;
 pub mod health;
 pub mod organizations;
+pub mod project_roles;
 pub mod request_context;
 
 use std::sync::Arc;
@@ -211,6 +212,32 @@ pub fn router_with_auth_and_security(
                 post(organizations::reactivate_user).fallback(method_not_allowed),
             )
             .layer(DefaultBodyLimit::max(4 * 1024));
+        let project_role_router = Router::new()
+            .route(
+                "/projects/{project_id}/roles",
+                get(project_roles::list_project_roles)
+                    .post(project_roles::add_project_role)
+                    .fallback(method_not_allowed),
+            )
+            .route(
+                "/projects/{project_id}/roles/{assignment_id}",
+                axum::routing::patch(project_roles::change_project_role)
+                    .delete(project_roles::remove_project_role)
+                    .fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/organizations/{organization_id}/projects/{project_id}/roles",
+                get(project_roles::list_admin_project_roles)
+                    .post(project_roles::add_admin_project_role)
+                    .fallback(method_not_allowed),
+            )
+            .route(
+                "/admin/organizations/{organization_id}/projects/{project_id}/roles/{assignment_id}",
+                axum::routing::patch(project_roles::change_admin_project_role)
+                    .delete(project_roles::remove_admin_project_role)
+                    .fallback(method_not_allowed),
+            )
+            .layer(DefaultBodyLimit::max(4 * 1024));
         let authenticated_router = Router::new()
             .route("/me", get(auth::me).fallback(method_not_allowed))
             .route(
@@ -219,6 +246,7 @@ pub fn router_with_auth_and_security(
             )
             .merge(logout_router)
             .merge(organization_router)
+            .merge(project_role_router)
             .route_layer(middleware::from_fn_with_state(
                 auth_state.clone(),
                 browser_session::middleware,

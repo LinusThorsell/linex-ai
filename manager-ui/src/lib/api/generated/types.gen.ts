@@ -9,6 +9,11 @@ export type AddMembershipRequest = {
   role: OrganizationRoleDto;
 };
 
+export type AddProjectRoleRequest = {
+  organization_membership_id: string;
+  role: ProjectRoleDto;
+};
+
 export type AdminConfigurationResponse = {
   platform_admin_allowlist_fingerprint: string;
   platform_admin_count: number;
@@ -48,6 +53,10 @@ export type ApiErrorEnvelope = {
 
 export type ChangeMembershipRequest = {
   role: OrganizationRoleDto;
+};
+
+export type ChangeProjectRoleRequest = {
+  role: ProjectRoleDto;
 };
 
 export type CreateGitHubAuthorizationRequest = {
@@ -153,6 +162,25 @@ export type OrganizationResponse = {
 export type OrganizationRoleDto = 'owner' | 'member';
 
 export type OrganizationStateDto = 'active' | 'suspended';
+
+export type ProjectRoleAssignmentPageResponse = {
+  items: Array<ProjectRoleAssignmentResponse>;
+  next_cursor?: string | null;
+};
+
+export type ProjectRoleAssignmentResponse = {
+  created_at: string;
+  display_name?: string | null;
+  github_login: string;
+  id: string;
+  organization_membership_id: string;
+  project_id: string;
+  revision: number;
+  role: ProjectRoleDto;
+  updated_at: string;
+};
+
+export type ProjectRoleDto = 'operator' | 'developer' | 'viewer';
 
 export type RenameOrganizationRequest = {
   display_name: string;
@@ -588,6 +616,208 @@ export type ChangeAdminMemberResponses = {
 
 export type ChangeAdminMemberResponse =
   ChangeAdminMemberResponses[keyof ChangeAdminMemberResponses];
+
+export type ListAdminProjectRolesData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles';
+};
+
+export type ListAdminProjectRolesErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListAdminProjectRolesError =
+  ListAdminProjectRolesErrors[keyof ListAdminProjectRolesErrors];
+
+export type ListAdminProjectRolesResponses = {
+  200: ProjectRoleAssignmentPageResponse;
+};
+
+export type ListAdminProjectRolesResponse =
+  ListAdminProjectRolesResponses[keyof ListAdminProjectRolesResponses];
+
+export type AddAdminProjectRoleData = {
+  body: AddProjectRoleRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'Idempotency-Key': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles';
+};
+
+export type AddAdminProjectRoleErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AddAdminProjectRoleError = AddAdminProjectRoleErrors[keyof AddAdminProjectRoleErrors];
+
+export type AddAdminProjectRoleResponses = {
+  201: ProjectRoleAssignmentResponse;
+};
+
+export type AddAdminProjectRoleResponse =
+  AddAdminProjectRoleResponses[keyof AddAdminProjectRoleResponses];
+
+export type RemoveAdminProjectRoleData = {
+  body?: never;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+    assignment_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles/{assignment_id}';
+};
+
+export type RemoveAdminProjectRoleErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RemoveAdminProjectRoleError =
+  RemoveAdminProjectRoleErrors[keyof RemoveAdminProjectRoleErrors];
+
+export type RemoveAdminProjectRoleResponses = {
+  204: void;
+};
+
+export type RemoveAdminProjectRoleResponse =
+  RemoveAdminProjectRoleResponses[keyof RemoveAdminProjectRoleResponses];
+
+export type ChangeAdminProjectRoleData = {
+  body: ChangeProjectRoleRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+    assignment_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles/{assignment_id}';
+};
+
+export type ChangeAdminProjectRoleErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ChangeAdminProjectRoleError =
+  ChangeAdminProjectRoleErrors[keyof ChangeAdminProjectRoleErrors];
+
+export type ChangeAdminProjectRoleResponses = {
+  200: ProjectRoleAssignmentResponse;
+};
+
+export type ChangeAdminProjectRoleResponse =
+  ChangeAdminProjectRoleResponses[keyof ChangeAdminProjectRoleResponses];
 
 export type ReactivateOrganizationData = {
   body: TransitionRequest;
@@ -1357,6 +1587,193 @@ export type ChangeMemberResponses = {
 };
 
 export type ChangeMemberResponse = ChangeMemberResponses[keyof ChangeMemberResponses];
+
+export type ListProjectRolesData = {
+  body?: never;
+  path: {
+    project_id: string;
+  };
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/projects/{project_id}/roles';
+};
+
+export type ListProjectRolesErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListProjectRolesError = ListProjectRolesErrors[keyof ListProjectRolesErrors];
+
+export type ListProjectRolesResponses = {
+  200: ProjectRoleAssignmentPageResponse;
+};
+
+export type ListProjectRolesResponse = ListProjectRolesResponses[keyof ListProjectRolesResponses];
+
+export type AddProjectRoleData = {
+  body: AddProjectRoleRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'Idempotency-Key': string;
+  };
+  path: {
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/projects/{project_id}/roles';
+};
+
+export type AddProjectRoleErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AddProjectRoleError = AddProjectRoleErrors[keyof AddProjectRoleErrors];
+
+export type AddProjectRoleResponses = {
+  201: ProjectRoleAssignmentResponse;
+};
+
+export type AddProjectRoleResponse = AddProjectRoleResponses[keyof AddProjectRoleResponses];
+
+export type RemoveProjectRoleData = {
+  body?: never;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+  };
+  path: {
+    project_id: string;
+    assignment_id: string;
+  };
+  query?: never;
+  url: '/api/v1/projects/{project_id}/roles/{assignment_id}';
+};
+
+export type RemoveProjectRoleErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RemoveProjectRoleError = RemoveProjectRoleErrors[keyof RemoveProjectRoleErrors];
+
+export type RemoveProjectRoleResponses = {
+  204: void;
+};
+
+export type RemoveProjectRoleResponse =
+  RemoveProjectRoleResponses[keyof RemoveProjectRoleResponses];
+
+export type ChangeProjectRoleData = {
+  body: ChangeProjectRoleRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+  };
+  path: {
+    project_id: string;
+    assignment_id: string;
+  };
+  query?: never;
+  url: '/api/v1/projects/{project_id}/roles/{assignment_id}';
+};
+
+export type ChangeProjectRoleErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ChangeProjectRoleError = ChangeProjectRoleErrors[keyof ChangeProjectRoleErrors];
+
+export type ChangeProjectRoleResponses = {
+  200: ProjectRoleAssignmentResponse;
+};
+
+export type ChangeProjectRoleResponse =
+  ChangeProjectRoleResponses[keyof ChangeProjectRoleResponses];
 
 export type GetLivenessData = {
   body?: never;

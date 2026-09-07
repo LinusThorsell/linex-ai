@@ -9,7 +9,8 @@ use linex_application::{
 };
 use linex_domain::{
     AdministrativeReason, AuditEventId, MembershipId, OrganizationId, OrganizationName,
-    OrganizationRole, OrganizationState, Revision, UserId, UserState, UtcTimestamp,
+    OrganizationRole, OrganizationState, ProjectId, ProjectRoleAssignmentId, Revision, UserId,
+    UserState, UtcTimestamp,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,6 +18,7 @@ use sqlx::{Postgres, Row, Transaction};
 
 use crate::{
     PostgresPersistence,
+    authorization::increment_generation,
     context::{begin_member, begin_platform, begin_user_self},
     session::revoke_all_for_user_in_transaction,
 };
@@ -595,12 +597,20 @@ async fn add_membership(
     })
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the atomic membership mutation must carry explicit actor, scope, reason, and correlation audit context"
+)]
 async fn mutate_membership(
     transaction: &mut Transaction<'_, Postgres>,
     organization_id: OrganizationId,
     membership_id: MembershipId,
     expected: Revision,
     next_role: Option<OrganizationRole>,
+    actor: UserId,
+    effective_scope: &'static str,
+    reason: Option<&AdministrativeReason>,
+    correlation_id: linex_domain::CorrelationId,
 ) -> Result<(MembershipRecord, Option<MembershipRecord>), TenancyFailure> {
     let state = sqlx::query_scalar::<_, String>(
         "SELECT lifecycle_state FROM linex.organizations WHERE id = $1 FOR UPDATE",
@@ -647,6 +657,20 @@ async fn mutate_membership(
             return Err(TenancyFailure::FinalOwnerRequired);
         }
     }
+    if next_role.is_none()
+        || (before.role == OrganizationRole::Member && next_role == Some(OrganizationRole::Owner))
+    {
+        revoke_project_assignments_for_membership(
+            transaction,
+            organization_id,
+            membership_id,
+            actor,
+            effective_scope,
+            reason,
+            correlation_id,
+        )
+        .await?;
+    }
     let after = if let Some(next_role) = next_role {
         if before.role == next_role {
             return Err(TenancyFailure::InvalidTransition);
@@ -681,7 +705,78 @@ async fn mutate_membership(
         }
         None
     };
+    increment_generation(transaction, organization_id).await?;
     Ok((before, after))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn revoke_project_assignments_for_membership(
+    transaction: &mut Transaction<'_, Postgres>,
+    organization_id: OrganizationId,
+    membership_id: MembershipId,
+    actor: UserId,
+    effective_scope: &'static str,
+    reason: Option<&AdministrativeReason>,
+    correlation_id: linex_domain::CorrelationId,
+) -> Result<(), TenancyFailure> {
+    let rows = sqlx::query(
+        "SELECT id, project_id, role, revision \
+         FROM linex.project_role_assignments \
+         WHERE organization_id = $1 AND organization_membership_id = $2 \
+         ORDER BY project_id, id FOR UPDATE",
+    )
+    .bind(organization_id.as_uuid())
+    .bind(membership_id.as_uuid())
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(|_| unavailable())?;
+    for row in &rows {
+        let assignment_id = ProjectRoleAssignmentId::from_uuid(
+            row.try_get("id").map_err(|_| TenancyFailure::Internal)?,
+        )
+        .map_err(|_| TenancyFailure::Internal)?;
+        let project_id = ProjectId::from_uuid(
+            row.try_get("project_id")
+                .map_err(|_| TenancyFailure::Internal)?,
+        )
+        .map_err(|_| TenancyFailure::Internal)?;
+        let role: String = row.try_get("role").map_err(|_| TenancyFailure::Internal)?;
+        let revision: i64 = row
+            .try_get("revision")
+            .map_err(|_| TenancyFailure::Internal)?;
+        sqlx::query(
+            "INSERT INTO linex.audit_events (id, actor_type, actor_user_id, effective_scope, \
+                organization_id, project_id, action, target_type, target_id, before_state, \
+                after_state, reason, correlation_id, occurred_at) \
+             VALUES ($1, 'authenticated_user', $2, $3, $4, $5, \
+                'project_role.implicit_revoke', 'project_role_assignment', $6, $7::jsonb, \
+                NULL, $8, $9, transaction_timestamp())",
+        )
+        .bind(AuditEventId::generate().as_uuid())
+        .bind(actor.as_uuid())
+        .bind(effective_scope)
+        .bind(organization_id.as_uuid())
+        .bind(project_id.as_uuid())
+        .bind(assignment_id.as_uuid())
+        .bind(json!({"role": role, "revision": revision}).to_string())
+        .bind(reason.map(AdministrativeReason::as_str))
+        .bind(correlation_id.as_uuid())
+        .execute(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
+    }
+    if !rows.is_empty() {
+        sqlx::query(
+            "DELETE FROM linex.project_role_assignments \
+             WHERE organization_id = $1 AND organization_membership_id = $2",
+        )
+        .bind(organization_id.as_uuid())
+        .bind(membership_id.as_uuid())
+        .execute(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
+    }
+    Ok(())
 }
 
 impl TenancyRepository for PostgresPersistence {
@@ -898,6 +993,7 @@ impl TenancyRepository for PostgresPersistence {
             }
             let membership =
                 add_membership(&mut transaction, owner.organization_id(), &command).await?;
+            increment_generation(&mut transaction, owner.organization_id()).await?;
             append_membership_audit(
                 &mut transaction,
                 owner.user_id(),
@@ -945,6 +1041,10 @@ impl TenancyRepository for PostgresPersistence {
                 membership_id,
                 expected,
                 Some(role),
+                owner.user_id(),
+                "organization",
+                None,
+                owner.correlation_id(),
             )
             .await?;
             let after = after.ok_or(TenancyFailure::Internal)?;
@@ -982,6 +1082,10 @@ impl TenancyRepository for PostgresPersistence {
                 membership_id,
                 expected,
                 None,
+                owner.user_id(),
+                "organization",
+                None,
+                owner.correlation_id(),
             )
             .await?;
             append_membership_audit(
@@ -1149,8 +1253,9 @@ impl TenancyRepository for PostgresPersistence {
                 eligible_user(&mut transaction, command.first_owner_email.as_str()).await?;
             let organization_row = sqlx::query(
                 "INSERT INTO linex.organizations (\
-                    id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id\
-                 ) VALUES ($1, transaction_timestamp(), $2, 'active', 1, transaction_timestamp(), $3) \
+                    id, created_at, display_name, lifecycle_state, revision, updated_at, \
+                    created_by_user_id, authorization_generation\
+                 ) VALUES ($1, transaction_timestamp(), $2, 'active', 1, transaction_timestamp(), $3, 1) \
                  RETURNING id, display_name, lifecycle_state, revision, created_at, updated_at, \
                     created_by_user_id, suspended_at",
             )
@@ -1336,6 +1441,7 @@ impl TenancyRepository for PostgresPersistence {
             }
             let row = sqlx::query(
                 "UPDATE linex.organizations SET lifecycle_state = $2, revision = revision + 1, \
+                    authorization_generation = authorization_generation + 1, \
                     updated_at = transaction_timestamp(), \
                     suspended_at = CASE WHEN $2 = 'suspended' THEN transaction_timestamp() ELSE NULL END \
                  WHERE id = $1 AND revision = $3 \
@@ -1447,6 +1553,7 @@ impl TenancyRepository for PostgresPersistence {
                 return Ok(replay);
             }
             let membership = add_membership(&mut transaction, organization_id, &command).await?;
+            increment_generation(&mut transaction, organization_id).await?;
             append_membership_audit(
                 &mut transaction,
                 admin.administrator_id(),
@@ -1496,6 +1603,10 @@ impl TenancyRepository for PostgresPersistence {
                 membership_id,
                 expected,
                 Some(role),
+                admin.administrator_id(),
+                "platform_organization",
+                Some(&reason),
+                admin.correlation_id(),
             )
             .await?;
             let after = after.ok_or(TenancyFailure::Internal)?;
@@ -1535,6 +1646,10 @@ impl TenancyRepository for PostgresPersistence {
                 membership_id,
                 expected,
                 None,
+                admin.administrator_id(),
+                "platform_organization",
+                Some(&reason),
+                admin.correlation_id(),
             )
             .await?;
             append_membership_audit(

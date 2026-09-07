@@ -8,6 +8,12 @@ use linex_domain::UserId;
 use linex_domain::{Actor, SystemActor};
 use sqlx::{PgPool, Postgres, Transaction};
 
+#[cfg(test)]
+use std::sync::{Arc, Mutex, OnceLock};
+
+#[cfg(test)]
+use tokio::sync::Barrier;
+
 use crate::{PersistenceError, PersistenceErrorKind};
 
 const INSTALL_CONTEXT: &str = "SELECT \
@@ -111,6 +117,56 @@ async fn require_active_user(
     Ok(())
 }
 
+#[cfg(test)]
+struct ActiveTenantBarrier {
+    actor: UserId,
+    entered: Arc<Barrier>,
+    release: Arc<Barrier>,
+}
+
+#[cfg(test)]
+fn active_tenant_barrier() -> &'static Mutex<Option<ActiveTenantBarrier>> {
+    static BARRIER: OnceLock<Mutex<Option<ActiveTenantBarrier>>> = OnceLock::new();
+    BARRIER.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(test)]
+pub(crate) fn install_active_tenant_barrier(actor: UserId) -> (Arc<Barrier>, Arc<Barrier>) {
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let mut slot = active_tenant_barrier()
+        .lock()
+        .expect("active-tenant test barrier lock must remain usable");
+    assert!(
+        slot.is_none(),
+        "only one active-tenant barrier may be installed"
+    );
+    *slot = Some(ActiveTenantBarrier {
+        actor,
+        entered: Arc::clone(&entered),
+        release: Arc::clone(&release),
+    });
+    (entered, release)
+}
+
+#[cfg(test)]
+async fn pause_after_active_user_lock(actor: UserId) {
+    let barrier = {
+        let mut slot = active_tenant_barrier()
+            .lock()
+            .expect("active-tenant test barrier lock must remain usable");
+        if slot.as_ref().is_some_and(|barrier| barrier.actor == actor) {
+            slot.take()
+        } else {
+            None
+        }
+    };
+    if let Some(barrier) = barrier {
+        barrier.entered.wait().await;
+        barrier.release.wait().await;
+    }
+}
+
 /// Adapter-internal tenant transaction entry point. Repository modules may use
 /// the returned transaction only after this function has installed context.
 #[allow(dead_code, reason = "M2.5 repository methods will consume this seam")]
@@ -119,6 +175,22 @@ pub(crate) async fn begin_tenant(
     context: TenantContext,
 ) -> Result<Transaction<'_, Postgres>, PersistenceError> {
     begin_with_context(pool, ContextValues::tenant(context)).await
+}
+
+/// Starts an ordinary user transaction by locking and rechecking the actor
+/// before any organization or project row can be locked.
+pub(crate) async fn begin_active_tenant(
+    pool: &PgPool,
+    context: TenantContext,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let Actor::User(user_id) = context.actor() else {
+        return Err(PersistenceError::new(PersistenceErrorKind::InvalidSession));
+    };
+    let mut transaction = begin_with_context(pool, ContextValues::tenant(context)).await?;
+    require_active_user(&mut transaction, user_id).await?;
+    #[cfg(test)]
+    pause_after_active_user_lock(user_id).await;
+    Ok(transaction)
 }
 
 pub(crate) async fn begin_user_self(

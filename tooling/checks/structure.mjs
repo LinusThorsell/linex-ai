@@ -12,10 +12,12 @@ const required = [
   'Cargo.toml',
   'Cargo.lock',
   'crates/application/Cargo.toml',
+  'crates/application/src/authorization.rs',
   'crates/application/src/context.rs',
   'crates/application/src/error.rs',
   'crates/application/src/lib.rs',
   'crates/application/src/ports/clock.rs',
+  'crates/application/src/ports/authorization.rs',
   'crates/application/src/ports/identity.rs',
   'crates/application/src/ports/tenancy.rs',
   'crates/application/src/ports/mod.rs',
@@ -23,6 +25,7 @@ const required = [
   'crates/domain/Cargo.toml',
   'crates/domain/src/actor.rs',
   'crates/domain/src/audit.rs',
+  'crates/domain/src/authorization.rs',
   'crates/domain/src/error.rs',
   'crates/domain/src/event.rs',
   'crates/domain/src/id.rs',
@@ -44,18 +47,21 @@ const required = [
   'crates/manager/src/http/mod.rs',
   'crates/manager/src/http/request_context.rs',
   'crates/manager/src/http/organizations.rs',
+  'crates/manager/src/http/project_roles.rs',
   'crates/manager/src/lib.rs',
   'crates/manager/src/main.rs',
   'crates/manager/src/openapi.rs',
   'crates/manager/src/shutdown.rs',
   'crates/manager/src/telemetry.rs',
   'crates/manager/tests/browser_session_http_contract.rs',
+  'crates/manager/tests/openapi_contract.rs',
   'crates/persistence-postgres/Cargo.toml',
   'crates/persistence-postgres/src/lib.rs',
   'crates/persistence-postgres/src/options.rs',
   'crates/persistence-postgres/src/migrations.rs',
   'crates/persistence-postgres/src/context.rs',
   'crates/persistence-postgres/src/compatibility.rs',
+  'crates/persistence-postgres/src/authorization.rs',
   'crates/persistence-postgres/src/error.rs',
   'crates/persistence-postgres/src/identity.rs',
   'crates/persistence-postgres/src/oauth.rs',
@@ -74,12 +80,14 @@ const required = [
   'migrations/00000000000004_server_side_sessions.sql',
   'migrations/00000000000005_retain_session_rotation_lineage.sql',
   'migrations/00000000000006_organization_membership_administration.sql',
+  'migrations/00000000000007_project_roles_authorization_kernel.sql',
   'deploy/compose/compose.yaml',
   'deploy/compose/compose.smoke.yaml',
   'docs/adr/0007-local-s3-development-service.md',
   'docs/adr/0011-m2-2-independent-review-remediation.md',
   'docs/adr/0012-m2-3-organization-membership-administration.md',
   'docs/adr/0013-manager-ui-shadcn-svelte-design-system.md',
+  'docs/adr/0014-project-roles-and-authorization-kernel.md',
   'tests/integration/postgres.mjs',
   'tests/compose/harness.mjs',
   'tests/compose/failure-contract.mjs',
@@ -132,7 +140,7 @@ assert(
   cargo.includes(
     'members = ["crates/application", "crates/domain", "crates/manager", "crates/persistence-postgres", "crates/provider-github"]',
   ),
-  'M2.3 Cargo workspace must contain exactly the approved application, domain, manager, persistence, and GitHub-provider crates',
+  'M2.4 Cargo workspace must contain exactly the approved application, domain, manager, persistence, and GitHub-provider crates',
 );
 assert(cargo.includes('resolver = "3"'), 'Cargo resolver 3 is required');
 
@@ -156,7 +164,7 @@ assert(tsconfig.compilerOptions.strict === true, 'manager UI TypeScript must be 
 const uiPackage = JSON.parse(readFileSync(`${root}/manager-ui/package.json`, 'utf8'));
 assert(uiPackage.devDependencies?.['@sveltejs/adapter-node'], 'adapter-node is required');
 assert(uiPackage.devDependencies?.svelte?.startsWith('5.'), 'Svelte 5 is required');
-assert(!uiPackage.dependencies, 'M2.3 manager UI must not declare runtime dependencies');
+assert(!uiPackage.dependencies, 'M2.4 manager UI must not declare runtime dependencies');
 
 const forbiddenDatabasePackages = new Set([
   '@neondatabase/serverless',
@@ -223,4 +231,4 @@ for (const path of authoredUiFiles) {
   }
 }
 
-console.log('M2.3 infrastructure, Rust crate structure, and independent UI boundaries verified.');
+console.log('M2.4 infrastructure, Rust crate structure, and independent UI boundaries verified.');

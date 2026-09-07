@@ -322,7 +322,7 @@ fn tenancy(
         .ok_or_else(|| ApiError::new(ErrorCode::ServiceUnavailable, request_id))
 }
 
-fn authenticated(
+pub(crate) fn authenticated(
     browser: &AuthenticatedBrowser,
     request_id: CorrelationId,
 ) -> AuthenticatedUserContext {
@@ -355,7 +355,7 @@ fn page_size(query: &PageQuery, request_id: CorrelationId) -> Result<u16, ApiErr
     Ok(limit)
 }
 
-fn conditional_error(error: ConditionalError, request_id: CorrelationId) -> ApiError {
+pub(crate) fn conditional_error(error: ConditionalError, request_id: CorrelationId) -> ApiError {
     let code = match error {
         ConditionalError::Invalid => ErrorCode::InvalidRequest,
         ConditionalError::MissingPrecondition => ErrorCode::PreconditionRequired,
@@ -378,6 +378,8 @@ pub(crate) fn tenancy_error(error: TenancyFailure, request_id: CorrelationId) ->
         TenancyFailure::IdempotencyKeyReused => ErrorCode::IdempotencyKeyReused,
         TenancyFailure::Unavailable => ErrorCode::ServiceUnavailable,
         TenancyFailure::Internal => ErrorCode::InternalError,
+        TenancyFailure::ProjectRoleAssignmentExists => ErrorCode::ProjectRoleAssignmentExists,
+        TenancyFailure::ProjectRoleNotAssignable => ErrorCode::ProjectRoleNotAssignable,
     };
     ApiError::new(code, request_id)
 }
@@ -415,7 +417,7 @@ async fn owner_context(
         .map_err(|error| tenancy_error(error, request_id))
 }
 
-async fn admin_context(
+pub(crate) async fn admin_context(
     state: &AuthState,
     browser: &AuthenticatedBrowser,
     request_id: CorrelationId,

@@ -1,6 +1,6 @@
 //! Minimum final-format append-only audit vocabulary.
 
-use crate::{AuditEventId, CorrelationId, OrganizationId, UserId, UtcTimestamp};
+use crate::{AuditEventId, CorrelationId, OrganizationId, ProjectId, UserId, UtcTimestamp};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AuditScope {
@@ -25,6 +25,11 @@ pub enum AuditAction {
     UserReadAsAdmin,
     UserSuspend,
     UserReactivate,
+    ProjectRolesListAsAdmin,
+    ProjectRoleAdd,
+    ProjectRoleChange,
+    ProjectRoleRemove,
+    ProjectRoleImplicitRevoke,
 }
 
 impl AuditAction {
@@ -45,6 +50,11 @@ impl AuditAction {
             Self::UserReadAsAdmin => "user.read_as_admin",
             Self::UserSuspend => "user.suspend",
             Self::UserReactivate => "user.reactivate",
+            Self::ProjectRolesListAsAdmin => "project_roles.list_as_admin",
+            Self::ProjectRoleAdd => "project_role.add",
+            Self::ProjectRoleChange => "project_role.change",
+            Self::ProjectRoleRemove => "project_role.remove",
+            Self::ProjectRoleImplicitRevoke => "project_role.implicit_revoke",
         }
     }
 }
@@ -54,9 +64,11 @@ pub enum AuditTargetType {
     ConfigurationCollection,
     OrganizationCollection,
     MembershipCollection,
+    ProjectRoleAssignmentCollection,
     Organization,
     Membership,
     User,
+    ProjectRoleAssignment,
 }
 
 impl AuditTargetType {
@@ -66,9 +78,11 @@ impl AuditTargetType {
             Self::ConfigurationCollection => "configuration_collection",
             Self::OrganizationCollection => "organization_collection",
             Self::MembershipCollection => "membership_collection",
+            Self::ProjectRoleAssignmentCollection => "project_role_assignment_collection",
             Self::Organization => "organization",
             Self::Membership => "membership",
             Self::User => "user",
+            Self::ProjectRoleAssignment => "project_role_assignment",
         }
     }
 }
@@ -86,6 +100,7 @@ pub struct AuditEvent {
     pub id: AuditEventId,
     pub actor_user_id: UserId,
     pub scope: AuditScope,
+    pub project_id: Option<ProjectId>,
     pub action: AuditAction,
     pub target_type: AuditTargetType,
     pub target_id: Option<uuid::Uuid>,

@@ -16,15 +16,21 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use linex_application::{
-    AuthFailure, AuthenticatedIdentity, AuthenticatedSession, BoxFuture, CsrfToken,
-    CurrentSessionInvalidator, ExternalIdentityProvider, IdentityRepository,
-    NormalizedProviderIdentity, OAuthAttemptClaim, OAuthAttemptCreate, OAuthAttemptStore,
-    OAuthCallbackFinalizer, OAuthCompletion, OAuthCompletionOutcome, OAuthCompletionStore,
-    OAuthFailureFinalization, OAuthLoginFinalization, PreAuthRateLimiter, ProtocolSecret,
-    SecureRandom, SessionAuthenticator, SessionFailure, SessionRecord, SessionVerifierHash,
+    AddProjectRoleCommand, AdminProjectAuthorityFacts, AuthFailure, AuthenticatedIdentity,
+    AuthenticatedSession, AuthorizationGrant, BoxFuture, CsrfToken, CurrentSessionInvalidator,
+    ExternalIdentityProvider, IdentityRepository, ListProjectRoleAssignments,
+    ManageProjectRoleAssignments, NormalizedProviderIdentity, OAuthAttemptClaim,
+    OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletion,
+    OAuthCompletionOutcome, OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization,
+    Page, PreAuthRateLimiter, ProjectAuthorityFacts, ProjectAuthorityFactsFactory,
+    ProjectAuthorizationRepository, ProjectRoleAssignmentRecord, ProjectRoleCreation,
+    ProjectRolePagePosition, ProtocolSecret, SecureRandom, SessionAuthenticator, SessionFailure,
+    SessionRecord, SessionVerifierHash, TenancyFailure,
 };
 use linex_domain::{
-    CorrelationId, GitHubUserId, SessionId, UserId, UtcTimestamp, VerifiedEmailStatus,
+    AdministrativeReason, CorrelationId, GitHubUserId, MembershipId, OrganizationId,
+    OrganizationRole, OrganizationState, ProjectId, ProjectRole, ProjectRoleAssignmentId, Revision,
+    SessionId, UserId, UserState, UtcTimestamp, VerifiedEmailStatus,
 };
 use linex_manager::{
     auth::AuthState,
@@ -54,7 +60,13 @@ struct BrowserBackend {
     session_failure: Mutex<Option<SessionFailure>>,
     revocation_failure: Mutex<Option<SessionFailure>>,
     active: AtomicBool,
+    admin_allowed: AtomicBool,
     revocations: AtomicUsize,
+    project_authority_lookups: AtomicUsize,
+    organization_id: OrganizationId,
+    project_id: ProjectId,
+    membership_id: MembershipId,
+    assignments: Mutex<Vec<ProjectRoleAssignmentRecord>>,
 }
 
 impl BrowserBackend {
@@ -65,7 +77,13 @@ impl BrowserBackend {
             session_failure: Mutex::new(None),
             revocation_failure: Mutex::new(None),
             active: AtomicBool::new(true),
+            admin_allowed: AtomicBool::new(false),
             revocations: AtomicUsize::new(0),
+            project_authority_lookups: AtomicUsize::new(0),
+            organization_id: OrganizationId::generate(),
+            project_id: ProjectId::generate(),
+            membership_id: MembershipId::generate(),
+            assignments: Mutex::new(Vec::new()),
         }
     }
 
@@ -77,6 +95,7 @@ impl BrowserBackend {
         AuthState {
             platform_admin_allowlist_fingerprint: Arc::from("test-fingerprint"),
             tenancy: None,
+            project_authorization: Some(self.clone()),
             attempts: self.clone(),
             callback_finalizer: self.clone(),
             completions: self.clone(),
@@ -95,7 +114,11 @@ impl BrowserBackend {
                 "linex_session".to_owned()
             },
             session_cookie_secure: secure,
-            platform_admin_github_ids: Arc::new(BTreeSet::new()),
+            platform_admin_github_ids: Arc::new(if self.admin_allowed.load(Ordering::SeqCst) {
+                BTreeSet::from([42])
+            } else {
+                BTreeSet::new()
+            }),
         }
     }
 }
@@ -169,6 +192,174 @@ impl IdentityRepository for BrowserBackend {
                 verified_email_status: VerifiedEmailStatus::Available,
             })
         })
+    }
+}
+
+impl ProjectAuthorizationRepository for BrowserBackend {
+    fn project_authority<'a>(
+        &'a self,
+        authenticated: linex_application::AuthenticatedUserContext,
+        project_id: ProjectId,
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>> {
+        self.project_authority_lookups
+            .fetch_add(1, Ordering::SeqCst);
+        let result = if project_id != self.project_id || authenticated.user_id() != self.user_id {
+            Err(TenancyFailure::NotFound)
+        } else {
+            Ok(factory.project(
+                self.user_id,
+                UserState::Active,
+                Revision::new(1).unwrap(),
+                self.organization_id,
+                OrganizationState::Active,
+                Revision::new(1).unwrap(),
+                self.membership_id,
+                OrganizationRole::Owner,
+                Revision::new(1).unwrap(),
+                self.project_id,
+                None,
+                "2026-09-07T12:00:00Z".parse().unwrap(),
+            ))
+        };
+        Box::pin(async move { result })
+    }
+
+    fn recheck_project_authority<'a>(
+        &'a self,
+        authenticated: linex_application::AuthenticatedUserContext,
+        project_id: ProjectId,
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>> {
+        self.project_authority(authenticated, project_id, factory)
+    }
+
+    fn admin_project_authority<'a>(
+        &'a self,
+        admin: linex_application::PlatformAdminContext,
+        project_id: ProjectId,
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
+        self.project_authority_lookups
+            .fetch_add(1, Ordering::SeqCst);
+        let correctly_scoped = matches!(
+            admin.scope(),
+            linex_application::PlatformScope::Organization(id) if id == self.organization_id
+        );
+        let result = if project_id != self.project_id || !correctly_scoped {
+            Err(TenancyFailure::NotFound)
+        } else {
+            Ok(factory.administrator(
+                self.user_id,
+                UserState::Active,
+                Revision::new(1).unwrap(),
+                self.organization_id,
+                OrganizationState::Active,
+                Revision::new(1).unwrap(),
+                self.project_id,
+                "2026-09-07T12:00:00Z".parse().unwrap(),
+            ))
+        };
+        Box::pin(async move { result })
+    }
+
+    fn recheck_admin_project_authority<'a>(
+        &'a self,
+        admin: linex_application::PlatformAdminContext,
+        project_id: ProjectId,
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
+        self.admin_project_authority(admin, project_id, factory)
+    }
+
+    fn list_project_roles(
+        &self,
+        _grant: AuthorizationGrant<ListProjectRoleAssignments>,
+        _reason: Option<&AdministrativeReason>,
+        _after: Option<ProjectRolePagePosition>,
+        limit: u16,
+    ) -> BoxFuture<'_, Result<Page<ProjectRoleAssignmentRecord>, TenancyFailure>> {
+        let assignments = self.assignments.lock().unwrap().clone();
+        let has_more = assignments.len() > usize::from(limit);
+        let items = assignments.into_iter().take(usize::from(limit)).collect();
+        Box::pin(async move { Ok(Page { items, has_more }) })
+    }
+
+    fn add_project_role(
+        &self,
+        _grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        _reason: Option<&AdministrativeReason>,
+        command: AddProjectRoleCommand,
+    ) -> BoxFuture<'_, Result<ProjectRoleCreation, TenancyFailure>> {
+        let timestamp = "2026-09-07T12:00:00Z".parse().unwrap();
+        let assignment = ProjectRoleAssignmentRecord {
+            id: command.assignment_id,
+            organization_id: self.organization_id,
+            project_id: self.project_id,
+            organization_membership_id: command.membership_id,
+            user_id: UserId::generate(),
+            github_login: "assigned-user".to_owned(),
+            display_name: Some("Assigned User".to_owned()),
+            role: command.role,
+            revision: Revision::new(1).unwrap(),
+            created_at: timestamp,
+            updated_at: timestamp,
+        };
+        self.assignments.lock().unwrap().push(assignment.clone());
+        Box::pin(async move {
+            Ok(ProjectRoleCreation {
+                assignment,
+                replayed: false,
+            })
+        })
+    }
+
+    fn change_project_role(
+        &self,
+        _grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        _reason: Option<&AdministrativeReason>,
+        assignment_id: ProjectRoleAssignmentId,
+        expected: Revision,
+        role: ProjectRole,
+    ) -> BoxFuture<'_, Result<ProjectRoleAssignmentRecord, TenancyFailure>> {
+        let result = self
+            .assignments
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|assignment| assignment.id == assignment_id)
+            .ok_or(TenancyFailure::NotFound)
+            .and_then(|assignment| {
+                if assignment.revision != expected {
+                    return Err(TenancyFailure::RevisionConflict);
+                }
+                assignment.role = role;
+                assignment.revision = Revision::new(expected.get() + 1).unwrap();
+                Ok(assignment.clone())
+            });
+        Box::pin(async move { result })
+    }
+
+    fn remove_project_role(
+        &self,
+        _grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        _reason: Option<&AdministrativeReason>,
+        assignment_id: ProjectRoleAssignmentId,
+        expected: Revision,
+    ) -> BoxFuture<'_, Result<(), TenancyFailure>> {
+        let mut assignments = self.assignments.lock().unwrap();
+        let result = assignments
+            .iter()
+            .position(|assignment| assignment.id == assignment_id)
+            .ok_or(TenancyFailure::NotFound)
+            .and_then(|index| {
+                if assignments[index].revision != expected {
+                    return Err(TenancyFailure::RevisionConflict);
+                }
+                assignments.remove(index);
+                Ok(())
+            });
+        Box::pin(async move { result })
     }
 }
 
@@ -688,6 +879,291 @@ async fn m2_3_routes_share_csrf_and_reestablish_numeric_admin_authority() {
         .unwrap();
     assert_eq!(admin.status(), StatusCode::FORBIDDEN);
     assert_eq!(error_code(admin).await, "forbidden");
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one route contract keeps CSRF, conditional, bounds, envelope, and admin assertions together"
+)]
+async fn m2_4_role_routes_enforce_browser_conditionals_bounds_and_admin_scope() {
+    let backend = Arc::new(BrowserBackend::new());
+    let cookie = session_cookie_header(false);
+    let csrf = BrowserBackend::csrf_value();
+    let collection = format!("/api/v1/projects/{}/roles", backend.project_id);
+    let body = format!(
+        r#"{{"organization_membership_id":"{}","role":"developer"}}"#,
+        backend.membership_id
+    );
+
+    let initial = app(&backend)
+        .oneshot(request("GET", &collection, &[("cookie", &cookie)], ""))
+        .await
+        .unwrap();
+    assert_eq!(initial.status(), StatusCode::OK);
+
+    let missing_csrf = app(&backend)
+        .oneshot(request(
+            "POST",
+            &collection,
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("idempotency-key", "project-role-key-0001"),
+            ],
+            &body,
+        ))
+        .await
+        .unwrap();
+    assert_stable_api_error(
+        missing_csrf,
+        StatusCode::FORBIDDEN,
+        "csrf_validation_failed",
+    )
+    .await;
+
+    let missing_key = app(&backend)
+        .oneshot(request(
+            "POST",
+            &collection,
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("x-csrf-token", &csrf),
+            ],
+            &body,
+        ))
+        .await
+        .unwrap();
+    assert_stable_api_error(
+        missing_key,
+        StatusCode::BAD_REQUEST,
+        "idempotency_key_required",
+    )
+    .await;
+
+    let created = app(&backend)
+        .oneshot(request(
+            "POST",
+            &collection,
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("x-csrf-token", &csrf),
+                ("idempotency-key", "project-role-key-0001"),
+            ],
+            &body,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(created.headers()[header::ETAG], "\"rev-1\"");
+    let assignment_id = backend.assignments.lock().unwrap()[0].id;
+    assert_eq!(
+        created.headers()[header::LOCATION],
+        format!(
+            "/api/v1/projects/{}/roles/{assignment_id}",
+            backend.project_id
+        )
+    );
+
+    let item = format!("{collection}/{assignment_id}");
+    let missing_precondition = app(&backend)
+        .oneshot(request(
+            "PATCH",
+            &item,
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("x-csrf-token", &csrf),
+            ],
+            r#"{"role":"viewer"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_stable_api_error(
+        missing_precondition,
+        StatusCode::PRECONDITION_REQUIRED,
+        "precondition_required",
+    )
+    .await;
+
+    let changed = app(&backend)
+        .oneshot(request(
+            "PATCH",
+            &item,
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("x-csrf-token", &csrf),
+                ("if-match", "\"rev-1\""),
+            ],
+            r#"{"role":"viewer"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(changed.status(), StatusCode::OK);
+    assert_eq!(changed.headers()[header::ETAG], "\"rev-2\"");
+
+    let stale = app(&backend)
+        .oneshot(request(
+            "PATCH",
+            &item,
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("x-csrf-token", &csrf),
+                ("if-match", "\"rev-1\""),
+            ],
+            r#"{"role":"operator"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_stable_api_error(stale, StatusCode::PRECONDITION_FAILED, "revision_conflict").await;
+
+    for uri in [
+        "/api/v1/projects/%FF/roles".to_owned(),
+        format!("{collection}?limit=0"),
+        format!("{collection}?unknown=true"),
+    ] {
+        let response = app(&backend)
+            .oneshot(request("GET", &uri, &[("cookie", &cookie)], ""))
+            .await
+            .unwrap();
+        let (status, code) = if uri.contains("%FF") {
+            (StatusCode::NOT_FOUND, "not_found")
+        } else {
+            (StatusCode::BAD_REQUEST, "invalid_request")
+        };
+        assert_stable_api_error(response, status, code).await;
+    }
+
+    backend.admin_allowed.store(true, Ordering::SeqCst);
+    let admin_collection = format!(
+        "/api/v1/admin/organizations/{}/projects/{}/roles",
+        backend.organization_id, backend.project_id
+    );
+    let missing_reason = app(&backend)
+        .oneshot(request(
+            "GET",
+            &admin_collection,
+            &[("cookie", &cookie)],
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_stable_api_error(missing_reason, StatusCode::BAD_REQUEST, "invalid_request").await;
+
+    let authority_lookups = backend.project_authority_lookups.load(Ordering::SeqCst);
+    for collection in [
+        admin_collection.clone(),
+        format!(
+            "/api/v1/admin/organizations/{}/projects/{}/roles",
+            backend.organization_id,
+            ProjectId::generate()
+        ),
+    ] {
+        let malformed_cursor = app(&backend)
+            .oneshot(request(
+                "GET",
+                &format!("{collection}?cursor=malformed"),
+                &[
+                    ("cookie", &cookie),
+                    ("x-linex-admin-reason", "Synthetic support verification"),
+                ],
+                "",
+            ))
+            .await
+            .unwrap();
+        assert_stable_api_error(malformed_cursor, StatusCode::BAD_REQUEST, "invalid_request").await;
+    }
+    assert_eq!(
+        backend.project_authority_lookups.load(Ordering::SeqCst),
+        authority_lookups,
+        "a malformed admin cursor must be rejected before any project lookup"
+    );
+
+    let admin_list = app(&backend)
+        .oneshot(request(
+            "GET",
+            &admin_collection,
+            &[
+                ("cookie", &cookie),
+                ("x-linex-admin-reason", "Synthetic support verification"),
+            ],
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(admin_list.status(), StatusCode::OK);
+
+    let admin_membership_id = MembershipId::generate();
+    let admin_body =
+        format!(r#"{{"organization_membership_id":"{admin_membership_id}","role":"operator"}}"#);
+    let admin_created = app(&backend)
+        .oneshot(request(
+            "POST",
+            &admin_collection,
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("x-csrf-token", &csrf),
+                ("idempotency-key", "admin-project-role-key-0001"),
+                ("x-linex-admin-reason", "Synthetic support recovery"),
+            ],
+            &admin_body,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(admin_created.status(), StatusCode::CREATED);
+    assert!(
+        admin_created.headers()[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .starts_with(&admin_collection)
+    );
+
+    let oversized = format!(r#"{{"role":"viewer","padding":"{}"}}"#, "x".repeat(5000));
+    let bounded = app(&backend)
+        .oneshot(request(
+            "PATCH",
+            &item,
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("x-csrf-token", &csrf),
+                ("if-match", "\"rev-2\""),
+            ],
+            &oversized,
+        ))
+        .await
+        .unwrap();
+    assert_stable_api_error(bounded, StatusCode::BAD_REQUEST, "invalid_request").await;
+
+    let removed = app(&backend)
+        .oneshot(request(
+            "DELETE",
+            &item,
+            &[
+                ("cookie", &cookie),
+                ("origin", UI_ORIGIN),
+                ("content-type", "application/json"),
+                ("x-csrf-token", &csrf),
+                ("if-match", "\"rev-2\""),
+            ],
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]

@@ -180,6 +180,10 @@ uuid_v7_id!(
     MembershipId
 );
 uuid_v7_id!(
+    /// Identifies one persistent project-role assignment.
+    ProjectRoleAssignmentId
+);
+uuid_v7_id!(
     /// Identifies one append-only audit event.
     AuditEventId
 );
