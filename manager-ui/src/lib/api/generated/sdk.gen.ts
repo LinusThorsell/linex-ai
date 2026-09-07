@@ -6,9 +6,15 @@ import type {
   AddAdminMemberData,
   AddAdminMemberErrors,
   AddAdminMemberResponses,
+  AddAdminProjectRoleData,
+  AddAdminProjectRoleErrors,
+  AddAdminProjectRoleResponses,
   AddMemberData,
   AddMemberErrors,
   AddMemberResponses,
+  AddProjectRoleData,
+  AddProjectRoleErrors,
+  AddProjectRoleResponses,
   AdminConfigurationData,
   AdminConfigurationErrors,
   AdminConfigurationResponses,
@@ -16,9 +22,15 @@ import type {
   ChangeAdminMemberData,
   ChangeAdminMemberErrors,
   ChangeAdminMemberResponses,
+  ChangeAdminProjectRoleData,
+  ChangeAdminProjectRoleErrors,
+  ChangeAdminProjectRoleResponses,
   ChangeMemberData,
   ChangeMemberErrors,
   ChangeMemberResponses,
+  ChangeProjectRoleData,
+  ChangeProjectRoleErrors,
+  ChangeProjectRoleResponses,
   ConsumeCompletionData,
   ConsumeCompletionErrors,
   ConsumeCompletionResponses,
@@ -51,12 +63,18 @@ import type {
   ListAdminOrganizationsData,
   ListAdminOrganizationsErrors,
   ListAdminOrganizationsResponses,
+  ListAdminProjectRolesData,
+  ListAdminProjectRolesErrors,
+  ListAdminProjectRolesResponses,
   ListCurrentOrganizationsData,
   ListCurrentOrganizationsErrors,
   ListCurrentOrganizationsResponses,
   ListMembersData,
   ListMembersErrors,
   ListMembersResponses,
+  ListProjectRolesData,
+  ListProjectRolesErrors,
+  ListProjectRolesResponses,
   LogoutData,
   LogoutErrors,
   LogoutResponses,
@@ -72,9 +90,15 @@ import type {
   RemoveAdminMemberData,
   RemoveAdminMemberErrors,
   RemoveAdminMemberResponses,
+  RemoveAdminProjectRoleData,
+  RemoveAdminProjectRoleErrors,
+  RemoveAdminProjectRoleResponses,
   RemoveMemberData,
   RemoveMemberErrors,
   RemoveMemberResponses,
+  RemoveProjectRoleData,
+  RemoveProjectRoleErrors,
+  RemoveProjectRoleResponses,
   RenameAdminOrganizationData,
   RenameAdminOrganizationErrors,
   RenameAdminOrganizationResponses,
@@ -231,6 +255,74 @@ export const changeAdminMember = <ThrowOnError extends boolean = false>(
     ThrowOnError
   >({
     url: '/api/v1/admin/organizations/{organization_id}/members/{membership_id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * List explicit assignments through a reason-bearing scoped admin route.
+ */
+export const listAdminProjectRoles = <ThrowOnError extends boolean = false>(
+  options: Options<ListAdminProjectRolesData, ThrowOnError>,
+): RequestResult<ListAdminProjectRolesResponses, ListAdminProjectRolesErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListAdminProjectRolesResponses,
+    ListAdminProjectRolesErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles',
+    ...options,
+  });
+
+/**
+ * Add one role assignment through a reason-bearing scoped admin route.
+ */
+export const addAdminProjectRole = <ThrowOnError extends boolean = false>(
+  options: Options<AddAdminProjectRoleData, ThrowOnError>,
+): RequestResult<AddAdminProjectRoleResponses, AddAdminProjectRoleErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AddAdminProjectRoleResponses,
+    AddAdminProjectRoleErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Remove one assignment through a reason-bearing scoped admin route.
+ */
+export const removeAdminProjectRole = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveAdminProjectRoleData, ThrowOnError>,
+): RequestResult<RemoveAdminProjectRoleResponses, RemoveAdminProjectRoleErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RemoveAdminProjectRoleResponses,
+    RemoveAdminProjectRoleErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles/{assignment_id}',
+    ...options,
+  });
+
+/**
+ * Change one assignment through a reason-bearing scoped admin route.
+ */
+export const changeAdminProjectRole = <ThrowOnError extends boolean = false>(
+  options: Options<ChangeAdminProjectRoleData, ThrowOnError>,
+): RequestResult<ChangeAdminProjectRoleResponses, ChangeAdminProjectRoleErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    ChangeAdminProjectRoleResponses,
+    ChangeAdminProjectRoleErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles/{assignment_id}',
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -493,6 +585,63 @@ export const changeMember = <ThrowOnError extends boolean = false>(
 ): RequestResult<ChangeMemberResponses, ChangeMemberErrors, ThrowOnError> =>
   (options.client ?? client).patch<ChangeMemberResponses, ChangeMemberErrors, ThrowOnError>({
     url: '/api/v1/organizations/{organization_id}/members/{membership_id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * List explicit role assignments as the current Organization Owner.
+ */
+export const listProjectRoles = <ThrowOnError extends boolean = false>(
+  options: Options<ListProjectRolesData, ThrowOnError>,
+): RequestResult<ListProjectRolesResponses, ListProjectRolesErrors, ThrowOnError> =>
+  (options.client ?? client).get<ListProjectRolesResponses, ListProjectRolesErrors, ThrowOnError>({
+    url: '/api/v1/projects/{project_id}/roles',
+    ...options,
+  });
+
+/**
+ * Add one role assignment as the current Organization Owner.
+ */
+export const addProjectRole = <ThrowOnError extends boolean = false>(
+  options: Options<AddProjectRoleData, ThrowOnError>,
+): RequestResult<AddProjectRoleResponses, AddProjectRoleErrors, ThrowOnError> =>
+  (options.client ?? client).post<AddProjectRoleResponses, AddProjectRoleErrors, ThrowOnError>({
+    url: '/api/v1/projects/{project_id}/roles',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Remove one role assignment using a strong revision precondition.
+ */
+export const removeProjectRole = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveProjectRoleData, ThrowOnError>,
+): RequestResult<RemoveProjectRoleResponses, RemoveProjectRoleErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RemoveProjectRoleResponses,
+    RemoveProjectRoleErrors,
+    ThrowOnError
+  >({ url: '/api/v1/projects/{project_id}/roles/{assignment_id}', ...options });
+
+/**
+ * Change one role assignment using a strong revision precondition.
+ */
+export const changeProjectRole = <ThrowOnError extends boolean = false>(
+  options: Options<ChangeProjectRoleData, ThrowOnError>,
+): RequestResult<ChangeProjectRoleResponses, ChangeProjectRoleErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    ChangeProjectRoleResponses,
+    ChangeProjectRoleErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/projects/{project_id}/roles/{assignment_id}',
     ...options,
     headers: {
       'Content-Type': 'application/json',

@@ -18,6 +18,10 @@ use crate::http::{
         OrganizationResponse, OrganizationRoleDto, OrganizationStateDto, RenameOrganizationRequest,
         TransitionRequest, UserResponse, UserStateDto,
     },
+    project_roles::{
+        AddProjectRoleRequest, ChangeProjectRoleRequest, ProjectRoleAssignmentPageResponse,
+        ProjectRoleAssignmentResponse, ProjectRoleDto,
+    },
 };
 
 #[derive(OpenApi)]
@@ -58,6 +62,14 @@ use crate::http::{
         ,crate::http::organizations::get_admin_user
         ,crate::http::organizations::suspend_user
         ,crate::http::organizations::reactivate_user
+        ,crate::http::project_roles::list_project_roles
+        ,crate::http::project_roles::add_project_role
+        ,crate::http::project_roles::change_project_role
+        ,crate::http::project_roles::remove_project_role
+        ,crate::http::project_roles::list_admin_project_roles
+        ,crate::http::project_roles::add_admin_project_role
+        ,crate::http::project_roles::change_admin_project_role
+        ,crate::http::project_roles::remove_admin_project_role
     ),
     components(schemas(
         ApiErrorBody,
@@ -92,12 +104,18 @@ use crate::http::{
         TransitionRequest,
         OrganizationCreationResponse,
         AdminConfigurationResponse
+        ,ProjectRoleDto
+        ,ProjectRoleAssignmentResponse
+        ,ProjectRoleAssignmentPageResponse
+        ,AddProjectRoleRequest
+        ,ChangeProjectRoleRequest
     )),
     tags(
         (name = "health", description = "Manager process and traffic-admission health"),
         (name = "authentication", description = "Browser-bound GitHub OAuth identity"),
         (name = "organizations", description = "Authenticated user organization selection"),
         (name = "memberships", description = "Organization membership management"),
+        (name = "project-roles", description = "Organization Owner project-role administration"),
         (name = "platform-administration", description = "Durably audited platform administration")
     )
 )]
@@ -135,10 +153,11 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
             if !matches!(method.as_str(), "get" | "post" | "patch" | "delete" | "put") {
                 continue;
             }
-            let m2_3 = path == "/api/v1/me/organizations"
+            let tenancy_route = path == "/api/v1/me/organizations"
                 || path.starts_with("/api/v1/organizations/")
+                || path.starts_with("/api/v1/projects/")
                 || path.starts_with("/api/v1/admin/");
-            if m2_3 {
+            if tenancy_route {
                 add_error_response(operation, "401", "Authentication is required");
                 add_error_response(operation, "503", "Authoritative persistence is unavailable");
                 if path != "/api/v1/me/organizations" {
@@ -152,6 +171,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                 let is_list = method == "get"
                     && (path.ends_with("/organizations")
                         || path.ends_with("/members")
+                        || path.ends_with("/roles")
                         || path == "/api/v1/me/organizations");
                 if has_path_identifier || is_list || method != "get" {
                     add_error_response(operation, "400", "The bounded request is invalid");
@@ -164,7 +184,9 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                     );
                 }
                 let validates_domain_input = (method == "post"
-                    && (path == "/api/v1/admin/organizations" || path.ends_with("/members")))
+                    && (path == "/api/v1/admin/organizations"
+                        || path.ends_with("/members")
+                        || path.ends_with("/roles")))
                     || (method == "patch" && path.ends_with("{organization_id}"));
                 if validates_domain_input {
                     add_error_response(operation, "422", "The bounded domain value is invalid");
@@ -179,10 +201,11 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                 let can_conflict = (method == "post"
                     && (path == "/api/v1/admin/organizations"
                         || path.ends_with("/members")
+                        || path.ends_with("/roles")
                         || path.ends_with("/suspend")
                         || path.ends_with("/reactivate")))
                     || ((method == "patch" || method == "delete")
-                        && path.contains("{membership_id}"));
+                        && (path.contains("{membership_id}") || path.contains("{assignment_id}")));
                 if can_conflict {
                     add_error_response(
                         operation,
@@ -239,7 +262,9 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                 );
             }
             let idempotent_create = method == "post"
-                && (path == "/api/v1/admin/organizations" || path.ends_with("/members"));
+                && (path == "/api/v1/admin/organizations"
+                    || path.ends_with("/members")
+                    || path.ends_with("/roles"));
             if idempotent_create {
                 add_header_parameter(
                     operation,

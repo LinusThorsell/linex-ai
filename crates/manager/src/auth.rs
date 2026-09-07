@@ -6,7 +6,8 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use linex_application::{
     AuthFailure, CurrentSessionInvalidator, ExternalIdentityProvider, IdentityRepository,
     OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter,
-    ProtocolSecret, SecureRandom, SessionAuthenticator, TenancyRepository,
+    ProjectAuthorizationRepository, ProtocolSecret, SecureRandom, SessionAuthenticator,
+    TenancyRepository,
 };
 use sha2::{Digest, Sha256};
 
@@ -21,6 +22,7 @@ pub struct AuthState {
     pub sessions: Arc<dyn SessionAuthenticator>,
     pub current_session_invalidator: Arc<dyn CurrentSessionInvalidator>,
     pub tenancy: Option<Arc<dyn TenancyRepository>>,
+    pub project_authorization: Option<Arc<dyn ProjectAuthorizationRepository>>,
     pub rate_limiter: Arc<dyn PreAuthRateLimiter>,
     pub provider: Arc<dyn ExternalIdentityProvider>,
     pub random: Arc<dyn SecureRandom>,
@@ -82,6 +84,7 @@ impl AuthState {
             sessions: persistence.clone(),
             current_session_invalidator: persistence.clone(),
             tenancy: Some(persistence.clone()),
+            project_authorization: Some(persistence.clone()),
             rate_limiter: persistence,
             provider,
             random: Arc::new(OsSecureRandom),

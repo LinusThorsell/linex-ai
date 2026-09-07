@@ -27,6 +27,8 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "/api/v1/admin/organizations/{organization_id}".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/members".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/members/{membership_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles/{assignment_id}".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/reactivate".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/suspend".to_owned(),
             "/api/v1/admin/users/{user_id}".to_owned(),
@@ -42,6 +44,8 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "/api/v1/organizations/{organization_id}".to_owned(),
             "/api/v1/organizations/{organization_id}/members".to_owned(),
             "/api/v1/organizations/{organization_id}/members/{membership_id}".to_owned(),
+            "/api/v1/projects/{project_id}/roles".to_owned(),
+            "/api/v1/projects/{project_id}/roles/{assignment_id}".to_owned(),
             "/health/live".to_owned(),
             "/health/ready".to_owned(),
         ])
@@ -113,6 +117,40 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
                 .get(status)
                 .is_some(),
             "missing suspension response {status}"
+        );
+    }
+    let role_create_parameters =
+        document["paths"]["/api/v1/projects/{project_id}/roles"]["post"]["parameters"]
+            .as_array()
+            .unwrap();
+    for required in ["Idempotency-Key", "X-CSRF-Token"] {
+        assert!(
+            role_create_parameters
+                .iter()
+                .any(|value| value["name"] == required)
+        );
+    }
+    let role_change_parameters = document["paths"]
+        ["/api/v1/projects/{project_id}/roles/{assignment_id}"]["patch"]["parameters"]
+        .as_array()
+        .unwrap();
+    for required in ["If-Match", "X-CSRF-Token"] {
+        assert!(
+            role_change_parameters
+                .iter()
+                .any(|value| value["name"] == required)
+        );
+    }
+    let admin_role_create_parameters = document["paths"]
+        ["/api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles"]["post"]
+        ["parameters"]
+        .as_array()
+        .unwrap();
+    for required in ["Idempotency-Key", "X-CSRF-Token", "X-Linex-Admin-Reason"] {
+        assert!(
+            admin_role_create_parameters
+                .iter()
+                .any(|value| value["name"] == required)
         );
     }
     assert_eq!(

@@ -2,8 +2,13 @@
 
 use axum::http::{HeaderMap, HeaderName, header};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use linex_application::{IdempotencyInput, MembershipPagePosition, OrganizationPagePosition};
-use linex_domain::{AdministrativeReason, MembershipId, OrganizationId, Revision, UtcTimestamp};
+use linex_application::{
+    IdempotencyInput, MembershipPagePosition, OrganizationPagePosition, ProjectRolePagePosition,
+};
+use linex_domain::{
+    AdministrativeReason, MembershipId, OrganizationId, ProjectId, ProjectRoleAssignmentId,
+    Revision, UtcTimestamp,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -119,6 +124,16 @@ struct MembershipCursor {
     id: String,
 }
 
+#[derive(Serialize, Deserialize)]
+struct ProjectRoleCursor {
+    v: u8,
+    audience: String,
+    organization_id: String,
+    project_id: String,
+    created_at: String,
+    id: String,
+}
+
 pub(crate) fn encode_organization_cursor(
     scope: &str,
     position: OrganizationPagePosition,
@@ -210,15 +225,75 @@ pub(crate) fn decode_membership_cursor(
     }))
 }
 
+pub(crate) fn encode_project_role_cursor(
+    audience: &str,
+    organization_id: OrganizationId,
+    project_id: ProjectId,
+    position: ProjectRolePagePosition,
+) -> Result<String, ConditionalError> {
+    let bytes = serde_json::to_vec(&ProjectRoleCursor {
+        v: 1,
+        audience: audience.to_owned(),
+        organization_id: organization_id.to_string(),
+        project_id: project_id.to_string(),
+        created_at: position.created_at.to_string(),
+        id: position.id.to_string(),
+    })
+    .map_err(|_| ConditionalError::Invalid)?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+pub(crate) fn decode_project_role_cursor(
+    cursor: Option<&str>,
+    audience: &str,
+    organization_id: OrganizationId,
+    project_id: ProjectId,
+) -> Result<Option<ProjectRolePagePosition>, ConditionalError> {
+    let Some(cursor) = cursor else {
+        return Ok(None);
+    };
+    if cursor.is_empty() || cursor.len() > CURSOR_MAX_BYTES {
+        return Err(ConditionalError::Invalid);
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(cursor)
+        .map_err(|_| ConditionalError::Invalid)?;
+    let value: ProjectRoleCursor =
+        serde_json::from_slice(&bytes).map_err(|_| ConditionalError::Invalid)?;
+    if value.v != 1
+        || value.audience != audience
+        || value.organization_id != organization_id.to_string()
+        || value.project_id != project_id.to_string()
+        || URL_SAFE_NO_PAD.encode(&bytes) != cursor
+    {
+        return Err(ConditionalError::Invalid);
+    }
+    Ok(Some(ProjectRolePagePosition {
+        created_at: value
+            .created_at
+            .parse::<UtcTimestamp>()
+            .map_err(|_| ConditionalError::Invalid)?,
+        id: value
+            .id
+            .parse::<ProjectRoleAssignmentId>()
+            .map_err(|_| ConditionalError::Invalid)?,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use axum::http::{HeaderMap, HeaderValue, header};
-    use linex_application::{MembershipPagePosition, OrganizationPagePosition};
-    use linex_domain::{MembershipId, OrganizationId, Revision, UtcTimestamp};
+    use linex_application::{
+        MembershipPagePosition, OrganizationPagePosition, ProjectRolePagePosition,
+    };
+    use linex_domain::{
+        MembershipId, OrganizationId, ProjectId, ProjectRoleAssignmentId, Revision, UtcTimestamp,
+    };
 
     use super::{
         ConditionalError, decode_membership_cursor, decode_organization_cursor,
-        encode_membership_cursor, encode_organization_cursor, idempotency, parse_if_match,
+        decode_project_role_cursor, encode_membership_cursor, encode_organization_cursor,
+        encode_project_role_cursor, idempotency, parse_if_match,
     };
 
     #[test]
@@ -295,5 +370,46 @@ mod tests {
             decode_organization_cursor(Some("not-a-canonical-cursor"), "current-user"),
             Err(ConditionalError::Invalid)
         ));
+
+        let project_id = ProjectId::generate();
+        let assignment_id = ProjectRoleAssignmentId::generate();
+        let project_cursor = encode_project_role_cursor(
+            "owner",
+            organization_id,
+            project_id,
+            ProjectRolePagePosition {
+                created_at,
+                id: assignment_id,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            decode_project_role_cursor(
+                Some(&project_cursor),
+                "owner",
+                organization_id,
+                project_id,
+            )
+            .unwrap()
+            .unwrap()
+            .id,
+            assignment_id
+        );
+        assert!(decode_project_role_cursor(
+            Some(&project_cursor),
+            "admin",
+            organization_id,
+            project_id,
+        )
+        .is_err());
+        assert!(
+            decode_project_role_cursor(
+                Some(&project_cursor),
+                "owner",
+                organization_id,
+                ProjectId::generate(),
+            )
+            .is_err()
+        );
     }
 }

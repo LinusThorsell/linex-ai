@@ -155,6 +155,8 @@ ALTER TABLE linex.organization_memberships OWNER TO ${owner};
 ALTER TABLE linex.audit_events OWNER TO ${owner};
 ALTER TABLE linex.platform_idempotency_records OWNER TO ${owner};
 ALTER TABLE linex.organization_idempotency_records OWNER TO ${owner};
+ALTER TABLE linex.projects OWNER TO ${owner};
+ALTER TABLE linex.project_role_assignments OWNER TO ${owner};
 ALTER FUNCTION linex.try_uuid_v7(text) OWNER TO ${owner};
 ALTER FUNCTION linex.context_organization_id() OWNER TO ${owner};
 ALTER FUNCTION linex.context_user_id() OWNER TO ${owner};
@@ -167,6 +169,9 @@ ALTER FUNCTION linex.purge_expired_platform_idempotency(integer) OWNER TO ${owne
 ALTER FUNCTION linex.purge_expired_organization_idempotency(integer) OWNER TO ${owner};
 ALTER FUNCTION linex.delete_expired_platform_idempotency(uuid, bytea) OWNER TO ${owner};
 ALTER FUNCTION linex.delete_expired_organization_idempotency(uuid, uuid, bytea) OWNER TO ${owner};
+ALTER FUNCTION linex.enforce_assignable_project_membership() OWNER TO ${owner};
+ALTER FUNCTION linex.enforce_owner_has_no_project_assignments() OWNER TO ${owner};
+ALTER FUNCTION linex.delete_expired_project_role_idempotency(uuid, uuid, text, bytea) OWNER TO ${owner};
 ALTER SCHEMA linex OWNER TO ${owner};
 `,
   );
@@ -668,8 +673,8 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
     database,
     `INSERT INTO linex.users(id, created_at, lifecycle_state, revision, updated_at)
 VALUES ('${policyActorId}', now(), 'active', 1, now());
-INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id)
-VALUES ('${policyReadId}', now(), 'Policy read', 'active', 1, now(), '${policyActorId}');
+INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id, authorization_generation)
+VALUES ('${policyReadId}', now(), 'Policy read', 'active', 1, now(), '${policyActorId}', 1);
 CREATE POLICY review_backdoor ON linex.organizations AS PERMISSIVE FOR ALL TO linex_runtime USING (true) WITH CHECK (true);\n`,
   );
   const exposedOrganizations = psqlAs(
@@ -677,8 +682,8 @@ CREATE POLICY review_backdoor ON linex.organizations AS PERMISSIVE FOR ALL TO li
     runtimeRole,
     runtimePassword,
     `SELECT id FROM linex.organizations WHERE id = '${policyReadId}';
-INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id)
-VALUES ('${policyWriteId}', now(), 'Policy write', 'active', 1, now(), '${policyActorId}') RETURNING id;\n`,
+INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id, authorization_generation)
+VALUES ('${policyWriteId}', now(), 'Policy write', 'active', 1, now(), '${policyActorId}', 1) RETURNING id;\n`,
   );
   if (
     !exposedOrganizations.includes(policyReadId) ||
@@ -757,8 +762,8 @@ GRANT SELECT ON linex.review_user_ids TO linex_runtime;\n`,
     database,
     `ALTER TABLE linex.organizations DROP CONSTRAINT organizations_id_uuid_v7;
 ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (true);
-INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id)
-VALUES ('${uuidV4}', now(), 'UUID check', 'active', 1, now(), '${policyActorId}');\n`,
+INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id, authorization_generation)
+VALUES ('${uuidV4}', now(), 'UUID check', 'active', 1, now(), '${policyActorId}', 1);\n`,
   );
   await assertReadiness(managerPort, 503, 'weakened same-name UUIDv7 constraint');
   psql(
@@ -789,8 +794,8 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
   const cases = inventory
     .split('\n')
     .filter((line) => line.includes('postgres_m2_') && line.includes(': test'));
-  if (cases.length !== 2)
-    fail(`expected exactly two PostgreSQL contract entry points, found ${cases.length}`);
+  if (cases.length !== 3)
+    fail(`expected exactly three PostgreSQL contract entry points, found ${cases.length}`);
 
   const testOutput = run(
     'cargo',
@@ -806,8 +811,8 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
     ],
     { env: testEnvironment, timeout: 300_000 },
   );
-  if (!testOutput.includes('2 passed'))
-    fail('PostgreSQL suite did not execute both contract entry points');
+  if (!testOutput.includes('3 passed'))
+    fail('PostgreSQL suite did not execute all three contract entry points');
   assertNoCanary(testOutput, 'PostgreSQL test output');
 
   for (const generated of [

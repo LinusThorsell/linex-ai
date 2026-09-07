@@ -3,6 +3,7 @@
 //! `SQLx` and PostgreSQL transport types are deliberately confined to this crate.
 //! Callers receive opaque options and safe, value-free result classifications.
 
+mod authorization;
 mod compatibility;
 mod context;
 mod error;

@@ -2,7 +2,7 @@ use core::str::FromStr;
 
 use linex_domain::{CorrelationId, ErrorCode, PublicError, UnknownErrorCode};
 
-const EXPECTED_CODES: [&str; 37] = [
+const EXPECTED_CODES: [&str; 39] = [
     "invalid_request",
     "authentication_required",
     "csrf_validation_failed",
@@ -40,6 +40,8 @@ const EXPECTED_CODES: [&str; 37] = [
     "precondition_required",
     "idempotency_key_required",
     "idempotency_key_reused",
+    "project_role_assignment_exists",
+    "project_role_not_assignable",
 ];
 
 #[test]

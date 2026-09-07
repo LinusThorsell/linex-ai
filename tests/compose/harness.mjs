@@ -729,7 +729,7 @@ async function main() {
   const markerUser = '01991e31-6b31-7000-8000-000000000162';
   postgres(
     `INSERT INTO linex.users(id, created_at, lifecycle_state, revision, updated_at) VALUES ('${markerUser}', now(), 'active', 1, now());\n` +
-      `INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id) VALUES ('${marker}', now(), 'Persistence marker', 'active', 1, now(), '${markerUser}');\n`,
+      `INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id, authorization_generation) VALUES ('${marker}', now(), 'Persistence marker', 'active', 1, now(), '${markerUser}', 1);\n`,
   );
   compose(['--profile', 'proxy', 'stop', '--timeout', '15']);
   const stoppedPostgres = inspectService('postgres');
@@ -770,7 +770,7 @@ async function main() {
   assertNoCanary(logs, 'Compose logs');
   assertNoCanariesOutsideSecrets(workspace);
   console.log(
-    `Compose smoke passed for ${project}: migration v6, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
+    `Compose smoke passed for ${project}: migration v7, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
   );
 }
 

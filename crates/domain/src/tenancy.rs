@@ -151,6 +151,36 @@ pub enum OrganizationRole {
     Member,
 }
 
+/// Explicit project role for a Member. Owners use implicit authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectRole {
+    Operator,
+    Developer,
+    Viewer,
+}
+
+impl ProjectRole {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::Developer => "developer",
+            Self::Viewer => "viewer",
+        }
+    }
+
+    /// Returns whether this role includes the requested role's abilities.
+    #[must_use]
+    pub const fn includes(self, required: Self) -> bool {
+        matches!(
+            (self, required),
+            (Self::Operator, _)
+                | (Self::Developer, Self::Developer | Self::Viewer)
+                | (Self::Viewer, Self::Viewer)
+        )
+    }
+}
+
 impl OrganizationRole {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -206,5 +236,14 @@ mod tests {
         assert_eq!(Revision::new(1).unwrap().get(), 1);
         assert!(Revision::new(0).is_err());
         assert!(Revision::new(-1).is_err());
+    }
+
+    #[test]
+    fn project_roles_are_hierarchical() {
+        assert!(ProjectRole::Operator.includes(ProjectRole::Developer));
+        assert!(ProjectRole::Operator.includes(ProjectRole::Viewer));
+        assert!(ProjectRole::Developer.includes(ProjectRole::Viewer));
+        assert!(!ProjectRole::Developer.includes(ProjectRole::Operator));
+        assert!(!ProjectRole::Viewer.includes(ProjectRole::Developer));
     }
 }

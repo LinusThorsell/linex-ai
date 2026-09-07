@@ -49,11 +49,13 @@ pub enum ErrorCode {
     PreconditionRequired,
     IdempotencyKeyRequired,
     IdempotencyKeyReused,
+    ProjectRoleAssignmentExists,
+    ProjectRoleNotAssignable,
 }
 
 impl ErrorCode {
     /// Every stable code known to this version, in compatibility order.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Self::InvalidRequest,
         Self::AuthenticationRequired,
         Self::CsrfValidationFailed,
@@ -91,6 +93,8 @@ impl ErrorCode {
         Self::PreconditionRequired,
         Self::IdempotencyKeyRequired,
         Self::IdempotencyKeyReused,
+        Self::ProjectRoleAssignmentExists,
+        Self::ProjectRoleNotAssignable,
     ];
 
     /// Returns the compatibility-stable serialized code.
@@ -134,6 +138,8 @@ impl ErrorCode {
             Self::PreconditionRequired => "precondition_required",
             Self::IdempotencyKeyRequired => "idempotency_key_required",
             Self::IdempotencyKeyReused => "idempotency_key_reused",
+            Self::ProjectRoleAssignmentExists => "project_role_assignment_exists",
+            Self::ProjectRoleNotAssignable => "project_role_not_assignable",
         }
     }
 
@@ -183,6 +189,12 @@ impl ErrorCode {
             Self::IdempotencyKeyRequired => "An idempotency key is required.",
             Self::IdempotencyKeyReused => {
                 "The idempotency key was already used for a different request."
+            }
+            Self::ProjectRoleAssignmentExists => {
+                "That membership already has a role in this project."
+            }
+            Self::ProjectRoleNotAssignable => {
+                "That membership cannot receive an explicit project role."
             }
         }
     }

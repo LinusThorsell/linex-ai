@@ -2,7 +2,8 @@
 
 use linex_domain::{
     AdministrativeReason, MembershipId, NormalizedEmail, OrganizationId, OrganizationName,
-    OrganizationRole, OrganizationState, Revision, UserId, UserState, UtcTimestamp,
+    OrganizationRole, OrganizationState, ProjectId, ProjectRole, ProjectRoleAssignmentId, Revision,
+    UserId, UserState, UtcTimestamp,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,6 +20,43 @@ pub enum TenancyFailure {
     IdempotencyKeyReused,
     Unavailable,
     Internal,
+    ProjectRoleAssignmentExists,
+    ProjectRoleNotAssignable,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectRoleAssignmentRecord {
+    pub id: ProjectRoleAssignmentId,
+    pub organization_id: OrganizationId,
+    pub project_id: ProjectId,
+    pub organization_membership_id: MembershipId,
+    pub user_id: UserId,
+    pub github_login: String,
+    pub display_name: Option<String>,
+    pub role: ProjectRole,
+    pub revision: Revision,
+    pub created_at: UtcTimestamp,
+    pub updated_at: UtcTimestamp,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectRolePagePosition {
+    pub created_at: UtcTimestamp,
+    pub id: ProjectRoleAssignmentId,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AddProjectRoleCommand {
+    pub assignment_id: ProjectRoleAssignmentId,
+    pub membership_id: MembershipId,
+    pub role: ProjectRole,
+    pub idempotency: IdempotencyInput,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectRoleCreation {
+    pub assignment: ProjectRoleAssignmentRecord,
+    pub replayed: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
