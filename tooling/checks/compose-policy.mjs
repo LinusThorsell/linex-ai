@@ -152,6 +152,12 @@ function validateRendered(config, expectedEdge) {
     !(services.postgres.cap_add ?? []).includes('KILL'),
     'PostgreSQL must not regain CAP_KILL for init forwarding',
   );
+  assert(
+    (services.postgres.healthcheck?.test ?? []).some((command) =>
+      String(command).includes('pg_isready -q -h 127.0.0.1'),
+    ),
+    'PostgreSQL health must prove final TCP readiness, not temporary init-socket readiness',
+  );
 
   const managerEnvironment = services.manager.environment ?? {};
   assert(

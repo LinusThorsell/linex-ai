@@ -96,8 +96,8 @@ Normal startup never invokes the migrator and never repairs, rewrites, skips, or
 
 The local stack reuses the exact PostgreSQL 18.6 tag/digest from ADR-0006 and applies schema version 7. The local-only sequence is:
 
-1. the official image initializes `linex_local` with a generated operator password on the internal `database` network;
-2. `postgres-bootstrap` waits for database health, idempotently creates/rotates only `linex_local_migrator` and `linex_local_manager`, establishes the fixed `linex_runtime` role and exact membership/grants, and exits successfully;
+1. the official image initializes `linex_local` with a generated operator password on the internal `database` network, and its health check requires final loopback-TCP readiness rather than the temporary initialization server's Unix socket;
+2. `postgres-bootstrap` waits for database health, bounds and retries only unavailable/lost database connections, idempotently creates/rotates only `linex_local_migrator` and `linex_local_manager`, establishes the fixed `linex_runtime` role and exact membership/grants, and exits successfully;
 3. `manager-migrate` mounts separate runtime and migration URL secrets, waits for bootstrap success, runs the normal embedded migrator, and exits only after schema version 7 and the complete role/schema contract verify;
 4. every Manager instance waits for migration success, mounts only the runtime URL, starts through the ordinary `serve` path, and must pass readiness before the stack is ready.
 

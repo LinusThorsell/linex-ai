@@ -779,6 +779,7 @@ try {
   await main();
 } catch (caught) {
   let diagnostics = '';
+  let postgresDiagnostics = '';
   let fileScanFailure = '';
   if (workspaceCopied) {
     try {
@@ -787,13 +788,25 @@ try {
       diagnostics = `unable to collect bounded Compose logs: ${diagnosticError.message}`;
     }
     try {
+      postgresDiagnostics = compose([
+        'logs',
+        '--no-color',
+        '--tail',
+        '100',
+        'postgres',
+        'postgres-bootstrap',
+      ]);
+    } catch (diagnosticError) {
+      postgresDiagnostics = `unable to collect PostgreSQL startup logs: ${diagnosticError.message}`;
+    }
+    try {
       assertNoCanariesOutsideSecrets(workspace);
     } catch (scanError) {
       fileScanFailure = `\nFailure-path generated-file scan: ${scanError.message}`;
     }
   }
   error = new Error(
-    `${caught.message}${fileScanFailure}\nBounded Compose diagnostics:\n${redact(diagnostics).slice(-12000)}`,
+    `${caught.message}${fileScanFailure}\nBounded Compose diagnostics:\n${redact(diagnostics).slice(-12000)}\nTargeted PostgreSQL startup diagnostics:\n${redact(postgresDiagnostics).slice(-6000)}`,
     {
       cause: caught,
     },
