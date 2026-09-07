@@ -8,7 +8,10 @@ use linex_domain::{
     UserState, UtcTimestamp,
 };
 
-use crate::{PlatformAdminContext, TenancyFailure, TenantContext};
+use crate::{
+    AuthenticatedUserContext, PlatformAdminContext, ProjectAuthorizationRepository, TenancyFailure,
+    TenantContext,
+};
 
 mod sealed {
     pub trait Sealed {}
@@ -128,41 +131,146 @@ pub struct AuthorityRevision {
     pub organization_generation: Revision,
 }
 
-/// Current database facts for an ordinary user's access to one project.
+/// Opaque current database facts for an ordinary user's access to one project.
+///
+/// Persistence adapters can populate this value only through the factory that
+/// an application authorization operation lends to a repository call. A
+/// transport cannot manufacture current authority or supply a role directly:
+///
+/// ```compile_fail,E0451
+/// use linex_application::ProjectAuthorityFacts;
+///
+/// fn copy_as_forged(facts: ProjectAuthorityFacts) -> ProjectAuthorityFacts {
+///     ProjectAuthorityFacts { ..facts }
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectAuthorityFacts {
-    pub actor_user_id: UserId,
-    pub user_state: UserState,
-    pub user_revision: Revision,
-    pub organization_id: OrganizationId,
-    pub organization_state: OrganizationState,
-    pub organization_generation: Revision,
-    pub membership_id: MembershipId,
-    pub membership_role: OrganizationRole,
-    pub membership_revision: Revision,
-    pub project_id: ProjectId,
-    pub assignment: Option<ProjectAssignmentFacts>,
-    pub checked_at: UtcTimestamp,
+    actor_user_id: UserId,
+    user_state: UserState,
+    user_revision: Revision,
+    organization_id: OrganizationId,
+    organization_state: OrganizationState,
+    organization_generation: Revision,
+    membership_id: MembershipId,
+    membership_role: OrganizationRole,
+    membership_revision: Revision,
+    project_id: ProjectId,
+    assignment: Option<ProjectAssignmentFacts>,
+    checked_at: UtcTimestamp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProjectAssignmentFacts {
-    pub id: ProjectRoleAssignmentId,
-    pub role: ProjectRole,
-    pub revision: Revision,
+struct ProjectAssignmentFacts {
+    id: ProjectRoleAssignmentId,
+    role: ProjectRole,
+    revision: Revision,
 }
 
-/// Current project facts for an already-authorized scoped administrator.
+/// Opaque current project facts for an already-authorized scoped administrator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AdminProjectAuthorityFacts {
-    pub administrator_user_id: UserId,
-    pub user_state: UserState,
-    pub user_revision: Revision,
-    pub organization_id: OrganizationId,
-    pub organization_state: OrganizationState,
-    pub organization_generation: Revision,
-    pub project_id: ProjectId,
-    pub checked_at: UtcTimestamp,
+    administrator_user_id: UserId,
+    user_state: UserState,
+    user_revision: Revision,
+    organization_id: OrganizationId,
+    organization_state: OrganizationState,
+    organization_generation: Revision,
+    project_id: ProjectId,
+    checked_at: UtcTimestamp,
+}
+
+/// A short-lived construction capability lent only while a repository reloads
+/// current authority for an application authorization operation.
+///
+/// The constructor is private. This type exists because Rust crate privacy has
+/// no friend-crate mechanism: the application owns evaluation while the
+/// persistence adapter owns database decoding.
+///
+/// A caller outside the application operation cannot create the capability and
+/// use it to supply a role:
+///
+/// ```compile_fail,E0451
+/// use linex_application::ProjectAuthorityFactsFactory;
+/// use linex_domain::ProjectRole;
+///
+/// let factory = ProjectAuthorityFactsFactory { _private: () };
+/// let _selected_role = ProjectRole::Operator;
+/// let _ = factory;
+/// ```
+#[doc(hidden)]
+pub struct ProjectAuthorityFactsFactory {
+    _private: (),
+}
+
+impl ProjectAuthorityFactsFactory {
+    const fn new() -> Self {
+        Self { _private: () }
+    }
+
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn project(
+        &self,
+        actor_user_id: UserId,
+        user_state: UserState,
+        user_revision: Revision,
+        organization_id: OrganizationId,
+        organization_state: OrganizationState,
+        organization_generation: Revision,
+        membership_id: MembershipId,
+        membership_role: OrganizationRole,
+        membership_revision: Revision,
+        project_id: ProjectId,
+        assignment: Option<(ProjectRoleAssignmentId, ProjectRole, Revision)>,
+        checked_at: UtcTimestamp,
+    ) -> ProjectAuthorityFacts {
+        ProjectAuthorityFacts {
+            actor_user_id,
+            user_state,
+            user_revision,
+            organization_id,
+            organization_state,
+            organization_generation,
+            membership_id,
+            membership_role,
+            membership_revision,
+            project_id,
+            assignment: assignment.map(|(id, role, revision)| ProjectAssignmentFacts {
+                id,
+                role,
+                revision,
+            }),
+            checked_at,
+        }
+    }
+
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn administrator(
+        &self,
+        administrator_user_id: UserId,
+        user_state: UserState,
+        user_revision: Revision,
+        organization_id: OrganizationId,
+        organization_state: OrganizationState,
+        organization_generation: Revision,
+        project_id: ProjectId,
+        checked_at: UtcTimestamp,
+    ) -> AdminProjectAuthorityFacts {
+        AdminProjectAuthorityFacts {
+            administrator_user_id,
+            user_state,
+            user_revision,
+            organization_id,
+            organization_state,
+            organization_generation,
+            project_id,
+            checked_at,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -433,14 +541,7 @@ fn role_satisfies(role: ProjectRole, minimum: CapabilityTier) -> bool {
     }
 }
 
-/// Evaluates an ordinary user's current database facts for one capability.
-///
-/// # Errors
-///
-/// Returns a fail-closed tenancy failure when the current actor, organization,
-/// membership, assignment, role, or capability policy does not authorize the
-/// exact project scope.
-pub fn authorize_project<C: ProjectCapability>(
+fn evaluate_project<C: ProjectCapability>(
     facts: ProjectAuthorityFacts,
     correlation_id: CorrelationId,
 ) -> Result<AuthorizationGrant<C>, TenancyFailure> {
@@ -490,14 +591,7 @@ pub fn authorize_project<C: ProjectCapability>(
     ))
 }
 
-/// Evaluates one already-scoped current Platform Administrator.
-///
-/// # Errors
-///
-/// Returns a fail-closed tenancy failure when the administrator identity/scope
-/// does not match the current facts or the suspended-organization recovery
-/// policy does not allow the capability.
-pub fn authorize_project_as_admin<C: ProjectCapability>(
+fn evaluate_project_as_admin<C: ProjectCapability>(
     admin: PlatformAdminContext,
     facts: AdminProjectAuthorityFacts,
 ) -> Result<AuthorizationGrant<C>, TenancyFailure> {
@@ -528,6 +622,53 @@ pub fn authorize_project_as_admin<C: ProjectCapability>(
         },
         facts.checked_at,
     ))
+}
+
+/// Loads and evaluates an ordinary user's current database authority for one
+/// project capability.
+///
+/// Callers supply only authenticated identity and resource scope; roles and
+/// revisions come from the repository inside this application operation.
+///
+/// # Errors
+///
+/// Returns a fail-closed tenancy failure when the repository cannot load
+/// current facts or policy denies the exact capability and project scope.
+///
+/// The raw fact evaluator is intentionally not part of the public API:
+///
+/// ```compile_fail,E0603
+/// use linex_application::authorization::evaluate_project;
+/// ```
+pub async fn authorize_project<C: ProjectCapability>(
+    repository: &(impl ProjectAuthorizationRepository + ?Sized),
+    authenticated: AuthenticatedUserContext,
+    project_id: ProjectId,
+) -> Result<AuthorizationGrant<C>, TenancyFailure> {
+    let factory = ProjectAuthorityFactsFactory::new();
+    let facts = repository
+        .project_authority(authenticated, project_id, &factory)
+        .await?;
+    evaluate_project::<C>(facts, authenticated.correlation_id())
+}
+
+/// Reloads and evaluates a scoped Platform Administrator's current database
+/// authority for one project capability.
+///
+/// # Errors
+///
+/// Returns a fail-closed tenancy failure when current database facts or the
+/// scoped administrator policy deny the capability.
+pub async fn authorize_project_as_admin<C: ProjectCapability>(
+    repository: &(impl ProjectAuthorizationRepository + ?Sized),
+    admin: PlatformAdminContext,
+    project_id: ProjectId,
+) -> Result<AuthorizationGrant<C>, TenancyFailure> {
+    let factory = ProjectAuthorityFactsFactory::new();
+    let facts = repository
+        .admin_project_authority(admin, project_id, &factory)
+        .await?;
+    evaluate_project_as_admin::<C>(admin, facts)
 }
 
 /// Capabilities whose delayed effects require a distinct current recheck proof.
@@ -597,26 +738,78 @@ impl<C: HighImpactCapability> RecheckedAuthorization<C> {
     }
 }
 
-/// Rechecks ordinary project evidence from freshly loaded facts.
+const fn delayed_authorization_failure(error: TenancyFailure) -> TenancyFailure {
+    match error {
+        TenancyFailure::NotFound | TenancyFailure::OrganizationSuspended => {
+            TenancyFailure::Forbidden
+        }
+        other => other,
+    }
+}
+
+/// Rechecks ordinary project evidence after authoritatively reloading all
+/// current facts from the repository at effect-execution time.
 ///
 /// # Errors
 ///
-/// Returns a fail-closed tenancy failure when the actor/scope differs from the
-/// accepted evidence or the freshly evaluated policy denies the capability.
-pub fn recheck_project<C: ProjectCapability + HighImpactCapability>(
+/// Returns `Forbidden` when accepted authority has disappeared or current
+/// policy denies the capability. Initial request authorization retains its
+/// non-enumerating `NotFound` behavior.
+///
+/// Historical facts cannot be supplied in place of the repository reload:
+///
+/// ```compile_fail,E0277
+/// use linex_application::{AcceptedAuthorization, ProjectAuthorityFacts, RequestMerge,
+///     recheck_project};
+///
+/// fn stale(
+///     accepted: AcceptedAuthorization<RequestMerge>,
+///     request_facts: ProjectAuthorityFacts,
+/// ) {
+///     let _ = recheck_project(&request_facts, accepted);
+/// }
+/// ```
+pub async fn recheck_project<C: ProjectCapability + HighImpactCapability>(
+    repository: &(impl ProjectAuthorizationRepository + ?Sized),
     accepted: AcceptedAuthorization<C>,
+) -> Result<RecheckedAuthorization<C>, TenancyFailure> {
+    let AuthorizationScope::Project {
+        organization_id,
+        project_id,
+    } = accepted.scope()
+    else {
+        return Err(TenancyFailure::Forbidden);
+    };
+    let authenticated = AuthenticatedUserContext::from_authenticated_session(
+        accepted.actor_user_id(),
+        accepted.correlation_id(),
+    );
+    let factory = ProjectAuthorityFactsFactory::new();
+    let facts = repository
+        .recheck_project_authority(authenticated, project_id, &factory)
+        .await
+        .map_err(delayed_authorization_failure)?;
+    recheck_loaded_project(accepted, organization_id, facts)
+}
+
+fn recheck_loaded_project<C: ProjectCapability + HighImpactCapability>(
+    accepted: AcceptedAuthorization<C>,
+    organization_id: OrganizationId,
     facts: ProjectAuthorityFacts,
 ) -> Result<RecheckedAuthorization<C>, TenancyFailure> {
     if accepted.actor_user_id() != facts.actor_user_id
         || accepted.scope()
             != (AuthorizationScope::Project {
-                organization_id: facts.organization_id,
+                organization_id,
                 project_id: facts.project_id,
             })
+        || facts.organization_id != organization_id
     {
         return Err(TenancyFailure::Forbidden);
     }
-    authorize_project::<C>(facts, accepted.correlation_id()).map(RecheckedAuthorization::new)
+    evaluate_project::<C>(facts, accepted.correlation_id())
+        .map_err(delayed_authorization_failure)
+        .map(RecheckedAuthorization::new)
 }
 
 /// Rechecks administrator project evidence after normal authentication and a
@@ -627,22 +820,46 @@ pub fn recheck_project<C: ProjectCapability + HighImpactCapability>(
 /// Returns a fail-closed tenancy failure when the accepted evidence was not
 /// administrator-scoped, the actor/scope differs, or current facts deny the
 /// capability.
-pub fn recheck_project_as_admin<C: ProjectCapability + HighImpactCapability>(
+pub async fn recheck_project_as_admin<C: ProjectCapability + HighImpactCapability>(
+    repository: &(impl ProjectAuthorizationRepository + ?Sized),
     accepted: AcceptedAuthorization<C>,
     admin: PlatformAdminContext,
+) -> Result<RecheckedAuthorization<C>, TenancyFailure> {
+    let AuthorizationScope::Project {
+        organization_id,
+        project_id,
+    } = accepted.scope()
+    else {
+        return Err(TenancyFailure::Forbidden);
+    };
+    let factory = ProjectAuthorityFactsFactory::new();
+    let facts = repository
+        .recheck_admin_project_authority(admin, project_id, &factory)
+        .await
+        .map_err(delayed_authorization_failure)?;
+    recheck_loaded_project_as_admin(accepted, admin, organization_id, facts)
+}
+
+fn recheck_loaded_project_as_admin<C: ProjectCapability + HighImpactCapability>(
+    accepted: AcceptedAuthorization<C>,
+    admin: PlatformAdminContext,
+    organization_id: OrganizationId,
     facts: AdminProjectAuthorityFacts,
 ) -> Result<RecheckedAuthorization<C>, TenancyFailure> {
     if accepted.basis() != AuthorizationBasis::PlatformAdministrator
         || accepted.actor_user_id() != admin.administrator_id()
         || accepted.scope()
             != (AuthorizationScope::Project {
-                organization_id: facts.organization_id,
+                organization_id,
                 project_id: facts.project_id,
             })
+        || facts.organization_id != organization_id
     {
         return Err(TenancyFailure::Forbidden);
     }
-    authorize_project_as_admin::<C>(admin, facts).map(RecheckedAuthorization::new)
+    evaluate_project_as_admin::<C>(admin, facts)
+        .map_err(delayed_authorization_failure)
+        .map(RecheckedAuthorization::new)
 }
 
 #[cfg(test)]
@@ -736,56 +953,56 @@ mod tests {
     fn hierarchy_and_owner_policy_are_exhaustive_at_boundaries() {
         let correlation = CorrelationId::generate();
         assert!(
-            authorize_project::<ViewProjectOperationalStatus>(
+            evaluate_project::<ViewProjectOperationalStatus>(
                 facts(OrganizationRole::Member, Some(ProjectRole::Viewer)),
                 correlation
             )
             .is_ok()
         );
         assert!(
-            authorize_project::<ViewProjectSourceContent>(
+            evaluate_project::<ViewProjectSourceContent>(
                 facts(OrganizationRole::Member, Some(ProjectRole::Viewer)),
                 correlation
             )
             .is_err()
         );
         assert!(
-            authorize_project::<ViewProjectSourceContent>(
+            evaluate_project::<ViewProjectSourceContent>(
                 facts(OrganizationRole::Member, Some(ProjectRole::Developer)),
                 correlation
             )
             .is_ok()
         );
         assert!(
-            authorize_project::<ConfigureProjectSettings>(
+            evaluate_project::<ConfigureProjectSettings>(
                 facts(OrganizationRole::Member, Some(ProjectRole::Developer)),
                 correlation
             )
             .is_err()
         );
         assert!(
-            authorize_project::<ConfigureProjectSettings>(
+            evaluate_project::<ConfigureProjectSettings>(
                 facts(OrganizationRole::Member, Some(ProjectRole::Operator)),
                 correlation
             )
             .is_ok()
         );
         assert!(
-            authorize_project::<ManageProjectRoleAssignments>(
+            evaluate_project::<ManageProjectRoleAssignments>(
                 facts(OrganizationRole::Member, Some(ProjectRole::Operator)),
                 correlation
             )
             .is_err()
         );
         assert!(
-            authorize_project::<ManageProjectRoleAssignments>(
+            evaluate_project::<ManageProjectRoleAssignments>(
                 facts(OrganizationRole::Owner, None),
                 correlation
             )
             .is_ok()
         );
         assert_eq!(
-            authorize_project::<ViewProjectOperationalStatus>(
+            evaluate_project::<ViewProjectOperationalStatus>(
                 facts(OrganizationRole::Member, None),
                 correlation
             ),
@@ -862,7 +1079,7 @@ mod tests {
 
     fn assert_project_matrix<C: ProjectCapability>() {
         let correlation = CorrelationId::generate();
-        assert!(authorize_project::<C>(facts(OrganizationRole::Owner, None), correlation).is_ok());
+        assert!(evaluate_project::<C>(facts(OrganizationRole::Owner, None), correlation).is_ok());
         let policy = capability_policy(C::CODE);
         for role in [
             ProjectRole::Operator,
@@ -870,7 +1087,7 @@ mod tests {
             ProjectRole::Viewer,
         ] {
             assert_eq!(
-                authorize_project::<C>(facts(OrganizationRole::Member, Some(role)), correlation)
+                evaluate_project::<C>(facts(OrganizationRole::Member, Some(role)), correlation)
                     .is_ok(),
                 role_satisfies(role, policy.minimum_tier),
                 "{} disagrees for {}",
@@ -917,14 +1134,14 @@ mod tests {
         let mut suspended_user = facts(OrganizationRole::Owner, None);
         suspended_user.user_state = UserState::Suspended;
         assert_eq!(
-            authorize_project::<ViewProjectOperationalStatus>(suspended_user, correlation),
+            evaluate_project::<ViewProjectOperationalStatus>(suspended_user, correlation),
             Err(TenancyFailure::Forbidden)
         );
 
         let mut suspended_organization = facts(OrganizationRole::Owner, None);
         suspended_organization.organization_state = OrganizationState::Suspended;
         assert_eq!(
-            authorize_project::<ViewProjectOperationalStatus>(suspended_organization, correlation),
+            evaluate_project::<ViewProjectOperationalStatus>(suspended_organization, correlation),
             Err(TenancyFailure::OrganizationSuspended)
         );
     }
@@ -934,33 +1151,40 @@ mod tests {
         let correlation = CorrelationId::generate();
         let original = facts(OrganizationRole::Member, Some(ProjectRole::Developer));
         let accepted = AcceptedAuthorization::from_grant(
-            authorize_project::<RequestMerge>(original, correlation).unwrap(),
+            evaluate_project::<RequestMerge>(original, correlation).unwrap(),
         );
         let mut revoked = original;
         revoked.assignment = None;
         revoked.organization_generation = Revision::new(2).unwrap();
         assert_eq!(
-            recheck_project(accepted, revoked),
-            Err(TenancyFailure::NotFound)
+            recheck_loaded_project(accepted, original.organization_id, revoked),
+            Err(TenancyFailure::Forbidden)
         );
 
-        let accepted = AcceptedAuthorization::from_grant(
-            authorize_project::<RequestMerge>(original, correlation).unwrap(),
-        );
-        let mut other = original;
-        other.project_id = ProjectId::generate();
+        let mut suspended_organization = original;
+        suspended_organization.organization_state = OrganizationState::Suspended;
         assert_eq!(
-            recheck_project(accepted, other),
+            recheck_loaded_project(accepted, original.organization_id, suspended_organization,),
             Err(TenancyFailure::Forbidden)
         );
 
         let accepted = AcceptedAuthorization::from_grant(
-            authorize_project::<RequestMerge>(original, correlation).unwrap(),
+            evaluate_project::<RequestMerge>(original, correlation).unwrap(),
+        );
+        let mut other = original;
+        other.project_id = ProjectId::generate();
+        assert_eq!(
+            recheck_loaded_project(accepted, original.organization_id, other),
+            Err(TenancyFailure::Forbidden)
+        );
+
+        let accepted = AcceptedAuthorization::from_grant(
+            evaluate_project::<RequestMerge>(original, correlation).unwrap(),
         );
         let mut other_actor = original;
         other_actor.actor_user_id = UserId::generate();
         assert_eq!(
-            recheck_project(accepted, other_actor),
+            recheck_loaded_project(accepted, original.organization_id, other_actor),
             Err(TenancyFailure::Forbidden)
         );
     }
@@ -968,11 +1192,19 @@ mod tests {
     #[derive(Default)]
     struct FakeDelayedMergeEffect {
         executions: usize,
+        audited_forbidden: usize,
     }
 
     impl FakeDelayedMergeEffect {
-        fn execute(&mut self, _authorization: RecheckedAuthorization<RequestMerge>) {
-            self.executions += 1;
+        fn consume(
+            &mut self,
+            authorization: Result<RecheckedAuthorization<RequestMerge>, TenancyFailure>,
+        ) {
+            match authorization {
+                Ok(_) => self.executions += 1,
+                Err(TenancyFailure::Forbidden) => self.audited_forbidden += 1,
+                Err(error) => panic!("unexpected delayed authorization outcome: {error:?}"),
+            }
         }
     }
 
@@ -981,20 +1213,28 @@ mod tests {
         let correlation = CorrelationId::generate();
         let original = facts(OrganizationRole::Member, Some(ProjectRole::Developer));
         let accepted = AcceptedAuthorization::from_grant(
-            authorize_project::<RequestMerge>(original, correlation).unwrap(),
+            evaluate_project::<RequestMerge>(original, correlation).unwrap(),
         );
         let mut effect = FakeDelayedMergeEffect::default();
 
         let mut revoked = original;
         revoked.assignment = None;
         revoked.organization_generation = Revision::new(2).unwrap();
-        let denied = recheck_project(accepted, revoked);
-        assert_eq!(denied, Err(TenancyFailure::NotFound));
+        effect.consume(recheck_loaded_project(
+            accepted,
+            original.organization_id,
+            revoked,
+        ));
         assert_eq!(effect.executions, 0);
+        assert_eq!(effect.audited_forbidden, 1);
 
-        let rechecked = recheck_project(accepted, original).unwrap();
-        effect.execute(rechecked);
+        effect.consume(recheck_loaded_project(
+            accepted,
+            original.organization_id,
+            original,
+        ));
         assert_eq!(effect.executions, 1);
+        assert_eq!(effect.audited_forbidden, 1);
     }
 
     #[test]
@@ -1010,10 +1250,10 @@ mod tests {
         );
         let current = admin_facts(admin, project_id);
         let accepted = AcceptedAuthorization::from_grant(
-            authorize_project_as_admin::<DeleteProject>(admin, current).unwrap(),
+            evaluate_project_as_admin::<DeleteProject>(admin, current).unwrap(),
         );
 
-        assert!(recheck_project_as_admin(accepted, admin, current).is_ok());
+        assert!(recheck_loaded_project_as_admin(accepted, admin, organization_id, current).is_ok());
 
         let wrong_scope = PlatformAdminContext::new(
             administrator_id,
@@ -1021,7 +1261,7 @@ mod tests {
             correlation,
         );
         assert_eq!(
-            recheck_project_as_admin(accepted, wrong_scope, current),
+            recheck_loaded_project_as_admin(accepted, wrong_scope, organization_id, current),
             Err(TenancyFailure::Forbidden)
         );
     }

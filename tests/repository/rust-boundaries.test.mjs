@@ -175,6 +175,18 @@ test('Manager source cannot import SQLx or raw PostgreSQL types', () => {
   }
 });
 
+test('Manager transport source cannot construct or load raw project authority facts', () => {
+  for (const source of [
+    'use linex_application::ProjectAuthorityFacts;',
+    'repository.project_authority(authenticated, project_id, factory).await;',
+  ]) {
+    assert.throws(
+      () => validateManagerSource(source, 'fixture.rs'),
+      /application project-authorization operation/,
+    );
+  }
+});
+
 test('Manager serve cannot load migration credentials or run migrations', () => {
   const prefix = 'async fn serve() -> Result<(), Error> {';
   const suffix = '}\nasync fn migrate() -> Result<(), Error> { Ok(()) }';

@@ -182,9 +182,13 @@ page independently repeats authorization/audit where applicable.
 
 Role cursors additionally bind the effective organization, project, and
 ordinary-Owner versus platform-administrator audience. A cursor copied to a
-different project, tenant, or admin route is invalid. Every role request first
-reloads current PostgreSQL-backed user, organization, membership, project, and
-assignment authority; role responses or UI visibility are never authorization.
+different project, tenant, or admin route is invalid. Ordinary role requests
+reload current PostgreSQL-backed user, organization, membership, project, and
+assignment authority. Admin role lists first re-establish current numeric
+administrator authority, then validate the path/audience-bound cursor, and only
+then load project authority; a malformed cursor cannot cause an unaudited
+project lookup or existence-dependent response. Role responses or UI visibility
+are never authorization.
 
 Malformed/guessed organization, project, assignment, membership, and user IDs
 return the same 404 `not_found` as an inaccessible target. Insufficient

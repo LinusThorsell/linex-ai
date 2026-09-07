@@ -3,7 +3,7 @@
 use linex_application::{
     AddProjectRoleCommand, AdminProjectAuthorityFacts, AuthenticatedUserContext,
     AuthorizationBasis, AuthorizationGrant, BoxFuture, ListProjectRoleAssignments,
-    ManageProjectRoleAssignments, Page, ProjectAssignmentFacts, ProjectAuthorityFacts,
+    ManageProjectRoleAssignments, Page, ProjectAuthorityFacts, ProjectAuthorityFactsFactory,
     ProjectAuthorizationRepository, ProjectRoleAssignmentRecord, ProjectRoleCreation,
     ProjectRolePagePosition, TenancyFailure,
 };
@@ -18,7 +18,7 @@ use sqlx::{AssertSqlSafe, PgPool, Postgres, Row, Transaction};
 
 use crate::{
     PersistenceError, PersistenceErrorKind, PostgresPersistence,
-    context::{begin_platform, begin_tenant, begin_user_self},
+    context::{begin_active_tenant, begin_platform, begin_user_self},
 };
 
 const PAGE_EXTRA: u16 = 1;
@@ -136,7 +136,7 @@ async fn begin_for_grant<C: linex_application::Capability>(
     if let Some(admin) = grant.platform_context() {
         begin_platform(pool, admin).await.map_err(context_failure)
     } else {
-        begin_tenant(pool, grant.tenant_context())
+        begin_active_tenant(pool, grant.tenant_context())
             .await
             .map_err(context_failure)
     }
@@ -398,11 +398,12 @@ fn restored(value: StoredAssignment) -> Result<ProjectRoleAssignmentRecord, Tena
 }
 
 impl ProjectAuthorizationRepository for PostgresPersistence {
-    fn project_authority(
-        &self,
+    fn project_authority<'a>(
+        &'a self,
         authenticated: AuthenticatedUserContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<ProjectAuthorityFacts, TenancyFailure>> {
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>> {
         Box::pin(async move {
             let mut tx = begin_user_self(&self.pool, authenticated)
                 .await
@@ -429,79 +430,82 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
             let assignment_id: Option<uuid::Uuid> = row
                 .try_get("assignment_id")
                 .map_err(|_| TenancyFailure::Internal)?;
-            let facts = ProjectAuthorityFacts {
-                actor_user_id: authenticated.user_id(),
-                user_state: user_state(
+            let assignment = assignment_id
+                .map(|id| {
+                    Ok((
+                        ProjectRoleAssignmentId::from_uuid(id)
+                            .map_err(|_| TenancyFailure::Internal)?,
+                        project_role(
+                            row.try_get("assignment_role")
+                                .map_err(|_| TenancyFailure::Internal)?,
+                        )?,
+                        revision(
+                            row.try_get("assignment_revision")
+                                .map_err(|_| TenancyFailure::Internal)?,
+                        )?,
+                    ))
+                })
+                .transpose()?;
+            let facts = factory.project(
+                authenticated.user_id(),
+                user_state(
                     row.try_get("user_state")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )?,
-                user_revision: revision(
+                revision(
                     row.try_get("user_revision")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )?,
-                organization_id: OrganizationId::from_uuid(
+                OrganizationId::from_uuid(
                     row.try_get("organization_id")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )
                 .map_err(|_| TenancyFailure::Internal)?,
-                organization_state: organization_state(
+                organization_state(
                     row.try_get("lifecycle_state")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )?,
-                organization_generation: revision(
+                revision(
                     row.try_get("authorization_generation")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )?,
-                membership_id: MembershipId::from_uuid(
+                MembershipId::from_uuid(
                     row.try_get("membership_id")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )
                 .map_err(|_| TenancyFailure::Internal)?,
-                membership_role: organization_role(
+                organization_role(
                     row.try_get("membership_role")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )?,
-                membership_revision: revision(
+                revision(
                     row.try_get("membership_revision")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )?,
                 project_id,
-                assignment: assignment_id
-                    .map(|id| {
-                        Ok(ProjectAssignmentFacts {
-                            id: ProjectRoleAssignmentId::from_uuid(id)
-                                .map_err(|_| TenancyFailure::Internal)?,
-                            role: project_role(
-                                row.try_get("assignment_role")
-                                    .map_err(|_| TenancyFailure::Internal)?,
-                            )?,
-                            revision: revision(
-                                row.try_get("assignment_revision")
-                                    .map_err(|_| TenancyFailure::Internal)?,
-                            )?,
-                        })
-                    })
-                    .transpose()?,
-                checked_at: timestamp(&row, "checked_at")?,
-            };
+                assignment,
+                timestamp(&row, "checked_at")?,
+            );
             tx.commit().await.map_err(|_| unavailable())?;
             Ok(facts)
         })
     }
 
-    fn recheck_project_authority(
-        &self,
+    fn recheck_project_authority<'a>(
+        &'a self,
         authenticated: AuthenticatedUserContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<ProjectAuthorityFacts, TenancyFailure>> {
-        self.project_authority(authenticated, project_id)
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>> {
+        self.project_authority(authenticated, project_id, factory)
     }
 
-    fn admin_project_authority(
-        &self,
+    fn admin_project_authority<'a>(
+        &'a self,
         admin: linex_application::PlatformAdminContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
         Box::pin(async move {
             let organization_id = match admin.scope() {
                 linex_application::PlatformScope::Organization(id) => id,
@@ -520,39 +524,40 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
             ).bind(project_id.as_uuid()).bind(organization_id.as_uuid())
                 .bind(admin.administrator_id().as_uuid()).fetch_optional(&mut *tx).await
                 .map_err(|_| unavailable())?.ok_or(TenancyFailure::NotFound)?;
-            let facts = AdminProjectAuthorityFacts {
-                administrator_user_id: admin.administrator_id(),
-                user_state: user_state(
+            let facts = factory.administrator(
+                admin.administrator_id(),
+                user_state(
                     row.try_get("user_state")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )?,
-                user_revision: revision(
+                revision(
                     row.try_get("user_revision")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )?,
                 organization_id,
-                organization_state: organization_state(
+                organization_state(
                     row.try_get("lifecycle_state")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )?,
-                organization_generation: revision(
+                revision(
                     row.try_get("authorization_generation")
                         .map_err(|_| TenancyFailure::Internal)?,
                 )?,
                 project_id,
-                checked_at: timestamp(&row, "checked_at")?,
-            };
+                timestamp(&row, "checked_at")?,
+            );
             tx.commit().await.map_err(|_| unavailable())?;
             Ok(facts)
         })
     }
 
-    fn recheck_admin_project_authority(
-        &self,
+    fn recheck_admin_project_authority<'a>(
+        &'a self,
         admin: linex_application::PlatformAdminContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
-        self.admin_project_authority(admin, project_id)
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
+        self.admin_project_authority(admin, project_id, factory)
     }
 
     fn list_project_roles(

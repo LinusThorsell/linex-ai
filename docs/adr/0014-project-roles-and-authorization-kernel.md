@@ -139,13 +139,15 @@ accepted evidence in their own intents and use current-authority rechecks.
 
 ## Verification
 
-Evidence includes an exhaustive capability matrix; compile-fail construction,
-scope, and capability tests; clean/version-6 upgrade migrations; exact grants,
-RLS, and catalog checks; cross-parent and uniqueness failures; promotion,
-removal, re-admission, audit atomicity, and concurrent create/change/removal
-tests; HTTP CSRF,
-non-enumeration, idempotency, ETag, cursor, and reason contracts; deterministic
-generation; and independent-pool accept-then-revoke/cache-guard simulations.
+Evidence includes an exhaustive capability matrix; external-crate compile-fail
+fact/evaluator/grant construction, stale-fact recheck, scope, and capability
+tests; clean/version-6 upgrade migrations; exact grants, RLS, and catalog
+checks; cross-parent and uniqueness failures; promotion, removal, re-admission,
+audit atomicity, concurrent create/change/removal, and barrier-controlled actor
+suspension tests; HTTP CSRF, non-enumeration, idempotency, ETag, cursor, reason,
+and malformed-admin-cursor-before-project-lookup contracts; deterministic
+generation; and independent-pool accept-then-downgrade/assignment-removal/
+membership-removal exact-forbidden/no-effect simulations.
 
 ## Compatibility and rollback
 

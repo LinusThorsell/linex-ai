@@ -112,6 +112,12 @@ export function validateManagerSource(source, sourcePath = '<manager source>') {
     ),
     `${sourcePath} contains PostgreSQL adapter implementation type`,
   );
+  assert(
+    !/\b(?:Admin)?ProjectAuthorityFacts(?:Factory)?\b|\.(?:recheck_)?(?:admin_)?project_authority\s*\(/.test(
+      source,
+    ),
+    `${sourcePath} reaches behind the application project-authorization operation`,
+  );
 }
 
 function functionBody(source, name, sourcePath) {

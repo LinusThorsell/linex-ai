@@ -270,12 +270,13 @@ pub(crate) async fn list_project_roles(
     let query = query_payload(query, request_id)?;
     let limit = page_size(&query, request_id)?;
     let repository = repository(&state, request_id)?;
-    let facts = repository
-        .project_authority(authenticated(&browser, request_id), project_id)
-        .await
-        .map_err(|error| tenancy_error(error, request_id))?;
-    let grant = authorize_project::<ListProjectRoleAssignments>(facts, request_id)
-        .map_err(|error| tenancy_error(error, request_id))?;
+    let grant = authorize_project::<ListProjectRoleAssignments>(
+        repository.as_ref(),
+        authenticated(&browser, request_id),
+        project_id,
+    )
+    .await
+    .map_err(|error| tenancy_error(error, request_id))?;
     let (organization_id, project_id) = project_scope(grant.scope(), request_id)?;
     let after = decode_project_role_cursor(
         query.cursor.as_deref(),
@@ -318,12 +319,13 @@ pub(crate) async fn add_project_role(
     )
     .map_err(|error| conditional_error(error, request_id))?;
     let repository = repository(&state, request_id)?;
-    let facts = repository
-        .project_authority(authenticated(&browser, request_id), project_id)
-        .await
-        .map_err(|error| tenancy_error(error, request_id))?;
-    let grant = authorize_project::<ManageProjectRoleAssignments>(facts, request_id)
-        .map_err(|error| tenancy_error(error, request_id))?;
+    let grant = authorize_project::<ManageProjectRoleAssignments>(
+        repository.as_ref(),
+        authenticated(&browser, request_id),
+        project_id,
+    )
+    .await
+    .map_err(|error| tenancy_error(error, request_id))?;
     let result = repository
         .add_project_role(
             grant,
@@ -371,12 +373,13 @@ pub(crate) async fn change_project_role(
         parse_if_match(&headers).map_err(|error| conditional_error(error, request_id))?;
     let role = json_payload(payload, request_id)?.role.into();
     let repository = repository(&state, request_id)?;
-    let facts = repository
-        .project_authority(authenticated(&browser, request_id), project_id)
-        .await
-        .map_err(|error| tenancy_error(error, request_id))?;
-    let grant = authorize_project::<ManageProjectRoleAssignments>(facts, request_id)
-        .map_err(|error| tenancy_error(error, request_id))?;
+    let grant = authorize_project::<ManageProjectRoleAssignments>(
+        repository.as_ref(),
+        authenticated(&browser, request_id),
+        project_id,
+    )
+    .await
+    .map_err(|error| tenancy_error(error, request_id))?;
     let assignment = repository
         .change_project_role(grant, None, assignment_id, expected, role)
         .await
@@ -403,12 +406,13 @@ pub(crate) async fn remove_project_role(
     let expected =
         parse_if_match(&headers).map_err(|error| conditional_error(error, request_id))?;
     let repository = repository(&state, request_id)?;
-    let facts = repository
-        .project_authority(authenticated(&browser, request_id), project_id)
-        .await
-        .map_err(|error| tenancy_error(error, request_id))?;
-    let grant = authorize_project::<ManageProjectRoleAssignments>(facts, request_id)
-        .map_err(|error| tenancy_error(error, request_id))?;
+    let grant = authorize_project::<ManageProjectRoleAssignments>(
+        repository.as_ref(),
+        authenticated(&browser, request_id),
+        project_id,
+    )
+    .await
+    .map_err(|error| tenancy_error(error, request_id))?;
     repository
         .remove_project_role(grant, None, assignment_id, expected)
         .await
@@ -430,11 +434,10 @@ async fn admin_grant<C: linex_application::ProjectCapability>(
         PlatformScope::Organization(organization_id),
     )
     .await?;
-    let facts = repository(state, request_id)?
-        .admin_project_authority(admin, project_id)
+    let repository = repository(state, request_id)?;
+    authorize_project_as_admin::<C>(repository.as_ref(), admin, project_id)
         .await
-        .map_err(|error| tenancy_error(error, request_id))?;
-    authorize_project_as_admin::<C>(admin, facts).map_err(|error| tenancy_error(error, request_id))
+        .map_err(|error| tenancy_error(error, request_id))
 }
 
 /// List explicit assignments through a reason-bearing scoped admin route.
@@ -453,12 +456,11 @@ pub(crate) async fn list_admin_project_roles(
     let query = query_payload(query, request_id)?;
     let limit = page_size(&query, request_id)?;
     let reason = parse_reason(&headers).map_err(|error| conditional_error(error, request_id))?;
-    let grant = admin_grant::<ListProjectRoleAssignments>(
+    let admin = admin_context(
         &state,
         &browser,
         request_id,
-        organization_id,
-        project_id,
+        PlatformScope::Organization(organization_id),
     )
     .await?;
     let after = decode_project_role_cursor(
@@ -468,7 +470,15 @@ pub(crate) async fn list_admin_project_roles(
         project_id,
     )
     .map_err(|error| conditional_error(error, request_id))?;
-    let page = repository(&state, request_id)?
+    let repository = repository(&state, request_id)?;
+    let grant = authorize_project_as_admin::<ListProjectRoleAssignments>(
+        repository.as_ref(),
+        admin,
+        project_id,
+    )
+    .await
+    .map_err(|error| tenancy_error(error, request_id))?;
+    let page = repository
         .list_project_roles(grant, Some(&reason), after, limit)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;

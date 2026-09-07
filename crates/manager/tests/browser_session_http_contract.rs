@@ -22,10 +22,10 @@ use linex_application::{
     ManageProjectRoleAssignments, NormalizedProviderIdentity, OAuthAttemptClaim,
     OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletion,
     OAuthCompletionOutcome, OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization,
-    Page, PreAuthRateLimiter, ProjectAuthorityFacts, ProjectAuthorizationRepository,
-    ProjectRoleAssignmentRecord, ProjectRoleCreation, ProjectRolePagePosition, ProtocolSecret,
-    SecureRandom, SessionAuthenticator, SessionFailure, SessionRecord, SessionVerifierHash,
-    TenancyFailure,
+    Page, PreAuthRateLimiter, ProjectAuthorityFacts, ProjectAuthorityFactsFactory,
+    ProjectAuthorizationRepository, ProjectRoleAssignmentRecord, ProjectRoleCreation,
+    ProjectRolePagePosition, ProtocolSecret, SecureRandom, SessionAuthenticator, SessionFailure,
+    SessionRecord, SessionVerifierHash, TenancyFailure,
 };
 use linex_domain::{
     AdministrativeReason, CorrelationId, GitHubUserId, MembershipId, OrganizationId,
@@ -62,6 +62,7 @@ struct BrowserBackend {
     active: AtomicBool,
     admin_allowed: AtomicBool,
     revocations: AtomicUsize,
+    project_authority_lookups: AtomicUsize,
     organization_id: OrganizationId,
     project_id: ProjectId,
     membership_id: MembershipId,
@@ -78,6 +79,7 @@ impl BrowserBackend {
             active: AtomicBool::new(true),
             admin_allowed: AtomicBool::new(false),
             revocations: AtomicUsize::new(0),
+            project_authority_lookups: AtomicUsize::new(0),
             organization_id: OrganizationId::generate(),
             project_id: ProjectId::generate(),
             membership_id: MembershipId::generate(),
@@ -194,45 +196,52 @@ impl IdentityRepository for BrowserBackend {
 }
 
 impl ProjectAuthorizationRepository for BrowserBackend {
-    fn project_authority(
-        &self,
+    fn project_authority<'a>(
+        &'a self,
         authenticated: linex_application::AuthenticatedUserContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<ProjectAuthorityFacts, TenancyFailure>> {
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>> {
+        self.project_authority_lookups
+            .fetch_add(1, Ordering::SeqCst);
         let result = if project_id != self.project_id || authenticated.user_id() != self.user_id {
             Err(TenancyFailure::NotFound)
         } else {
-            Ok(ProjectAuthorityFacts {
-                actor_user_id: self.user_id,
-                user_state: UserState::Active,
-                user_revision: Revision::new(1).unwrap(),
-                organization_id: self.organization_id,
-                organization_state: OrganizationState::Active,
-                organization_generation: Revision::new(1).unwrap(),
-                membership_id: self.membership_id,
-                membership_role: OrganizationRole::Owner,
-                membership_revision: Revision::new(1).unwrap(),
-                project_id: self.project_id,
-                assignment: None,
-                checked_at: "2026-09-07T12:00:00Z".parse().unwrap(),
-            })
+            Ok(factory.project(
+                self.user_id,
+                UserState::Active,
+                Revision::new(1).unwrap(),
+                self.organization_id,
+                OrganizationState::Active,
+                Revision::new(1).unwrap(),
+                self.membership_id,
+                OrganizationRole::Owner,
+                Revision::new(1).unwrap(),
+                self.project_id,
+                None,
+                "2026-09-07T12:00:00Z".parse().unwrap(),
+            ))
         };
         Box::pin(async move { result })
     }
 
-    fn recheck_project_authority(
-        &self,
+    fn recheck_project_authority<'a>(
+        &'a self,
         authenticated: linex_application::AuthenticatedUserContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<ProjectAuthorityFacts, TenancyFailure>> {
-        self.project_authority(authenticated, project_id)
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>> {
+        self.project_authority(authenticated, project_id, factory)
     }
 
-    fn admin_project_authority(
-        &self,
+    fn admin_project_authority<'a>(
+        &'a self,
         admin: linex_application::PlatformAdminContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
+        self.project_authority_lookups
+            .fetch_add(1, Ordering::SeqCst);
         let correctly_scoped = matches!(
             admin.scope(),
             linex_application::PlatformScope::Organization(id) if id == self.organization_id
@@ -240,26 +249,27 @@ impl ProjectAuthorizationRepository for BrowserBackend {
         let result = if project_id != self.project_id || !correctly_scoped {
             Err(TenancyFailure::NotFound)
         } else {
-            Ok(AdminProjectAuthorityFacts {
-                administrator_user_id: self.user_id,
-                user_state: UserState::Active,
-                user_revision: Revision::new(1).unwrap(),
-                organization_id: self.organization_id,
-                organization_state: OrganizationState::Active,
-                organization_generation: Revision::new(1).unwrap(),
-                project_id: self.project_id,
-                checked_at: "2026-09-07T12:00:00Z".parse().unwrap(),
-            })
+            Ok(factory.administrator(
+                self.user_id,
+                UserState::Active,
+                Revision::new(1).unwrap(),
+                self.organization_id,
+                OrganizationState::Active,
+                Revision::new(1).unwrap(),
+                self.project_id,
+                "2026-09-07T12:00:00Z".parse().unwrap(),
+            ))
         };
         Box::pin(async move { result })
     }
 
-    fn recheck_admin_project_authority(
-        &self,
+    fn recheck_admin_project_authority<'a>(
+        &'a self,
         admin: linex_application::PlatformAdminContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
-        self.admin_project_authority(admin, project_id)
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
+        self.admin_project_authority(admin, project_id, factory)
     }
 
     fn list_project_roles(
@@ -1049,6 +1059,36 @@ async fn m2_4_role_routes_enforce_browser_conditionals_bounds_and_admin_scope() 
         .await
         .unwrap();
     assert_stable_api_error(missing_reason, StatusCode::BAD_REQUEST, "invalid_request").await;
+
+    let authority_lookups = backend.project_authority_lookups.load(Ordering::SeqCst);
+    for collection in [
+        admin_collection.clone(),
+        format!(
+            "/api/v1/admin/organizations/{}/projects/{}/roles",
+            backend.organization_id,
+            ProjectId::generate()
+        ),
+    ] {
+        let malformed_cursor = app(&backend)
+            .oneshot(request(
+                "GET",
+                &format!("{collection}?cursor=malformed"),
+                &[
+                    ("cookie", &cookie),
+                    ("x-linex-admin-reason", "Synthetic support verification"),
+                ],
+                "",
+            ))
+            .await
+            .unwrap();
+        assert_stable_api_error(malformed_cursor, StatusCode::BAD_REQUEST, "invalid_request").await;
+    }
+    assert_eq!(
+        backend.project_authority_lookups.load(Ordering::SeqCst),
+        authority_lookups,
+        "a malformed admin cursor must be rejected before any project lookup"
+    );
+
     let admin_list = app(&backend)
         .oneshot(request(
             "GET",

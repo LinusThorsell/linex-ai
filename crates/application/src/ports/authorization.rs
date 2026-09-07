@@ -7,41 +7,45 @@ use linex_domain::{
 use crate::{
     AddProjectRoleCommand, AdminProjectAuthorityFacts, AuthenticatedUserContext,
     AuthorizationGrant, BoxFuture, ListProjectRoleAssignments, ManageProjectRoleAssignments, Page,
-    PlatformAdminContext, ProjectAuthorityFacts, ProjectRoleAssignmentRecord, ProjectRoleCreation,
-    ProjectRolePagePosition, TenancyFailure,
+    PlatformAdminContext, ProjectAuthorityFacts, ProjectAuthorityFactsFactory,
+    ProjectRoleAssignmentRecord, ProjectRoleCreation, ProjectRolePagePosition, TenancyFailure,
 };
 
 pub trait ProjectAuthorizationRepository: Send + Sync {
-    fn project_authority(
-        &self,
+    fn project_authority<'a>(
+        &'a self,
         authenticated: AuthenticatedUserContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<ProjectAuthorityFacts, TenancyFailure>>;
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>>;
 
     /// Reloads all authority facts for a delayed high-impact effect.
     ///
     /// This is intentionally distinct from request-time authorization so an
     /// effect consumer cannot accidentally treat accepted historical evidence
     /// as current authority.
-    fn recheck_project_authority(
-        &self,
+    fn recheck_project_authority<'a>(
+        &'a self,
         authenticated: AuthenticatedUserContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<ProjectAuthorityFacts, TenancyFailure>>;
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>>;
 
-    fn admin_project_authority(
-        &self,
+    fn admin_project_authority<'a>(
+        &'a self,
         admin: PlatformAdminContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<AdminProjectAuthorityFacts, TenancyFailure>>;
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>>;
 
     /// Reloads project facts after the administrator has been authenticated
     /// and checked against the current numeric-ID allowlist again.
-    fn recheck_admin_project_authority(
-        &self,
+    fn recheck_admin_project_authority<'a>(
+        &'a self,
         admin: PlatformAdminContext,
         project_id: ProjectId,
-    ) -> BoxFuture<'_, Result<AdminProjectAuthorityFacts, TenancyFailure>>;
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>>;
 
     fn list_project_roles(
         &self,
