@@ -1,4 +1,4 @@
-//! Narrow persistence boundary for M2.3 authorization and tenancy behavior.
+//! Authorization-plane-specific persistence boundaries for tenancy behavior.
 
 use linex_domain::{
     AdministrativeReason, MembershipId, OrganizationId, OrganizationName, OrganizationRole,
@@ -13,7 +13,7 @@ use crate::{
     UserRecord,
 };
 
-pub trait TenancyRepository: Send + Sync {
+pub trait UserSelfTenancyRepository: Send + Sync {
     fn membership_authorization(
         &self,
         authenticated: AuthenticatedUserContext,
@@ -26,7 +26,17 @@ pub trait TenancyRepository: Send + Sync {
         after: Option<OrganizationPagePosition>,
         limit: u16,
     ) -> BoxFuture<'_, Result<Page<CurrentOrganizationRecord>, TenancyFailure>>;
+}
 
+/// Ordinary tenant persistence has no platform-administration methods.
+///
+/// ```compile_fail,E0599
+/// use linex_application::TenantOrganizationRepository;
+/// fn cross_tenant(repository: &dyn TenantOrganizationRepository) {
+///     repository.list_admin_organizations();
+/// }
+/// ```
+pub trait TenantOrganizationRepository: Send + Sync {
     fn get_organization(
         &self,
         member: OrganizationMemberContext,
@@ -66,7 +76,9 @@ pub trait TenancyRepository: Send + Sync {
         membership_id: MembershipId,
         expected: Revision,
     ) -> BoxFuture<'_, Result<(), TenancyFailure>>;
+}
 
+pub trait PlatformGlobalAdministrationRepository: Send + Sync {
     fn audit_configuration_read(
         &self,
         admin: PlatformAdminContext,
@@ -85,6 +97,25 @@ pub trait TenancyRepository: Send + Sync {
         command: CreateOrganizationCommand,
     ) -> BoxFuture<'_, Result<OrganizationCreation, TenancyFailure>>;
 
+    fn get_admin_user(
+        &self,
+        admin: PlatformAdminContext,
+        reason: &AdministrativeReason,
+        user_id: UserId,
+    ) -> BoxFuture<'_, Result<UserRecord, TenancyFailure>>;
+
+    fn transition_user(
+        &self,
+        admin: PlatformAdminContext,
+        reason: &AdministrativeReason,
+        user_id: UserId,
+        expected: Revision,
+        state: UserState,
+        configured_admin_ids: &[i64],
+    ) -> BoxFuture<'_, Result<UserRecord, TenancyFailure>>;
+}
+
+pub trait PlatformOrganizationAdministrationRepository: Send + Sync {
     fn get_admin_organization(
         &self,
         admin: PlatformAdminContext,
@@ -138,21 +169,4 @@ pub trait TenancyRepository: Send + Sync {
         membership_id: MembershipId,
         expected: Revision,
     ) -> BoxFuture<'_, Result<(), TenancyFailure>>;
-
-    fn get_admin_user(
-        &self,
-        admin: PlatformAdminContext,
-        reason: &AdministrativeReason,
-        user_id: UserId,
-    ) -> BoxFuture<'_, Result<UserRecord, TenancyFailure>>;
-
-    fn transition_user(
-        &self,
-        admin: PlatformAdminContext,
-        reason: &AdministrativeReason,
-        user_id: UserId,
-        expected: Revision,
-        state: UserState,
-        configured_admin_ids: &[i64],
-    ) -> BoxFuture<'_, Result<UserRecord, TenancyFailure>>;
 }

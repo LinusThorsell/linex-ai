@@ -140,7 +140,7 @@ assert(
   cargo.includes(
     'members = ["crates/application", "crates/domain", "crates/manager", "crates/persistence-postgres", "crates/provider-github"]',
   ),
-  'M2.4 Cargo workspace must contain exactly the approved application, domain, manager, persistence, and GitHub-provider crates',
+  'M2.5 Cargo workspace must contain exactly the approved application, domain, manager, persistence, and GitHub-provider crates',
 );
 assert(cargo.includes('resolver = "3"'), 'Cargo resolver 3 is required');
 
@@ -164,7 +164,7 @@ assert(tsconfig.compilerOptions.strict === true, 'manager UI TypeScript must be 
 const uiPackage = JSON.parse(readFileSync(`${root}/manager-ui/package.json`, 'utf8'));
 assert(uiPackage.devDependencies?.['@sveltejs/adapter-node'], 'adapter-node is required');
 assert(uiPackage.devDependencies?.svelte?.startsWith('5.'), 'Svelte 5 is required');
-assert(!uiPackage.dependencies, 'M2.4 manager UI must not declare runtime dependencies');
+assert(!uiPackage.dependencies, 'M2.5 manager UI must not declare runtime dependencies');
 
 const forbiddenDatabasePackages = new Set([
   '@neondatabase/serverless',
@@ -231,4 +231,4 @@ for (const path of authoredUiFiles) {
   }
 }
 
-console.log('M2.4 infrastructure, Rust crate structure, and independent UI boundaries verified.');
+console.log('M2.5 infrastructure, Rust crate structure, and independent UI boundaries verified.');

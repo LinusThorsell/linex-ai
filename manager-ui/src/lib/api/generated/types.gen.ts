@@ -205,6 +205,17 @@ export type UserStateDto = 'active' | 'suspended';
 
 export type VerifiedEmailStatusDto = 'available' | 'missing';
 
+/**
+ * Operational project data safe for a Viewer response.
+ *
+ * This transport type deliberately has no source, repository, provider,
+ * credential, prompt, log, attachment, or artifact fields.
+ */
+export type ViewerProjectResponse = {
+  created_at: string;
+  id: string;
+};
+
 export type AdminConfigurationData = {
   body?: never;
   path?: never;
@@ -1587,6 +1598,40 @@ export type ChangeMemberResponses = {
 };
 
 export type ChangeMemberResponse = ChangeMemberResponses[keyof ChangeMemberResponses];
+
+export type GetProjectData = {
+  body?: never;
+  path: {
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/projects/{project_id}';
+};
+
+export type GetProjectErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type GetProjectError = GetProjectErrors[keyof GetProjectErrors];
+
+export type GetProjectResponses = {
+  200: ViewerProjectResponse;
+};
+
+export type GetProjectResponse = GetProjectResponses[keyof GetProjectResponses];
 
 export type ListProjectRolesData = {
   body?: never;

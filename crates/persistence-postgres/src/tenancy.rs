@@ -4,8 +4,10 @@ use linex_application::{
     AddMembershipCommand, AuthenticatedUserContext, BoxFuture, CreateOrganizationCommand,
     CurrentOrganizationRecord, MembershipAuthorization, MembershipCreation, MembershipPagePosition,
     MembershipRecord, OrganizationCreation, OrganizationMemberContext, OrganizationOwnerContext,
-    OrganizationPagePosition, OrganizationRecord, Page, PlatformAdminContext, PlatformScope,
-    TenancyFailure, TenancyRepository, UserRecord,
+    OrganizationPagePosition, OrganizationRecord, Page, PlatformAdminContext,
+    PlatformGlobalAdministrationRepository, PlatformOrganizationAdministrationRepository,
+    PlatformScope, TenancyFailure, TenantOrganizationRepository, UserRecord,
+    UserSelfTenancyRepository,
 };
 use linex_domain::{
     AdministrativeReason, AuditEventId, MembershipId, OrganizationId, OrganizationName,
@@ -221,36 +223,74 @@ async fn eligible_user(
     normalized_email: &str,
 ) -> Result<(UserId, String, Option<String>), TenancyFailure> {
     lock_email(transaction, normalized_email).await?;
-    let rows = sqlx::query(
-        "SELECT user_account.id, user_account.lifecycle_state, identity.login, identity.display_name \
-         FROM linex.github_verified_emails email \
-         JOIN linex.users user_account ON user_account.id = email.user_id \
-         JOIN linex.github_identities identity ON identity.user_id = user_account.id \
-         WHERE email.normalized_email = $1 \
-         ORDER BY user_account.id LIMIT 2 FOR SHARE OF user_account",
-    )
-    .bind(normalized_email)
-    .fetch_all(&mut **transaction)
-    .await
-    .map_err(|_| unavailable())?;
-    if rows.len() != 1 {
-        return Err(TenancyFailure::EligibleAccountNotFound);
+    sqlx::query("SELECT pg_catalog.set_config('linex.eligible_email', $1, true)")
+        .bind(normalized_email)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
+    let result = async {
+        let rows = sqlx::query(
+            "SELECT id, lifecycle_state, login, display_name \
+             FROM linex.eligible_user_by_verified_email($1)",
+        )
+        .bind(normalized_email)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
+        if rows.len() != 1 {
+            return Err(TenancyFailure::EligibleAccountNotFound);
+        }
+        let candidate = UserId::from_uuid(
+            rows[0]
+                .try_get("id")
+                .map_err(|_| TenancyFailure::Internal)?,
+        )
+        .map_err(|_| TenancyFailure::Internal)?;
+        let exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
+            .bind(candidate.as_uuid())
+            .fetch_one(&mut **transaction)
+            .await
+            .map_err(|_| unavailable())?;
+        if !exists {
+            return Err(TenancyFailure::EligibleAccountNotFound);
+        }
+
+        let rows = sqlx::query(
+            "SELECT id, lifecycle_state, login, display_name \
+             FROM linex.eligible_user_by_verified_email($1)",
+        )
+        .bind(normalized_email)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
+        if rows.len() != 1 {
+            return Err(TenancyFailure::EligibleAccountNotFound);
+        }
+        let row = &rows[0];
+        let user_id = UserId::from_uuid(row.try_get("id").map_err(|_| TenancyFailure::Internal)?)
+            .map_err(|_| TenancyFailure::Internal)?;
+        if user_id != candidate
+            || row
+                .try_get::<String, _>("lifecycle_state")
+                .map_err(|_| TenancyFailure::Internal)?
+                != "active"
+        {
+            return Err(TenancyFailure::EligibleAccountNotFound);
+        }
+        Ok((
+            user_id,
+            row.try_get("login").map_err(|_| TenancyFailure::Internal)?,
+            row.try_get("display_name")
+                .map_err(|_| TenancyFailure::Internal)?,
+        ))
     }
-    let row = &rows[0];
-    if row
-        .try_get::<String, _>("lifecycle_state")
-        .map_err(|_| TenancyFailure::Internal)?
-        != "active"
-    {
-        return Err(TenancyFailure::EligibleAccountNotFound);
-    }
-    Ok((
-        UserId::from_uuid(row.try_get("id").map_err(|_| TenancyFailure::Internal)?)
-            .map_err(|_| TenancyFailure::Internal)?,
-        row.try_get("login").map_err(|_| TenancyFailure::Internal)?,
-        row.try_get("display_name")
-            .map_err(|_| TenancyFailure::Internal)?,
-    ))
+    .await;
+    let cleared = sqlx::query("SELECT pg_catalog.set_config('linex.eligible_email', '', true)")
+        .execute(&mut **transaction)
+        .await;
+    let result = result?;
+    cleared.map_err(|_| unavailable())?;
+    Ok(result)
 }
 
 async fn require_member(
@@ -779,8 +819,8 @@ async fn revoke_project_assignments_for_membership(
     Ok(())
 }
 
-impl TenancyRepository for PostgresPersistence {
-    fn membership_authorization(
+impl PostgresPersistence {
+    pub(crate) fn membership_authorization(
         &self,
         authenticated: AuthenticatedUserContext,
         organization_id: OrganizationId,
@@ -819,7 +859,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn list_current_organizations(
+    pub(crate) fn list_current_organizations(
         &self,
         authenticated: AuthenticatedUserContext,
         after: Option<OrganizationPagePosition>,
@@ -884,7 +924,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn get_organization(
+    pub(crate) fn get_organization(
         &self,
         member: OrganizationMemberContext,
     ) -> BoxFuture<'_, Result<OrganizationRecord, TenancyFailure>> {
@@ -899,7 +939,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn list_members(
+    pub(crate) fn list_members(
         &self,
         member: OrganizationMemberContext,
         after: Option<MembershipPagePosition>,
@@ -918,7 +958,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn rename_organization_as_owner(
+    pub(crate) fn rename_organization_as_owner(
         &self,
         owner: OrganizationOwnerContext,
         expected: Revision,
@@ -955,7 +995,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn add_membership_as_owner(
+    pub(crate) fn add_membership_as_owner(
         &self,
         owner: OrganizationOwnerContext,
         command: AddMembershipCommand,
@@ -1023,7 +1063,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn change_membership_as_owner(
+    pub(crate) fn change_membership_as_owner(
         &self,
         owner: OrganizationOwnerContext,
         membership_id: MembershipId,
@@ -1065,7 +1105,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn remove_membership_as_owner(
+    pub(crate) fn remove_membership_as_owner(
         &self,
         owner: OrganizationOwnerContext,
         membership_id: MembershipId,
@@ -1105,7 +1145,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn audit_configuration_read(
+    pub(crate) fn audit_configuration_read(
         &self,
         admin: PlatformAdminContext,
     ) -> BoxFuture<'_, Result<(), TenancyFailure>> {
@@ -1134,7 +1174,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn list_admin_organizations(
+    pub(crate) fn list_admin_organizations(
         &self,
         admin: PlatformAdminContext,
         after: Option<OrganizationPagePosition>,
@@ -1194,7 +1234,7 @@ impl TenancyRepository for PostgresPersistence {
         clippy::too_many_lines,
         reason = "organization, first Owner, two audits, and replay record share one transaction"
     )]
-    fn create_organization(
+    pub(crate) fn create_organization(
         &self,
         admin: PlatformAdminContext,
         command: CreateOrganizationCommand,
@@ -1342,7 +1382,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn get_admin_organization(
+    pub(crate) fn get_admin_organization(
         &self,
         admin: PlatformAdminContext,
         reason: &AdministrativeReason,
@@ -1365,7 +1405,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn rename_organization_as_admin(
+    pub(crate) fn rename_organization_as_admin(
         &self,
         admin: PlatformAdminContext,
         reason: &AdministrativeReason,
@@ -1409,7 +1449,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn transition_organization(
+    pub(crate) fn transition_organization(
         &self,
         admin: PlatformAdminContext,
         reason: &AdministrativeReason,
@@ -1468,7 +1508,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn list_admin_members(
+    pub(crate) fn list_admin_members(
         &self,
         admin: PlatformAdminContext,
         reason: &AdministrativeReason,
@@ -1503,7 +1543,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn add_membership_as_admin(
+    pub(crate) fn add_membership_as_admin(
         &self,
         admin: PlatformAdminContext,
         reason: &AdministrativeReason,
@@ -1583,7 +1623,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn change_membership_as_admin(
+    pub(crate) fn change_membership_as_admin(
         &self,
         admin: PlatformAdminContext,
         reason: &AdministrativeReason,
@@ -1627,7 +1667,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn remove_membership_as_admin(
+    pub(crate) fn remove_membership_as_admin(
         &self,
         admin: PlatformAdminContext,
         reason: &AdministrativeReason,
@@ -1669,7 +1709,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn get_admin_user(
+    pub(crate) fn get_admin_user(
         &self,
         admin: PlatformAdminContext,
         reason: &AdministrativeReason,
@@ -1695,7 +1735,7 @@ impl TenancyRepository for PostgresPersistence {
         })
     }
 
-    fn transition_user(
+    pub(crate) fn transition_user(
         &self,
         admin: PlatformAdminContext,
         reason: &AdministrativeReason,
@@ -1788,6 +1828,223 @@ impl TenancyRepository for PostgresPersistence {
             transaction.commit().await.map_err(|_| unavailable())?;
             Ok(result)
         })
+    }
+}
+
+impl UserSelfTenancyRepository for PostgresPersistence {
+    fn membership_authorization(
+        &self,
+        authenticated: AuthenticatedUserContext,
+        organization_id: OrganizationId,
+    ) -> BoxFuture<'_, Result<MembershipAuthorization, TenancyFailure>> {
+        PostgresPersistence::membership_authorization(self, authenticated, organization_id)
+    }
+
+    fn list_current_organizations(
+        &self,
+        authenticated: AuthenticatedUserContext,
+        after: Option<OrganizationPagePosition>,
+        limit: u16,
+    ) -> BoxFuture<'_, Result<Page<CurrentOrganizationRecord>, TenancyFailure>> {
+        PostgresPersistence::list_current_organizations(self, authenticated, after, limit)
+    }
+}
+
+impl TenantOrganizationRepository for PostgresPersistence {
+    fn get_organization(
+        &self,
+        member: OrganizationMemberContext,
+    ) -> BoxFuture<'_, Result<OrganizationRecord, TenancyFailure>> {
+        PostgresPersistence::get_organization(self, member)
+    }
+
+    fn list_members(
+        &self,
+        member: OrganizationMemberContext,
+        after: Option<MembershipPagePosition>,
+        limit: u16,
+    ) -> BoxFuture<'_, Result<Page<MembershipRecord>, TenancyFailure>> {
+        PostgresPersistence::list_members(self, member, after, limit)
+    }
+
+    fn rename_organization_as_owner(
+        &self,
+        owner: OrganizationOwnerContext,
+        expected: Revision,
+        display_name: OrganizationName,
+    ) -> BoxFuture<'_, Result<OrganizationRecord, TenancyFailure>> {
+        PostgresPersistence::rename_organization_as_owner(self, owner, expected, display_name)
+    }
+
+    fn add_membership_as_owner(
+        &self,
+        owner: OrganizationOwnerContext,
+        command: AddMembershipCommand,
+    ) -> BoxFuture<'_, Result<MembershipCreation, TenancyFailure>> {
+        PostgresPersistence::add_membership_as_owner(self, owner, command)
+    }
+
+    fn change_membership_as_owner(
+        &self,
+        owner: OrganizationOwnerContext,
+        membership_id: MembershipId,
+        expected: Revision,
+        role: OrganizationRole,
+    ) -> BoxFuture<'_, Result<MembershipRecord, TenancyFailure>> {
+        PostgresPersistence::change_membership_as_owner(self, owner, membership_id, expected, role)
+    }
+
+    fn remove_membership_as_owner(
+        &self,
+        owner: OrganizationOwnerContext,
+        membership_id: MembershipId,
+        expected: Revision,
+    ) -> BoxFuture<'_, Result<(), TenancyFailure>> {
+        PostgresPersistence::remove_membership_as_owner(self, owner, membership_id, expected)
+    }
+}
+
+impl PlatformGlobalAdministrationRepository for PostgresPersistence {
+    fn audit_configuration_read(
+        &self,
+        admin: PlatformAdminContext,
+    ) -> BoxFuture<'_, Result<(), TenancyFailure>> {
+        PostgresPersistence::audit_configuration_read(self, admin)
+    }
+
+    fn list_admin_organizations(
+        &self,
+        admin: PlatformAdminContext,
+        after: Option<OrganizationPagePosition>,
+        limit: u16,
+    ) -> BoxFuture<'_, Result<Page<OrganizationRecord>, TenancyFailure>> {
+        PostgresPersistence::list_admin_organizations(self, admin, after, limit)
+    }
+
+    fn create_organization(
+        &self,
+        admin: PlatformAdminContext,
+        command: CreateOrganizationCommand,
+    ) -> BoxFuture<'_, Result<OrganizationCreation, TenancyFailure>> {
+        PostgresPersistence::create_organization(self, admin, command)
+    }
+
+    fn get_admin_user(
+        &self,
+        admin: PlatformAdminContext,
+        reason: &AdministrativeReason,
+        user_id: UserId,
+    ) -> BoxFuture<'_, Result<UserRecord, TenancyFailure>> {
+        PostgresPersistence::get_admin_user(self, admin, reason, user_id)
+    }
+
+    fn transition_user(
+        &self,
+        admin: PlatformAdminContext,
+        reason: &AdministrativeReason,
+        user_id: UserId,
+        expected: Revision,
+        state: UserState,
+        configured_admin_ids: &[i64],
+    ) -> BoxFuture<'_, Result<UserRecord, TenancyFailure>> {
+        PostgresPersistence::transition_user(
+            self,
+            admin,
+            reason,
+            user_id,
+            expected,
+            state,
+            configured_admin_ids,
+        )
+    }
+}
+
+impl PlatformOrganizationAdministrationRepository for PostgresPersistence {
+    fn get_admin_organization(
+        &self,
+        admin: PlatformAdminContext,
+        reason: &AdministrativeReason,
+    ) -> BoxFuture<'_, Result<OrganizationRecord, TenancyFailure>> {
+        PostgresPersistence::get_admin_organization(self, admin, reason)
+    }
+
+    fn rename_organization_as_admin(
+        &self,
+        admin: PlatformAdminContext,
+        reason: &AdministrativeReason,
+        expected: Revision,
+        display_name: OrganizationName,
+    ) -> BoxFuture<'_, Result<OrganizationRecord, TenancyFailure>> {
+        PostgresPersistence::rename_organization_as_admin(
+            self,
+            admin,
+            reason,
+            expected,
+            display_name,
+        )
+    }
+
+    fn transition_organization(
+        &self,
+        admin: PlatformAdminContext,
+        reason: &AdministrativeReason,
+        expected: Revision,
+        state: OrganizationState,
+    ) -> BoxFuture<'_, Result<OrganizationRecord, TenancyFailure>> {
+        PostgresPersistence::transition_organization(self, admin, reason, expected, state)
+    }
+
+    fn list_admin_members(
+        &self,
+        admin: PlatformAdminContext,
+        reason: &AdministrativeReason,
+        after: Option<MembershipPagePosition>,
+        limit: u16,
+    ) -> BoxFuture<'_, Result<Page<MembershipRecord>, TenancyFailure>> {
+        PostgresPersistence::list_admin_members(self, admin, reason, after, limit)
+    }
+
+    fn add_membership_as_admin(
+        &self,
+        admin: PlatformAdminContext,
+        reason: &AdministrativeReason,
+        command: AddMembershipCommand,
+    ) -> BoxFuture<'_, Result<MembershipCreation, TenancyFailure>> {
+        PostgresPersistence::add_membership_as_admin(self, admin, reason, command)
+    }
+
+    fn change_membership_as_admin(
+        &self,
+        admin: PlatformAdminContext,
+        reason: &AdministrativeReason,
+        membership_id: MembershipId,
+        expected: Revision,
+        role: OrganizationRole,
+    ) -> BoxFuture<'_, Result<MembershipRecord, TenancyFailure>> {
+        PostgresPersistence::change_membership_as_admin(
+            self,
+            admin,
+            reason,
+            membership_id,
+            expected,
+            role,
+        )
+    }
+
+    fn remove_membership_as_admin(
+        &self,
+        admin: PlatformAdminContext,
+        reason: &AdministrativeReason,
+        membership_id: MembershipId,
+        expected: Revision,
+    ) -> BoxFuture<'_, Result<(), TenancyFailure>> {
+        PostgresPersistence::remove_membership_as_admin(
+            self,
+            admin,
+            reason,
+            membership_id,
+            expected,
+        )
     }
 }
 

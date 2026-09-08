@@ -22,6 +22,7 @@ use crate::http::{
         AddProjectRoleRequest, ChangeProjectRoleRequest, ProjectRoleAssignmentPageResponse,
         ProjectRoleAssignmentResponse, ProjectRoleDto,
     },
+    projects::ViewerProjectResponse,
 };
 
 #[derive(OpenApi)]
@@ -70,6 +71,7 @@ use crate::http::{
         ,crate::http::project_roles::add_admin_project_role
         ,crate::http::project_roles::change_admin_project_role
         ,crate::http::project_roles::remove_admin_project_role
+        ,crate::http::projects::get_project
     ),
     components(schemas(
         ApiErrorBody,
@@ -109,6 +111,7 @@ use crate::http::{
         ,ProjectRoleAssignmentPageResponse
         ,AddProjectRoleRequest
         ,ChangeProjectRoleRequest
+        ,ViewerProjectResponse
     )),
     tags(
         (name = "health", description = "Manager process and traffic-admission health"),
@@ -116,6 +119,7 @@ use crate::http::{
         (name = "organizations", description = "Authenticated user organization selection"),
         (name = "memberships", description = "Organization membership management"),
         (name = "project-roles", description = "Organization Owner project-role administration"),
+        (name = "projects", description = "Capability-scoped project projections"),
         (name = "platform-administration", description = "Durably audited platform administration")
     )
 )]

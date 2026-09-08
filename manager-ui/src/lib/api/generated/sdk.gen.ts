@@ -54,6 +54,9 @@ import type {
   GetOrganizationData,
   GetOrganizationErrors,
   GetOrganizationResponses,
+  GetProjectData,
+  GetProjectErrors,
+  GetProjectResponses,
   GetReadinessData,
   GetReadinessErrors,
   GetReadinessResponses,
@@ -590,6 +593,17 @@ export const changeMember = <ThrowOnError extends boolean = false>(
       'Content-Type': 'application/json',
       ...options.headers,
     },
+  });
+
+/**
+ * Read the minimal operational project projection available to a Viewer.
+ */
+export const getProject = <ThrowOnError extends boolean = false>(
+  options: Options<GetProjectData, ThrowOnError>,
+): RequestResult<GetProjectResponses, GetProjectErrors, ThrowOnError> =>
+  (options.client ?? client).get<GetProjectResponses, GetProjectErrors, ThrowOnError>({
+    url: '/api/v1/projects/{project_id}',
+    ...options,
   });
 
 /**

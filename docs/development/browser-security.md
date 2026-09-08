@@ -117,7 +117,7 @@ failure is 500. This lets the UI remain on its current screen with a request ID
 during an outage rather than redirecting in a loop or discarding a potentially
 valid session.
 
-Every M2.3/M2.4 protected transaction also locks and rechecks the authenticated user's active
+Every M2.3–M2.5 protected transaction also locks and rechecks the authenticated user's active
 state after installing its transaction-local context. User suspension takes
 the corresponding exclusive user serialization lock. A request therefore
 either commits before suspension and is followed by all-session revocation, or
@@ -180,7 +180,7 @@ without overlay-positioning style injection. Repository checks reject authored
 route-local style blocks and raw button/input/select/textarea controls, and the
 built-server test remains authoritative for emitted CSP and local asset paths.
 
-## M2.3–M2.4 behavior and later extension rules
+## M2.3–M2.5 behavior and later extension rules
 
 - M2.3 user suspension updates user state, calls the transaction-compatible
   user-wide revocation seam, and appends required audit atomically inside the PostgreSQL adapter.
@@ -192,6 +192,9 @@ built-server test remains authoritative for emitted CSP and local asset paths.
   generation in the same transaction; future caches and SSE streams compare
   that generation and fully reauthorize. M2.4 implements neither a cache nor
   SSE and never relies on a process-local broadcast or `LISTEN/NOTIFY`.
+- M2.5 object/subscription seams reload current persistence-derived ownership
+  and authority after revocation, but add no actual object download or SSE
+  route. The Viewer project response is a distinct source-free type.
 - Every role route is under the same central cookie/Origin/JSON/CSRF boundary.
   Ordinary routes reconstruct current Owner authority; admin routes reconstruct
   current numeric-ID allowlist authority with explicit organization scope and

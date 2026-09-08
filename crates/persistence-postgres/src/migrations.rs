@@ -13,8 +13,8 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 7;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 7;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 8;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 8;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
@@ -30,6 +30,8 @@ const MIGRATION_6: &str =
     include_str!("../../../migrations/00000000000006_organization_membership_administration.sql");
 const MIGRATION_7: &str =
     include_str!("../../../migrations/00000000000007_project_roles_authorization_kernel.sql");
+const MIGRATION_8: &str =
+    include_str!("../../../migrations/00000000000008_tenant_rls_safe_projections.sql");
 
 pub(crate) fn embedded_migrator() -> Migrator {
     let mut migrator = Migrator::with_migrations(vec![
@@ -80,6 +82,13 @@ pub(crate) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("project roles authorization kernel"),
             MigrationType::Simple,
             MIGRATION_7.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            8,
+            Cow::Borrowed("tenant rls safe projections"),
+            MigrationType::Simple,
+            MIGRATION_8.into_sql_str(),
             false,
         ),
     ]);

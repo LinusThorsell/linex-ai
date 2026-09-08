@@ -2,10 +2,13 @@
 
 use linex_application::{
     AddProjectRoleCommand, AdminProjectAuthorityFacts, AuthenticatedUserContext,
-    AuthorizationBasis, AuthorizationGrant, BoxFuture, ListProjectRoleAssignments,
-    ManageProjectRoleAssignments, Page, ProjectAuthorityFacts, ProjectAuthorityFactsFactory,
-    ProjectAuthorizationRepository, ProjectRoleAssignmentRecord, ProjectRoleCreation,
-    ProjectRolePagePosition, TenancyFailure,
+    AuthorizationBasis, AuthorizationGrant, BoxFuture, DeveloperProjectProjection,
+    ListProjectRoleAssignments, ManageProjectRoleAssignments, Page,
+    PlatformProjectAuthorizationRepository, PlatformProjectRoleRepository, ProjectAuthorityFacts,
+    ProjectAuthorityFactsFactory, ProjectAuthorizationRepository, ProjectProjectionRepository,
+    ProjectRoleAssignmentRecord, ProjectRoleCreation, ProjectRolePagePosition,
+    ProjectRoleRepository, TenancyFailure, ViewProjectOperationalStatus, ViewProjectSourceContent,
+    ViewerProjectProjection,
 };
 use linex_domain::{
     AdministrativeReason, AuditEventId, IdempotencyRecordId, MembershipId, OrganizationId,
@@ -140,6 +143,21 @@ async fn begin_for_grant<C: linex_application::Capability>(
             .await
             .map_err(context_failure)
     }
+}
+
+async fn lock_user(
+    transaction: &mut Transaction<'_, Postgres>,
+    user_id: UserId,
+) -> Result<(), TenancyFailure> {
+    let exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
+        .bind(user_id.as_uuid())
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
+    if !exists {
+        return Err(TenancyFailure::NotFound);
+    }
+    Ok(())
 }
 
 fn project_scope<C: linex_application::Capability>(
@@ -397,8 +415,8 @@ fn restored(value: StoredAssignment) -> Result<ProjectRoleAssignmentRecord, Tena
     })
 }
 
-impl ProjectAuthorizationRepository for PostgresPersistence {
-    fn project_authority<'a>(
+impl PostgresPersistence {
+    pub(crate) fn project_authority<'a>(
         &'a self,
         authenticated: AuthenticatedUserContext,
         project_id: ProjectId,
@@ -491,7 +509,7 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
         })
     }
 
-    fn recheck_project_authority<'a>(
+    pub(crate) fn recheck_project_authority<'a>(
         &'a self,
         authenticated: AuthenticatedUserContext,
         project_id: ProjectId,
@@ -500,7 +518,7 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
         self.project_authority(authenticated, project_id, factory)
     }
 
-    fn admin_project_authority<'a>(
+    pub(crate) fn admin_project_authority<'a>(
         &'a self,
         admin: linex_application::PlatformAdminContext,
         project_id: ProjectId,
@@ -551,7 +569,7 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
         })
     }
 
-    fn recheck_admin_project_authority<'a>(
+    pub(crate) fn recheck_admin_project_authority<'a>(
         &'a self,
         admin: linex_application::PlatformAdminContext,
         project_id: ProjectId,
@@ -560,7 +578,7 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
         self.admin_project_authority(admin, project_id, factory)
     }
 
-    fn list_project_roles(
+    pub(crate) fn list_project_roles(
         &self,
         grant: AuthorizationGrant<ListProjectRoleAssignments>,
         reason: Option<&AdministrativeReason>,
@@ -624,7 +642,7 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
         clippy::too_many_lines,
         reason = "one transaction keeps idempotency, authority, mutation, generation, and audit atomic"
     )]
-    fn add_project_role(
+    pub(crate) fn add_project_role(
         &self,
         grant: AuthorizationGrant<ManageProjectRoleAssignments>,
         reason: Option<&AdministrativeReason>,
@@ -675,13 +693,27 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
                     replayed: true,
                 });
             }
+            let target_user_id = sqlx::query_scalar::<_, uuid::Uuid>(
+                "SELECT user_id FROM linex.organization_memberships \
+                 WHERE id = $1 AND organization_id = $2",
+            )
+            .bind(command.membership_id.as_uuid())
+            .bind(organization_id.as_uuid())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or(TenancyFailure::NotFound)?;
+            let target_user_id =
+                UserId::from_uuid(target_user_id).map_err(|_| TenancyFailure::Internal)?;
+            lock_user(&mut tx, target_user_id).await?;
             let target = sqlx::query(
                 "SELECT membership.user_id, membership.role, account.lifecycle_state, identity.login, identity.display_name \
                  FROM linex.organization_memberships membership \
                  JOIN linex.users account ON account.id = membership.user_id \
                  JOIN linex.github_identities identity ON identity.user_id = membership.user_id \
-                 WHERE membership.id = $1 AND membership.organization_id = $2 FOR UPDATE OF membership, account",
-            ).bind(command.membership_id.as_uuid()).bind(organization_id.as_uuid())
+                 WHERE membership.id = $1 AND membership.organization_id = $2 \
+                   AND membership.user_id = $3 FOR UPDATE OF membership",
+            ).bind(command.membership_id.as_uuid()).bind(organization_id.as_uuid()).bind(target_user_id.as_uuid())
                 .fetch_optional(&mut *tx).await.map_err(|_| unavailable())?.ok_or(TenancyFailure::NotFound)?;
             let target_role: String = target
                 .try_get("role")
@@ -754,7 +786,7 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
         })
     }
 
-    fn change_project_role(
+    pub(crate) fn change_project_role(
         &self,
         grant: AuthorizationGrant<ManageProjectRoleAssignments>,
         reason: Option<&AdministrativeReason>,
@@ -777,8 +809,9 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
             if before.role == role {
                 return Err(TenancyFailure::InvalidTransition);
             }
-            let target_active: bool = sqlx::query_scalar("SELECT account.lifecycle_state = 'active' AND membership.role = 'member' FROM linex.organization_memberships membership JOIN linex.users account ON account.id = membership.user_id WHERE membership.id = $1 AND membership.organization_id = $2 FOR UPDATE OF membership, account")
-                .bind(before.organization_membership_id.as_uuid()).bind(organization_id.as_uuid())
+            lock_user(&mut tx, before.user_id).await?;
+            let target_active: bool = sqlx::query_scalar("SELECT account.lifecycle_state = 'active' AND membership.role = 'member' FROM linex.organization_memberships membership JOIN linex.users account ON account.id = membership.user_id WHERE membership.id = $1 AND membership.organization_id = $2 AND membership.user_id = $3 FOR UPDATE OF membership")
+                .bind(before.organization_membership_id.as_uuid()).bind(organization_id.as_uuid()).bind(before.user_id.as_uuid())
                 .fetch_optional(&mut *tx).await.map_err(|_| unavailable())?.ok_or(TenancyFailure::NotFound)?;
             if !target_active {
                 return Err(TenancyFailure::NotFound);
@@ -811,7 +844,7 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
         })
     }
 
-    fn remove_project_role(
+    pub(crate) fn remove_project_role(
         &self,
         grant: AuthorizationGrant<ManageProjectRoleAssignments>,
         reason: Option<&AdministrativeReason>,
@@ -853,6 +886,191 @@ impl ProjectAuthorizationRepository for PostgresPersistence {
             .await?;
             tx.commit().await.map_err(|_| unavailable())?;
             Ok(())
+        })
+    }
+}
+
+impl ProjectAuthorizationRepository for PostgresPersistence {
+    fn project_authority<'a>(
+        &'a self,
+        authenticated: AuthenticatedUserContext,
+        project_id: ProjectId,
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>> {
+        PostgresPersistence::project_authority(self, authenticated, project_id, factory)
+    }
+
+    fn recheck_project_authority<'a>(
+        &'a self,
+        authenticated: AuthenticatedUserContext,
+        project_id: ProjectId,
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>> {
+        PostgresPersistence::recheck_project_authority(self, authenticated, project_id, factory)
+    }
+}
+
+impl PlatformProjectAuthorizationRepository for PostgresPersistence {
+    fn admin_project_authority<'a>(
+        &'a self,
+        admin: linex_application::PlatformAdminContext,
+        project_id: ProjectId,
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
+        PostgresPersistence::admin_project_authority(self, admin, project_id, factory)
+    }
+
+    fn recheck_admin_project_authority<'a>(
+        &'a self,
+        admin: linex_application::PlatformAdminContext,
+        project_id: ProjectId,
+        factory: &'a ProjectAuthorityFactsFactory,
+    ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
+        PostgresPersistence::recheck_admin_project_authority(self, admin, project_id, factory)
+    }
+}
+
+impl ProjectRoleRepository for PostgresPersistence {
+    fn list_project_roles(
+        &self,
+        grant: AuthorizationGrant<ListProjectRoleAssignments>,
+        after: Option<ProjectRolePagePosition>,
+        limit: u16,
+    ) -> BoxFuture<'_, Result<Page<ProjectRoleAssignmentRecord>, TenancyFailure>> {
+        PostgresPersistence::list_project_roles(self, grant, None, after, limit)
+    }
+
+    fn add_project_role(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        command: AddProjectRoleCommand,
+    ) -> BoxFuture<'_, Result<ProjectRoleCreation, TenancyFailure>> {
+        PostgresPersistence::add_project_role(self, grant, None, command)
+    }
+
+    fn change_project_role(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        assignment_id: ProjectRoleAssignmentId,
+        expected: Revision,
+        role: ProjectRole,
+    ) -> BoxFuture<'_, Result<ProjectRoleAssignmentRecord, TenancyFailure>> {
+        PostgresPersistence::change_project_role(self, grant, None, assignment_id, expected, role)
+    }
+
+    fn remove_project_role(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        assignment_id: ProjectRoleAssignmentId,
+        expected: Revision,
+    ) -> BoxFuture<'_, Result<(), TenancyFailure>> {
+        PostgresPersistence::remove_project_role(self, grant, None, assignment_id, expected)
+    }
+}
+
+impl PlatformProjectRoleRepository for PostgresPersistence {
+    fn list_project_roles_as_admin(
+        &self,
+        grant: AuthorizationGrant<ListProjectRoleAssignments>,
+        reason: &AdministrativeReason,
+        after: Option<ProjectRolePagePosition>,
+        limit: u16,
+    ) -> BoxFuture<'_, Result<Page<ProjectRoleAssignmentRecord>, TenancyFailure>> {
+        PostgresPersistence::list_project_roles(self, grant, Some(reason), after, limit)
+    }
+
+    fn add_project_role_as_admin(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        reason: &AdministrativeReason,
+        command: AddProjectRoleCommand,
+    ) -> BoxFuture<'_, Result<ProjectRoleCreation, TenancyFailure>> {
+        PostgresPersistence::add_project_role(self, grant, Some(reason), command)
+    }
+
+    fn change_project_role_as_admin(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        reason: &AdministrativeReason,
+        assignment_id: ProjectRoleAssignmentId,
+        expected: Revision,
+        role: ProjectRole,
+    ) -> BoxFuture<'_, Result<ProjectRoleAssignmentRecord, TenancyFailure>> {
+        PostgresPersistence::change_project_role(
+            self,
+            grant,
+            Some(reason),
+            assignment_id,
+            expected,
+            role,
+        )
+    }
+
+    fn remove_project_role_as_admin(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        reason: &AdministrativeReason,
+        assignment_id: ProjectRoleAssignmentId,
+        expected: Revision,
+    ) -> BoxFuture<'_, Result<(), TenancyFailure>> {
+        PostgresPersistence::remove_project_role(self, grant, Some(reason), assignment_id, expected)
+    }
+}
+
+impl ProjectProjectionRepository for PostgresPersistence {
+    fn viewer_project(
+        &self,
+        grant: AuthorizationGrant<ViewProjectOperationalStatus>,
+    ) -> BoxFuture<'_, Result<ViewerProjectProjection, TenancyFailure>> {
+        Box::pin(async move {
+            let project_id = grant
+                .scope()
+                .project_id()
+                .ok_or(TenancyFailure::Forbidden)?;
+            let mut tx = begin_for_grant(&self.pool, grant).await?;
+            let row = sqlx::query("SELECT id, created_at FROM linex.projects WHERE id = $1")
+                .bind(project_id.as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| unavailable())?
+                .ok_or(TenancyFailure::NotFound)?;
+            let projection = ViewerProjectProjection {
+                project_id: ProjectId::from_uuid(
+                    row.try_get("id").map_err(|_| TenancyFailure::Internal)?,
+                )
+                .map_err(|_| TenancyFailure::Internal)?,
+                created_at: timestamp(&row, "created_at")?,
+            };
+            tx.commit().await.map_err(|_| unavailable())?;
+            Ok(projection)
+        })
+    }
+
+    fn developer_project(
+        &self,
+        grant: AuthorizationGrant<ViewProjectSourceContent>,
+    ) -> BoxFuture<'_, Result<DeveloperProjectProjection, TenancyFailure>> {
+        Box::pin(async move {
+            let project_id = grant
+                .scope()
+                .project_id()
+                .ok_or(TenancyFailure::Forbidden)?;
+            let mut tx = begin_for_grant(&self.pool, grant).await?;
+            let row = sqlx::query("SELECT id, created_at FROM linex.projects WHERE id = $1")
+                .bind(project_id.as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| unavailable())?
+                .ok_or(TenancyFailure::NotFound)?;
+            let projection = DeveloperProjectProjection {
+                project_id: ProjectId::from_uuid(
+                    row.try_get("id").map_err(|_| TenancyFailure::Internal)?,
+                )
+                .map_err(|_| TenancyFailure::Internal)?,
+                created_at: timestamp(&row, "created_at")?,
+            };
+            tx.commit().await.map_err(|_| unavailable())?;
+            Ok(projection)
         })
     }
 }

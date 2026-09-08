@@ -9,7 +9,10 @@ use linex_application::{
 use linex_domain::{CorrelationId, OAuthAttemptId, UtcTimestamp};
 use sqlx::Row;
 
-use crate::PostgresPersistence;
+use crate::{
+    PostgresPersistence,
+    context::{IdentityOperation, begin_identity},
+};
 
 fn unavailable() -> AuthFailure {
     AuthFailure::PersistenceUnavailable
@@ -93,13 +96,16 @@ impl OAuthAttemptStore for PostgresPersistence {
     ) -> BoxFuture<'_, Result<UtcTimestamp, AuthFailure>> {
         Box::pin(async move {
             let verifier = attempt.pkce_verifier.expose_text()?;
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::OauthProtocol)
+                .await
+                .map_err(|_| unavailable())?;
             sqlx::query(
                 "DELETE FROM linex.oauth_authorization_attempts WHERE id IN (\
                     SELECT id FROM linex.oauth_authorization_attempts \
                     WHERE expires_at <= transaction_timestamp() LIMIT 1000\
                  )",
             )
-            .execute(&self.pool)
+            .execute(&mut *transaction)
             .await
             .map_err(|_| unavailable())?;
             let expires_at: time::OffsetDateTime = sqlx::query_scalar(
@@ -113,9 +119,10 @@ impl OAuthAttemptStore for PostgresPersistence {
             .bind(attempt.state_hash.as_slice())
             .bind(attempt.browser_binding_hash.as_slice())
             .bind(verifier)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *transaction)
             .await
             .map_err(|_| unavailable())?;
+            transaction.commit().await.map_err(|_| unavailable())?;
             UtcTimestamp::from_offset_datetime(expires_at).map_err(|_| AuthFailure::Internal)
         })
     }
@@ -126,6 +133,9 @@ impl OAuthAttemptStore for PostgresPersistence {
         browser_binding_hash: [u8; 32],
     ) -> BoxFuture<'_, Result<OAuthAttemptClaim, AuthFailure>> {
         Box::pin(async move {
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::OauthProtocol)
+                .await
+                .map_err(|_| unavailable())?;
             let row = sqlx::query(
                 "WITH candidate AS (\
                     SELECT id, pkce_verifier FROM linex.oauth_authorization_attempts \
@@ -142,7 +152,7 @@ impl OAuthAttemptStore for PostgresPersistence {
             )
             .bind(state_hash.as_slice())
             .bind(browser_binding_hash.as_slice())
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *transaction)
             .await
             .map_err(|_| unavailable())?
             .ok_or(AuthFailure::InvalidFlow)?;
@@ -152,10 +162,12 @@ impl OAuthAttemptStore for PostgresPersistence {
             let verifier: String = row
                 .try_get("pkce_verifier")
                 .map_err(|_| AuthFailure::Internal)?;
-            Ok(OAuthAttemptClaim {
+            let claim = OAuthAttemptClaim {
                 id,
                 pkce_verifier: ProtocolSecret::new(verifier.into_bytes()),
-            })
+            };
+            transaction.commit().await.map_err(|_| unavailable())?;
+            Ok(claim)
         })
     }
 }
@@ -168,13 +180,16 @@ impl OAuthCompletionStore for PostgresPersistence {
         request_id: CorrelationId,
     ) -> BoxFuture<'_, Result<(), AuthFailure>> {
         Box::pin(async move {
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::OauthProtocol)
+                .await
+                .map_err(|_| unavailable())?;
             sqlx::query(
                 "DELETE FROM linex.oauth_completion_results WHERE completion_hash IN (\
                     SELECT completion_hash FROM linex.oauth_completion_results \
                     WHERE expires_at <= transaction_timestamp() LIMIT 1000\
                  )",
             )
-            .execute(&self.pool)
+            .execute(&mut *transaction)
             .await
             .map_err(|_| unavailable())?;
             sqlx::query(
@@ -187,9 +202,10 @@ impl OAuthCompletionStore for PostgresPersistence {
             .bind(outcome_text(outcome))
             .bind(request_id.as_uuid())
             .bind(retry_after_value(outcome))
-            .execute(&self.pool)
+            .execute(&mut *transaction)
             .await
             .map_err(|_| unavailable())?;
+            transaction.commit().await.map_err(|_| unavailable())?;
             Ok(())
         })
     }
@@ -199,6 +215,9 @@ impl OAuthCompletionStore for PostgresPersistence {
         verifier_hash: [u8; 32],
     ) -> BoxFuture<'_, Result<OAuthCompletion, AuthFailure>> {
         Box::pin(async move {
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::OauthProtocol)
+                .await
+                .map_err(|_| unavailable())?;
             let row = sqlx::query(
                 "UPDATE linex.oauth_completion_results \
                  SET consumed_at = transaction_timestamp() \
@@ -207,7 +226,7 @@ impl OAuthCompletionStore for PostgresPersistence {
                  RETURNING outcome, request_id, retry_after_seconds",
             )
             .bind(verifier_hash.as_slice())
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *transaction)
             .await
             .map_err(|_| unavailable())?
             .ok_or(AuthFailure::InvalidFlow)?;
@@ -221,10 +240,12 @@ impl OAuthCompletionStore for PostgresPersistence {
                     .map_err(|_| AuthFailure::Internal)?,
             )
             .map_err(|_| AuthFailure::Internal)?;
-            Ok(OAuthCompletion {
+            let completion = OAuthCompletion {
                 outcome,
                 request_id,
-            })
+            };
+            transaction.commit().await.map_err(|_| unavailable())?;
+            Ok(completion)
         })
     }
 }
@@ -239,7 +260,9 @@ impl OAuthCallbackFinalizer for PostgresPersistence {
         finalization: OAuthLoginFinalization,
     ) -> BoxFuture<'_, Result<SessionRecord, AuthFailure>> {
         Box::pin(async move {
-            let mut transaction = self.pool.begin().await.map_err(|_| unavailable())?;
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::OauthProtocol)
+                .await
+                .map_err(|_| unavailable())?;
             let user_exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
                 .bind(finalization.user_id.as_uuid())
                 .fetch_one(&mut *transaction)
@@ -376,7 +399,9 @@ impl OAuthCallbackFinalizer for PostgresPersistence {
             if finalization.outcome == OAuthCompletionOutcome::Authenticated {
                 return Err(AuthFailure::Internal);
             }
-            let mut transaction = self.pool.begin().await.map_err(|_| unavailable())?;
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::OauthProtocol)
+                .await
+                .map_err(|_| unavailable())?;
             let affected = sqlx::query(
                 "UPDATE linex.oauth_authorization_attempts \
                  SET status = 'failed', completed_at = transaction_timestamp(), failure_code = $2 \

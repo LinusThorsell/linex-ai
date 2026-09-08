@@ -8,7 +8,10 @@ use linex_application::{
 use linex_domain::{SessionId, UserId, UtcTimestamp};
 use sqlx::{Postgres, Row, Transaction};
 
-use crate::PostgresPersistence;
+use crate::{
+    PostgresPersistence,
+    context::{IdentityOperation, begin_identity},
+};
 
 const MAX_REPLACEMENT_CHAIN: usize = 32;
 
@@ -152,7 +155,9 @@ pub(crate) async fn revoke_current_in_transaction(
 impl SessionIssuer for PostgresPersistence {
     fn issue(&self, issue: SessionIssue) -> BoxFuture<'_, Result<SessionRecord, SessionFailure>> {
         Box::pin(async move {
-            let mut transaction = self.pool.begin().await.map_err(|_| unavailable())?;
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::SessionProtocol)
+                .await
+                .map_err(|_| unavailable())?;
             require_active_user(&mut transaction, issue.user_id).await?;
             sqlx::query_scalar::<_, i32>("SELECT linex.purge_expired_sessions(1000)")
                 .fetch_one(&mut *transaction)
@@ -198,7 +203,9 @@ impl SessionAuthenticator for PostgresPersistence {
         verifier_hash: linex_application::SessionVerifierHash,
     ) -> BoxFuture<'_, Result<AuthenticatedSession, SessionFailure>> {
         Box::pin(async move {
-            let mut transaction = self.pool.begin().await.map_err(|_| unavailable())?;
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::SessionProtocol)
+                .await
+                .map_err(|_| unavailable())?;
             let user_id = sqlx::query_scalar::<_, uuid::Uuid>(
                 "SELECT user_id FROM linex.sessions WHERE verifier_hash = $1",
             )
@@ -297,7 +304,9 @@ impl SessionAuthenticator for PostgresPersistence {
 impl CurrentSessionInvalidator for PostgresPersistence {
     fn revoke_current(&self, session_id: SessionId) -> BoxFuture<'_, Result<(), SessionFailure>> {
         Box::pin(async move {
-            let mut transaction = self.pool.begin().await.map_err(|_| unavailable())?;
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::SessionProtocol)
+                .await
+                .map_err(|_| unavailable())?;
             revoke_current_in_transaction(&mut transaction, session_id).await?;
             transaction.commit().await.map_err(|_| unavailable())?;
             Ok(())
@@ -308,7 +317,9 @@ impl CurrentSessionInvalidator for PostgresPersistence {
 impl UserSessionInvalidator for PostgresPersistence {
     fn revoke_all_for_user(&self, user_id: UserId) -> BoxFuture<'_, Result<u64, SessionFailure>> {
         Box::pin(async move {
-            let mut transaction = self.pool.begin().await.map_err(|_| unavailable())?;
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::SessionProtocol)
+                .await
+                .map_err(|_| unavailable())?;
             let count = revoke_all_for_user_in_transaction(
                 &mut transaction,
                 user_id,
@@ -327,7 +338,9 @@ impl SessionRotator for PostgresPersistence {
         rotation: SessionRotation,
     ) -> BoxFuture<'_, Result<SessionRecord, SessionFailure>> {
         Box::pin(async move {
-            let mut transaction = self.pool.begin().await.map_err(|_| unavailable())?;
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::SessionProtocol)
+                .await
+                .map_err(|_| unavailable())?;
             let user_id = sqlx::query_scalar::<_, uuid::Uuid>(
                 "SELECT user_id FROM linex.sessions WHERE id = $1",
             )

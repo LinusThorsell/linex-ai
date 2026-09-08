@@ -2,7 +2,10 @@
 
 use linex_application::{AuthFailure, BoxFuture, PreAuthRateLimiter, RetryAfterSeconds};
 
-use crate::PostgresPersistence;
+use crate::{
+    PostgresPersistence,
+    context::{IdentityOperation, begin_identity},
+};
 
 impl PreAuthRateLimiter for PostgresPersistence {
     fn check(&self, client_ip: &str, kind: &'static str) -> BoxFuture<'_, Result<(), AuthFailure>> {
@@ -13,13 +16,16 @@ impl PreAuthRateLimiter for PostgresPersistence {
                 "callback" => 30_i32,
                 _ => return Err(AuthFailure::Internal),
             };
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::RateLimit)
+                .await
+                .map_err(|_| AuthFailure::PersistenceUnavailable)?;
             sqlx::query(
                 "DELETE FROM linex.oauth_rate_limit_buckets WHERE ctid IN (\
                     SELECT ctid FROM linex.oauth_rate_limit_buckets \
                     WHERE expires_at <= transaction_timestamp() LIMIT 1000\
                  )",
             )
-            .execute(&self.pool)
+            .execute(&mut *transaction)
             .await
             .map_err(|_| AuthFailure::PersistenceUnavailable)?;
             let (count, retry_after): (i32, i32) = sqlx::query_as(
@@ -36,15 +42,23 @@ impl PreAuthRateLimiter for PostgresPersistence {
             )
             .bind(client_ip)
             .bind(kind)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *transaction)
             .await
             .map_err(|_| AuthFailure::PersistenceUnavailable)?;
             if count > limit {
+                transaction
+                    .commit()
+                    .await
+                    .map_err(|_| AuthFailure::PersistenceUnavailable)?;
                 let retry_after = u32::try_from(retry_after).map_err(|_| AuthFailure::Internal)?;
                 return Err(AuthFailure::RateLimited(RetryAfterSeconds::new(
                     retry_after,
                 )?));
             }
+            transaction
+                .commit()
+                .await
+                .map_err(|_| AuthFailure::PersistenceUnavailable)?;
             Ok(())
         })
     }

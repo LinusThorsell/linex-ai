@@ -1,5 +1,8 @@
 //! Independent PostgreSQL server, identity, schema, privilege, and history checks.
 
+use std::fmt::Write as _;
+
+use sha2::{Digest, Sha384};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction, migrate::Migrator};
 
 use crate::{
@@ -9,6 +12,134 @@ use crate::{
 
 const MIN_POSTGRES_VERSION_NUM: i32 = 180_006;
 const MAX_POSTGRES_VERSION_NUM_EXCLUSIVE: i32 = 190_000;
+
+/// SHA-384 over each policy's complete canonical `USING` and `WITH CHECK`
+/// expressions as rendered by supported PostgreSQL 18 under the verified
+/// runtime search path. Absence and expression byte lengths are domain-separated
+/// before hashing. Names, commands, roles, and permissiveness are checked
+/// independently below.
+const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
+    (
+        "audit_events",
+        "audit_events_insert_policy",
+        "b972bb429a84e1e691971a11d20be673bcc6b08cba8badee2014d2786c02c6977101ff17afdc3fd96465e42f8a761ff2",
+    ),
+    (
+        "github_identities",
+        "github_identities_insert_policy",
+        "f15e192e1212a822e61ca78d974bc95ad555331b78ba5f43723203087c325442309720fcd6c41bd35daac605511e4020",
+    ),
+    (
+        "github_identities",
+        "github_identities_owner_maintenance_policy",
+        "3d929ec099b24e3c78cad02a41f3d221a56993506bb741250b8b0e15b97f461a07478949ccf25e412f6bc0806220df74",
+    ),
+    (
+        "github_identities",
+        "github_identities_select_policy",
+        "fc5dcfb3dc832350b4156d7f61615dc2d780527262aa2c0ab060a2076089faa0e8403863146d0a398cace21727bedf89",
+    ),
+    (
+        "github_identities",
+        "github_identities_update_policy",
+        "ee265a867d9dca14499f7b5db0e50e72b0e49e0e37b75fe8db0a40e2df7d50401341afaaab949c8b00f149f858e64ce2",
+    ),
+    (
+        "github_verified_emails",
+        "github_verified_emails_delete_policy",
+        "760a711aec4e0ef63950ff7a6ea7971fd38c431c50bfad4390990772315a4999e5af4b1c460814b7901cabfd9f4ecaee",
+    ),
+    (
+        "github_verified_emails",
+        "github_verified_emails_insert_policy",
+        "f15e192e1212a822e61ca78d974bc95ad555331b78ba5f43723203087c325442309720fcd6c41bd35daac605511e4020",
+    ),
+    (
+        "github_verified_emails",
+        "github_verified_emails_owner_maintenance_policy",
+        "51940b322a57cb0772425c097bc1627da89cf3c8c06f3628390c5435ff852e5156c522b75292528012afdb208f405d70",
+    ),
+    (
+        "github_verified_emails",
+        "github_verified_emails_select_policy",
+        "a65cc3d67d8d3dcea033179d84ad88c588e1c2af03910e2cf159392f5174696de5797dfad35701023b187c30993bbe9f",
+    ),
+    (
+        "oauth_authorization_attempts",
+        "oauth_authorization_attempts_context_policy",
+        "01f3e2b6429f42610eb0a6dbb59f3bc8efadcd1331de0d0018b25ee478d859d72d62e55fffe64c4a859e6a60b084d820",
+    ),
+    (
+        "oauth_completion_results",
+        "oauth_completion_results_context_policy",
+        "01f3e2b6429f42610eb0a6dbb59f3bc8efadcd1331de0d0018b25ee478d859d72d62e55fffe64c4a859e6a60b084d820",
+    ),
+    (
+        "oauth_rate_limit_buckets",
+        "oauth_rate_limit_buckets_context_policy",
+        "8141e1d9026e40392dc562b3bbf363a546e6e1515ed8ee5e581b185ef0b25f3334cf3da9f82a2b40a52d31bfe95efb54",
+    ),
+    (
+        "organization_idempotency_records",
+        "organization_idempotency_context_policy",
+        "652ac47c6e2a35648787dd2a0c53ed27d514270e1e821ae461914a683b307ed2ce2b343896e073645acc26a36e13bf7b",
+    ),
+    (
+        "organization_memberships",
+        "organization_memberships_context_policy",
+        "b6dbcfce063e523db7577a332c280df20081891fd4d98cb3437f404f52bc24a8d2b85fc8744469a7ef0e688ac5083026",
+    ),
+    (
+        "organizations",
+        "organizations_context_policy",
+        "dd79c9ee2b940bc50c7ad2b4ddc871a48e05a1f46c8cf6643f6eb4becd6f15caa24d9492b1710090e238c41c5dd023df",
+    ),
+    (
+        "platform_idempotency_records",
+        "platform_idempotency_context_policy",
+        "5b0e4e432d0010150d9a187d3dc870c1784bb5edd7bb81436fb0aae3b10c896d08f0b6d69c670b0456daa48592ed8c2d",
+    ),
+    (
+        "project_role_assignments",
+        "project_role_assignments_context_policy",
+        "89e84c0480086b54f6a52e1718aa29b1b1b0621bf65c73dce237c23a7c06a30b4fbf489686b078296838f38c5860af51",
+    ),
+    (
+        "projects",
+        "projects_context_policy",
+        "53165fceb24c1d9423dafa2901447c48af21843fce2483fbb83cb797c4bf953bd7ee6d427db06ce158ab102d2d729a49",
+    ),
+    (
+        "sessions",
+        "sessions_context_policy",
+        "4b6433325bb09c1ad00a1cd21ed9af0547657cf7e7bc43e811e8acd3511e6e34e1ccdebb18141078e46351a9522602be",
+    ),
+    (
+        "sessions",
+        "sessions_owner_maintenance_policy",
+        "27bf2ae093da5c8ca9e5db28cfeef1b0a7b9fd87e3b52fc399b70b65712c467d25476617ea7b41a57732369fa42b55f9",
+    ),
+    (
+        "users",
+        "users_identity_insert_policy",
+        "f15e192e1212a822e61ca78d974bc95ad555331b78ba5f43723203087c325442309720fcd6c41bd35daac605511e4020",
+    ),
+    (
+        "users",
+        "users_owner_maintenance_policy",
+        "257c8766848ea7f6a8145963aa4b42e443f846f06a032b0b5c0fe667c8bad0052a29c6585b6e2e2c11113f69cc522054",
+    ),
+    (
+        "users",
+        "users_platform_update_policy",
+        "fdc848026df78e4d8936988e5b6da2368f29f7bc6cfa8f179b594b0f7316e4c73f87baa7096fe3f112f8b8f7f989aa09",
+    ),
+    (
+        "users",
+        "users_select_policy",
+        "bbfc366f3793509ec53c893f6c420e9929fc522f6b15a06d3dcdfbaab79d5a3519e9695d78bf3d7e214b1dfe703c584e",
+    ),
+];
 
 pub(crate) struct VerifiedIdentity {
     pub(crate) role: String,
@@ -353,6 +484,12 @@ async fn verify_effective_privileges(
          AND pg_catalog.has_function_privilege(current_user, 'linex.lock_session_user(uuid)', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.context_user_id()', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.current_user_is_member(uuid)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.context_bootstrap_operation()', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.current_user_is_owner(uuid)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.current_user_has_project_access(uuid,uuid)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.context_user_is_active()', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.context_can_access_user(uuid)', 'EXECUTE') \
+         AND pg_catalog.has_function_privilege(current_user, 'linex.eligible_user_by_verified_email(text)', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.purge_expired_platform_idempotency(integer)', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.purge_expired_organization_idempotency(integer)', 'EXECUTE') \
          AND pg_catalog.has_function_privilege(current_user, 'linex.delete_expired_platform_idempotency(uuid,bytea)', 'EXECUTE') \
@@ -441,7 +578,7 @@ async fn verify_acl_contract(
              WHERE namespace.nspname = 'linex' AND attribute.attnum > 0 \
                  AND NOT attribute.attisdropped AND attribute.attacl IS NOT NULL \
                  AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 13 \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 19 \
                  AND bool_and(acl.grantee = proc.proowner \
                      OR (acl.grantee = capability.oid \
                          AND acl.privilege_type = 'EXECUTE' AND NOT acl.is_grantable)) \
@@ -483,7 +620,7 @@ async fn verify_acl_contract(
 
 #[allow(
     clippy::too_many_lines,
-    reason = "one aggregate catalog query verifies the inseparable schema-7 structural contract"
+    reason = "one aggregate catalog query verifies the inseparable schema-8 structural contract"
 )]
 async fn verify_structure(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let structure: bool = sqlx::query_scalar(
@@ -574,7 +711,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
              JOIN pg_catalog.pg_class class ON class.oid = cst.conrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND NOT cst.convalidated) \
-         AND (SELECT count(*) = 15 \
+         AND (SELECT count(*) = 21 \
                  AND count(*) FILTER (WHERE proc.proname IN (\
                         'purge_expired_sessions', 'lock_session_user', \
                         'purge_expired_platform_idempotency', \
@@ -585,20 +722,19 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                         'enforce_assignable_project_membership', \
                         'enforce_owner_has_no_project_assignments') \
                      AND proc.prosecdef AND proc.provolatile = 'v') = 9 \
-                 AND count(*) FILTER (WHERE proc.proname IN (\
-                        'current_user_is_member') \
+                 AND count(*) FILTER (WHERE proc.proname = 'context_user_is_active' \
                      AND proc.prosecdef AND proc.provolatile = 's') = 1 \
                  AND count(*) FILTER (WHERE proc.proname NOT IN (\
                         'purge_expired_sessions', 'lock_session_user', \
-                        'current_user_is_member', \
                         'purge_expired_platform_idempotency', \
                         'purge_expired_organization_idempotency', \
                         'delete_expired_platform_idempotency', \
                         'delete_expired_organization_idempotency', \
                         'delete_expired_project_role_idempotency', \
                         'enforce_assignable_project_membership', \
-                        'enforce_owner_has_no_project_assignments') \
-                     AND NOT proc.prosecdef) = 5 \
+                        'enforce_owner_has_no_project_assignments', \
+                        'context_user_is_active') \
+                     AND NOT proc.prosecdef) = 11 \
                  AND bool_and(NOT proc.proleakproof \
                      AND proc.proconfig = ARRAY['search_path=pg_catalog']::text[]) \
              FROM pg_catalog.pg_proc proc \
@@ -619,59 +755,62 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
 async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let rls: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 7 AND bool_and(class.relrowsecurity AND class.relforcerowsecurity) \
+         (SELECT count(*) = 14 AND bool_and(class.relrowsecurity AND class.relforcerowsecurity) \
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND class.relname IN ( \
-                 'organizations', 'organization_memberships', 'audit_events', \
+                 'users', 'organizations', 'github_identities', 'github_verified_emails', \
+                 'oauth_authorization_attempts', 'oauth_completion_results', 'sessions', \
+                 'oauth_rate_limit_buckets', 'organization_memberships', 'audit_events', \
                  'platform_idempotency_records', 'organization_idempotency_records', \
                  'projects', 'project_role_assignments')) \
-         AND (SELECT count(*) = 7 AND bool_and( \
-                 policy.polpermissive \
-                 AND CASE policy.polname \
-                     WHEN 'organizations_context_policy' THEN policy.polcmd = '*' \
-                         AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) LIKE '%lifecycle_state%' \
-                         AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) LIKE '%current_user_is_member%' \
-                         AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) LIKE '%lifecycle_state%' \
-                         AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) LIKE '%context_mode%' \
-                     WHEN 'organization_memberships_context_policy' THEN policy.polcmd = '*' \
-                         AND policy.polroles = ARRAY[0::oid] \
-                         AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) LIKE '%user_id%' \
-                         AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) LIKE '%organization_id%' \
-                         AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) LIKE '%organization_id%' \
-                     WHEN 'audit_events_insert_policy' THEN policy.polcmd = 'a' \
-                         AND policy.polqual IS NULL AND policy.polwithcheck IS NOT NULL \
-                     WHEN 'platform_idempotency_context_policy' THEN policy.polcmd = '*' \
-                        AND policy.polroles = ARRAY[0::oid] \
-                        AND policy.polqual IS NOT NULL AND policy.polwithcheck IS NOT NULL \
-                     WHEN 'organization_idempotency_context_policy' THEN policy.polcmd = '*' \
-                        AND policy.polroles = ARRAY[0::oid] \
-                        AND policy.polqual IS NOT NULL AND policy.polwithcheck IS NOT NULL \
-                     WHEN 'projects_context_policy' THEN policy.polcmd = 'r' \
-                        AND policy.polroles = ARRAY[(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'linex_runtime')] \
-                        AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) LIKE '%organization_id%' \
-                        AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) LIKE '%context_mode%' \
-                        AND policy.polwithcheck IS NULL \
-                     WHEN 'project_role_assignments_context_policy' THEN policy.polcmd = '*' \
-                        AND policy.polroles = ARRAY[(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'linex_runtime')] \
-                        AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) LIKE '%organization_membership_id%' \
-                        AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) LIKE '%organization_id%' \
-                     ELSE false END \
-                 AND (policy.polname IN ('organization_memberships_context_policy', \
-                         'platform_idempotency_context_policy', \
-                         'organization_idempotency_context_policy') \
-                     OR policy.polroles = ARRAY[(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'linex_runtime')])) \
-             FROM pg_catalog.pg_policy policy \
+         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class class \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+             WHERE namespace.nspname = 'linex' AND class.relkind = 'r' \
+               AND class.relname <> '_sqlx_migrations' \
+               AND (NOT class.relrowsecurity OR NOT class.relforcerowsecurity)) \
+         AND (SELECT count(*) = 24 FROM pg_catalog.pg_policy policy \
              JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class global_class \
-             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = global_class.relnamespace \
-             WHERE namespace.nspname = 'linex' \
-               AND global_class.relname IN ('users', 'github_identities', \
-                   'github_verified_emails', 'oauth_authorization_attempts', \
-                   'oauth_completion_results', 'sessions', 'oauth_rate_limit_buckets') \
-               AND (global_class.relrowsecurity OR global_class.relforcerowsecurity))",
+         AND (SELECT count(*) = 24 AND bool_and( \
+                 policy.polpermissive \
+                 AND ((expected.runtime_only \
+                       AND policy.polroles = ARRAY[(SELECT oid FROM pg_catalog.pg_roles \
+                           WHERE rolname = 'linex_runtime')]) \
+                      OR (NOT expected.runtime_only AND policy.polroles = ARRAY[0::oid])) \
+                 AND policy.polcmd = expected.command) \
+             FROM pg_catalog.pg_policy policy \
+             JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
+             JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+             JOIN (VALUES \
+                 ('users', 'users_select_policy', 'r'::\"char\", true), \
+                 ('users', 'users_identity_insert_policy', 'a'::\"char\", true), \
+                 ('users', 'users_platform_update_policy', 'w'::\"char\", true), \
+                 ('users', 'users_owner_maintenance_policy', '*'::\"char\", false), \
+                 ('organizations', 'organizations_context_policy', '*'::\"char\", false), \
+                 ('github_identities', 'github_identities_select_policy', 'r'::\"char\", false), \
+                 ('github_identities', 'github_identities_insert_policy', 'a'::\"char\", false), \
+                 ('github_identities', 'github_identities_update_policy', 'w'::\"char\", false), \
+                 ('github_identities', 'github_identities_owner_maintenance_policy', 'r'::\"char\", false), \
+                 ('github_verified_emails', 'github_verified_emails_select_policy', 'r'::\"char\", false), \
+                 ('github_verified_emails', 'github_verified_emails_insert_policy', 'a'::\"char\", false), \
+                 ('github_verified_emails', 'github_verified_emails_delete_policy', 'd'::\"char\", false), \
+                 ('github_verified_emails', 'github_verified_emails_owner_maintenance_policy', 'r'::\"char\", false), \
+                 ('oauth_authorization_attempts', 'oauth_authorization_attempts_context_policy', '*'::\"char\", false), \
+                 ('oauth_completion_results', 'oauth_completion_results_context_policy', '*'::\"char\", false), \
+                 ('sessions', 'sessions_context_policy', '*'::\"char\", false), \
+                 ('sessions', 'sessions_owner_maintenance_policy', '*'::\"char\", false), \
+                 ('oauth_rate_limit_buckets', 'oauth_rate_limit_buckets_context_policy', '*'::\"char\", false), \
+                 ('organization_memberships', 'organization_memberships_context_policy', '*'::\"char\", false), \
+                 ('audit_events', 'audit_events_insert_policy', 'a'::\"char\", true), \
+                 ('platform_idempotency_records', 'platform_idempotency_context_policy', '*'::\"char\", false), \
+                 ('organization_idempotency_records', 'organization_idempotency_context_policy', '*'::\"char\", false), \
+                 ('projects', 'projects_context_policy', 'r'::\"char\", false), \
+                 ('project_role_assignments', 'project_role_assignments_context_policy', '*'::\"char\", false) \
+             ) expected(table_name, policy_name, command, runtime_only) \
+               ON expected.table_name = class.relname AND expected.policy_name = policy.polname \
+             WHERE namespace.nspname = 'linex')",
     )
     .fetch_one(&mut *connection)
     .await
@@ -679,7 +818,76 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
     if !rls {
         return Err(PersistenceError::new(PersistenceErrorKind::InsecureRls));
     }
+    verify_policy_expressions(connection).await?;
     Ok(())
+}
+
+async fn verify_policy_expressions(connection: &mut PgConnection) -> Result<(), PersistenceError> {
+    let policies = sqlx::query_as::<_, (String, String, Option<String>, Option<String>)>(
+        "SELECT class.relname, policy.polname, \
+         pg_catalog.pg_get_expr(policy.polqual, policy.polrelid), \
+         pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) \
+         FROM pg_catalog.pg_policy policy \
+         JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
+         JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+         WHERE namespace.nspname = 'linex' \
+         ORDER BY class.relname, policy.polname",
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRls))?;
+
+    if policies.len() != EXPECTED_POLICY_EXPRESSION_DIGESTS.len() {
+        return Err(PersistenceError::new(PersistenceErrorKind::InsecureRls));
+    }
+
+    for (
+        (table_name, policy_name, using_expression, with_check_expression),
+        (expected_table_name, expected_policy_name, expected_digest),
+    ) in policies
+        .into_iter()
+        .zip(EXPECTED_POLICY_EXPRESSION_DIGESTS.iter().copied())
+    {
+        let actual_digest = policy_expression_digest(
+            using_expression.as_deref(),
+            with_check_expression.as_deref(),
+        )?;
+        if table_name != expected_table_name
+            || policy_name != expected_policy_name
+            || actual_digest != expected_digest
+        {
+            return Err(PersistenceError::new(PersistenceErrorKind::InsecureRls));
+        }
+    }
+
+    Ok(())
+}
+
+fn policy_expression_digest(
+    using_expression: Option<&str>,
+    with_check_expression: Option<&str>,
+) -> Result<String, PersistenceError> {
+    let mut digest = Sha384::new();
+    for expression in [using_expression, with_check_expression] {
+        match expression {
+            None => digest.update([0]),
+            Some(expression) => {
+                let expression_length = u64::try_from(expression.len())
+                    .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRls))?;
+                digest.update([1]);
+                digest.update(expression_length.to_be_bytes());
+                digest.update(expression.as_bytes());
+            }
+        }
+    }
+
+    let digest = digest.finalize();
+    let mut encoded = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        write!(&mut encoded, "{byte:02x}")
+            .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRls))?;
+    }
+    Ok(encoded)
 }
 
 async fn verify_context_functions(connection: &mut PgConnection) -> Result<(), PersistenceError> {
@@ -699,11 +907,23 @@ async fn verify_context_functions(connection: &mut PgConnection) -> Result<(), P
 
     for (values, expected) in [
         (
-            ("user_self", "", ACTOR, "", "", CORRELATION),
+            (
+                "identity_bootstrap",
+                "",
+                "",
+                "",
+                "",
+                CORRELATION,
+                "oauth_protocol",
+            ),
             (true, false, false),
         ),
         (
-            ("tenant", ORGANIZATION_A, ACTOR, "", "", CORRELATION),
+            ("user_self", "", ACTOR, "", "", CORRELATION, ""),
+            (true, false, false),
+        ),
+        (
+            ("tenant", ORGANIZATION_A, ACTOR, "", "", CORRELATION, ""),
             (true, false, false),
         ),
         (
@@ -714,11 +934,12 @@ async fn verify_context_functions(connection: &mut PgConnection) -> Result<(), P
                 "",
                 ACTOR,
                 CORRELATION,
+                "",
             ),
             (true, true, false),
         ),
         (
-            ("platform_global", "", "", "", ACTOR, CORRELATION),
+            ("platform_global", "", "", "", ACTOR, CORRELATION, ""),
             (true, true, true),
         ),
         (
@@ -729,6 +950,7 @@ async fn verify_context_functions(connection: &mut PgConnection) -> Result<(), P
                 "",
                 ACTOR,
                 CORRELATION,
+                "",
             ),
             (false, false, false),
         ),
@@ -747,7 +969,7 @@ async fn verify_context_functions(connection: &mut PgConnection) -> Result<(), P
 
 async fn install_context(
     transaction: &mut Transaction<'_, Postgres>,
-    values: (&str, &str, &str, &str, &str, &str),
+    values: (&str, &str, &str, &str, &str, &str, &str),
 ) -> Result<(), PersistenceError> {
     sqlx::query(
         "SELECT pg_catalog.set_config('linex.context_mode', $1, true), \
@@ -755,7 +977,9 @@ async fn install_context(
          pg_catalog.set_config('linex.user_id', $3, true), \
          pg_catalog.set_config('linex.system_actor', $4, true), \
          pg_catalog.set_config('linex.platform_admin_id', $5, true), \
-         pg_catalog.set_config('linex.correlation_id', $6, true)",
+         pg_catalog.set_config('linex.correlation_id', $6, true), \
+         pg_catalog.set_config('linex.bootstrap_operation', $7, true), \
+         pg_catalog.set_config('linex.eligible_email', '', true)",
     )
     .bind(values.0)
     .bind(values.1)
@@ -763,6 +987,7 @@ async fn install_context(
     .bind(values.3)
     .bind(values.4)
     .bind(values.5)
+    .bind(values.6)
     .execute(&mut **transaction)
     .await
     .map_err(|_| PersistenceError::new(PersistenceErrorKind::InsecureRls))?;
@@ -865,7 +1090,8 @@ mod unit {
                     (4, true, sums[3].clone()),
                     (5, true, sums[4].clone()),
                     (6, true, sums[5].clone()),
-                    (7, true, sums[6].clone())
+                    (7, true, sums[6].clone()),
+                    (8, true, sums[7].clone())
                 ]
             )
             .is_ok()

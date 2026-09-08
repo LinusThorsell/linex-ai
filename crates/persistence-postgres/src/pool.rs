@@ -19,7 +19,9 @@ const INITIALIZE_CONTEXT: &str = "SELECT \
     pg_catalog.set_config('linex.user_id', '', false), \
     pg_catalog.set_config('linex.system_actor', '', false), \
     pg_catalog.set_config('linex.platform_admin_id', '', false), \
-    pg_catalog.set_config('linex.correlation_id', '', false)";
+    pg_catalog.set_config('linex.correlation_id', '', false), \
+    pg_catalog.set_config('linex.bootstrap_operation', '', false), \
+    pg_catalog.set_config('linex.eligible_email', '', false)";
 
 /// Deliberately small runtime pool configuration surface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
