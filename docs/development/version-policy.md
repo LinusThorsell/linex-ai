@@ -2,7 +2,7 @@
 
 Versions are reviewed implementation artifacts rather than timeless product policy. Every active tool, direct dependency, package manager, and container image is fixed in a machine-readable file and checked against `tooling/pins.json`.
 
-## Active M2.5 pins
+## Active M2.5/M2R pins
 
 | Item            | Pin                                                                               | Authoritative file                           | Primary source                                                                                                                                                        |
 | --------------- | --------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

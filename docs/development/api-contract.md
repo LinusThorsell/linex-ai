@@ -2,6 +2,11 @@
 
 ADR-0004 defines the public compatibility and generation policy. M1.3 established `/api/v1` and the operational health endpoints. M2.1 adds GitHub OAuth initiation/completion and a read-only authenticated identity projection. M2.2 adds CSRF-token acquisition and committed current-session logout under ADR-0010. M2.3 adds organization, membership, suspension, and audited platform-administration contracts under ADR-0012. M2.4 adds project-role administration and capability-specific current-authority checks under ADR-0014. M2.5 adds the structurally Viewer-safe project projection under ADR-0015.
 
+ADR-0016/M2R changes the internal persistence implementation only. Existing
+HTTP operations, error codes, cookie/session behavior, authorization outcomes,
+DTOs, and audit meaning are parity constraints, not migration opportunities.
+Any intentional public change still follows ADR-0004 independently.
+
 ## Health endpoints
 
 | Endpoint            | Status | Exact body               | Semantics                                                                                    |

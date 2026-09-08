@@ -12,12 +12,17 @@
 
 - Keep the Rust Manager a modular monolith and the UI an independently deployable SvelteKit service with no database access.
 - Keep domain code independent of transports, persistence, provider SDKs, and provider payload shapes. Access Plane, GitHub, Hetzner, Codex, and S3 only through explicit ports/adapters.
+- Keep business rules, authorization decisions, validation, lifecycle policy, state transitions, idempotency semantics, cleanup policy, and orchestration in Rust domain/application code. PostgreSQL is not an application service layer.
+- Persistence adapters may use explicit parameterized SQL, transactions, row/advisory locks, compare-and-swap writes, bounded cleanup statements, and PostgreSQL-observed time. Production Rust MUST NOT call user-defined PostgreSQL functions or procedures. Do not add stored business routines or business triggers.
+- The only permitted user-defined database routines are explicitly allowlisted, side-effect-free helpers used exclusively inside RLS policies. Prefer `SECURITY INVOKER`; any `SECURITY DEFINER` helper needs documented necessity, a fixed safe search path, least-privilege execution, and adversarial tests. Any broader exception requires an owner-approved superseding ADR.
 - PostgreSQL is authoritative for structured state, queues, leases, sessions, revisions, events, and outboxes; object storage is authoritative for blobs. Correctness must not rely on process memory, local replica files, sticky sessions, or `LISTEN/NOTIFY`.
 - Every tenant operation must carry an explicit organization context and enforce both server-side RBAC and database RLS. Cross-tenant administration uses a separate, audited platform-admin path.
 - Treat repositories, provider content, dependencies, applications under test, and all agent output as untrusted. Keep the trusted Supervisor/control plane small, and never expose platform or cross-tenant credentials to the agent boundary.
 - Authoritative transitions and provider effects must be deterministic, transactional where specified, idempotent, fenced, and independently verified. Never promote an AI claim directly into authoritative state.
-- Preserve immutable history and user work. Corrections append records and retries create executions. Treat migrations belonging to completed or deployed milestones as immutable. The current unreleased milestone migration may be amended until milestone acceptance, provided clean-install and upgrade verification both pass. Afterwards, corrections require a new forward migration. State which case applies when handing off SQL changes.
+- Preserve immutable history and user work. Corrections append records and retries create executions. Treat migrations belonging to completed or deployed milestones as immutable. ADR-0016 authorizes one exception during M2R: because no database has been deployed and all existing data is disposable, migrations 1–8 may be rewritten as one coherent unreleased baseline while retaining their version structure. This rewrite requires a documented local reset and clean-install verification; compatibility with the abandoned checksums/schema is intentionally unsupported. Freeze the rewritten files when M2R is accepted; all later corrections require new forward migrations. State which case applies when handing off SQL changes.
 - Treat accepted ADRs as binding technical constraints beneath `spec.md`. In particular, execution persistence follows `docs/adr/0001-execution-persistence.md`, and worker authorization follows `docs/adr/0002-worker-identity-and-execution-capabilities.md`.
+- Treat M2R as a hard development gate. Do not begin or merge Milestone 3 or later implementation until every M2R package and its parity/isolation checks pass. M2.6 is intentionally skipped; follow the redistributed ownership in `docs/implementation-plan.md`.
+- Existing M2.5 routine calls, non-RLS routines, and business triggers are known temporary migration debt. Until M2R removes them, change them only to characterize or replace them; never add a new caller, behavior, or dependency on them.
 
 ## Working rules
 
@@ -43,6 +48,7 @@
 - Always run the narrowest affected tests, `make fmt`, `make lint`, and `git diff --check` before handing off.
 - For Rust behavior changes, run `make test-unit`.
 - For SQL, grants, constraints, or RLS changes, run `make test-integration`, including clean and upgrade migrations, runtime-role RLS behavior, constraints, and relevant query plans. Also run `make compose-smoke` when migration or startup compatibility is affected.
+- For database-boundary changes, also prove that production Rust contains no calls to user-defined PostgreSQL routines, the schema contains no business trigger/routine, and every remaining RLS-only helper exactly matches the ADR-0016 allowlist and safety attributes.
 - For Svelte critical paths, run the required Svelte autofixer for every changed component and `make test-e2e`; retain automated accessibility and keyboard coverage.
 - For OpenAPI or generated-client inputs, run `make generate`, review the generated changes, and then run `make generate-check`.
 - For dependency, workflow, image, or supply-chain changes, run the corresponding `make check-versions`, `make check-license`, `make check-targets`, `make check-secrets`, and `make compose-smoke-failure` checks as applicable.

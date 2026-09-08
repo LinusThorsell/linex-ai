@@ -233,7 +233,9 @@ Examples:
 - Do not trust “evidence exists”; validate allowed paths, file type, symlink status, count, and byte limits.
 - Do not infer user authorization from comment text; resolve the provider actor to a Linex identity and role.
 
-State changes MUST occur through explicit transition functions. Unexpected transitions or invariant violations fail closed, stop further side effects, create a diagnostic reference, and mark the task `failed` with the `linex:failed` Plane label when possible. Do not let an AI invent a recovery transition.
+State changes MUST occur through explicit Rust domain/application transitions. Unexpected transitions or invariant violations fail closed, stop further side effects, create a diagnostic reference, and mark the task `failed` with the `linex:failed` Plane label when possible. Do not let an AI invent a recovery transition.
+
+Business rules, authorization decisions, input validation, lifecycle policy, and workflow orchestration MUST be implemented in the Rust domain and application layers. PostgreSQL persists the resulting authoritative state and enforces defense-in-depth integrity; it MUST NOT be the primary implementation language or callable service interface for business behavior.
 
 ### 5.3 Distributed operation
 
@@ -264,6 +266,10 @@ PostgreSQL stores authoritative structured state and acts as the durable queue. 
 Use explicit SQL migrations, SQLx checked queries where practical, `FOR UPDATE SKIP LOCKED` or equivalent job claims, unique constraints, compare-and-swap revisions, transactional outboxes, and row-level security on core tenant tables. The runtime role MUST NOT own tables or bypass RLS; use a separate migration role. Application RBAC remains mandatory. Platform operations require an explicit audited platform context.
 
 For tenant requests/jobs, begin a transaction and set tenant/user context with transaction-local PostgreSQL settings consumed by RLS; never leave tenant context on a pooled connection. Every background job carries organization ID. Cross-tenant admin repositories are separate explicit interfaces requiring a PlatformAdmin authorization object, not a nullable tenant filter or boolean supplied by HTTP input.
+
+The Rust persistence adapter owns explicit parameterized queries, transaction boundaries, row/advisory locks, compare-and-swap writes, bounded cleanup statements, and PostgreSQL-time reads needed to commit application decisions atomically. Application code MUST NOT invoke user-defined PostgreSQL functions or procedures as repository operations. Stored routines and triggers MUST NOT implement validation policy, authorization, state transitions, idempotency behavior, cleanup policy, or orchestration.
+
+Small side-effect-free SQL helper functions MAY exist only to support RLS policy evaluation where inlining would make the security policy less reviewable or cause recursive policy evaluation. Such helpers MUST NOT perform writes, dynamic SQL, orchestration, or return tenant content; MUST use a fixed safe search path; SHOULD be `SECURITY INVOKER`; and MUST be explicitly allowlisted and catalog-tested. A `SECURITY DEFINER` RLS helper requires documented necessity and adversarial tests. Rust production code MUST NOT call RLS helpers directly. Any other stored routine or trigger requires an owner-approved superseding ADR.
 
 ### 6.4 S3-compatible object storage
 
@@ -311,7 +317,7 @@ The exact normalized schema is an implementation choice, but it MUST represent t
 
 Every tenant-owned row MUST carry an organization ID directly or have an unambiguous constrained parent path. Prefer direct organization IDs on high-volume/security-sensitive children so RLS and indexes do not depend on long joins. Provider external IDs are unique within their connection/installation, never assumed globally unique.
 
-Required database constraints include:
+Required relational and transactional invariants include:
 
 - One GitHub identity per GitHub numeric user ID.
 - One membership per user/organization.
@@ -328,6 +334,8 @@ Required database constraints include:
 - Strict artifact ownership by organization/project/task/execution.
 
 Task current state, its append-only event, any newly scheduled job, and any outbound intent caused by the transition MUST be committed atomically. Immutable records may be corrected only by appending a superseding/correction record; do not update historical meaning in place.
+
+Prefer declarative foreign keys, uniqueness, checks, exclusion constraints, and indexes over triggers. Cross-row rules that cannot be expressed declaratively MUST be decided in Rust and committed in a serialized transaction with the necessary row or advisory locks. Database triggers MUST NOT become a second domain model.
 
 Use explicit lifecycle timestamps and nullable `deleted_at` only where recovery/retention requires soft deletion. Do not use soft deletion as a substitute for authorization filters. Add indexes for every foreign key and for scheduler/task/UI access paths; test query plans on the initial-scale dataset.
 
@@ -877,6 +885,8 @@ Mark-and-sweep deletion is acceptable. Deny access immediately after logical del
 
 Jobs store versioned payload, tenant, priority, available time, attempts, lease owner/expiry, fencing token, idempotency key, last error, terminal disposition. Claim transactionally, renew bounded leases, reject stale results, retry transient errors with jitter, dead-letter visibly, and never hold DB transactions across provider calls.
 
+Rust application services own claim eligibility, retry classification, transition legality, and effect scheduling. The PostgreSQL adapter may express atomic claims and fenced compare-and-swap changes as parameterized SQL, but no stored procedure or trigger may own those decisions.
+
 Lease, timeout, ordering, and retention decisions use PostgreSQL/server-observed UTC time, not worker/browser clocks. Worker timestamps are retained as diagnostics but normalized ingestion time is authoritative.
 
 Every external side effect gets an outbox row in same transaction as domain event. Delivery is at least once; use provider idempotency where possible and Linex effect keys always; record provider result identity; duplicate success is success. Admin retry/discard requires reason/audit. UI distinguishes authoritative state from `sync_pending`/`sync_failed`.
@@ -1004,6 +1014,8 @@ Secret values may be sourced from Compose `.env` initially, but private/encrypti
 
 Expose an explicit `manager migrate` command. Production deployment runs it once before rolling out replicas; normal Manager startup verifies schema compatibility but MUST NOT have every replica race to migrate. Migrations are forward-only in production, transaction-wrapped where PostgreSQL permits, and accompanied by documented rollback/restore strategy for destructive changes.
 
+Before the first production deployment, an owner-approved ADR MAY authorize a one-time rewrite of unreleased migration history when every database is disposable, the rewrite is documented as reset-required, and clean-install verification replaces compatibility with the abandoned history. Once any environment containing non-disposable data exists, every migration it has applied is immutable and corrections require a new forward migration.
+
 ### 21.2 Production topology
 
 Initial simple Compose may use one Manager, one UI, one PostgreSQL, Traefik, and external S3. The same application MUST support multiple Manager/UI VMs behind a load balancer, external PostgreSQL via connection string, and external S3. Linex does not manage production Postgres clustering.
@@ -1075,6 +1087,7 @@ Exhaustive/table-driven tests for task/execution transitions, eligibility/comman
 ### 25.2 Database and isolation
 
 - Clean/upgrade migrations.
+- Catalog enforcement that no application-callable stored routine or business trigger exists and every permitted RLS-only helper matches its explicit allowlist and safety attributes.
 - Runtime role cannot bypass RLS.
 - Guessed cross-tenant IDs fail for APIs, objects, SSE.
 - Lease fencing rejects stale results.
@@ -1159,6 +1172,12 @@ Workspace/crates/UI, Make/Compose/Postgres/MinIO; config/tracing/health/migratio
 ### 2 — Identity and tenancy
 
 GitHub OAuth/sessions/admin; organizations/members/project roles/RLS/audit; no-access/admin org creation.
+
+### 2R — Rust-owned business logic migration
+
+Before Milestone 3 begins, migrate session, identity, tenancy, authorization, idempotency, cleanup, and transition behavior from PostgreSQL routines/triggers into the Rust domain, application, and persistence-adapter layers. Retain PostgreSQL as authoritative durable state and as the declarative integrity/RLS boundary. Rewrite the unreleased migration baseline under ADR-0016, require local database reset, prove behavior/concurrency/isolation parity, and prevent new application-callable stored routines or business triggers through source and catalog checks.
+
+Implementation-plan package M2.6 is intentionally skipped. Its already-delivered append-only audit foundation remains in M2.3; project deletion/recovery begins in M3.4; audit browsing/export belongs to M9.4; and organization/user destructive lifecycle plus physical purge belongs to M9.6a. Every Milestone 3–10 package is gated on completion of Milestone 2R.
 
 ### 3 — Projects and connections
 
@@ -1254,5 +1273,7 @@ Pin an explicit supported GitHub REST API version in configuration and requests.
 There are no known unresolved product decisions required to begin v1. The implementation agent may choose details that do not change externally observable policy, including exact SQL table/column names, internal module names, UI composition, provider HTTP library, bounded batch sizes, and one of the approved AEAD algorithms.
 
 Create a short ADR before making a choice that materially affects security boundaries, persisted compatibility, provider permissions, public API shape, worker isolation, or replacement of an approved technology. ADRs explain context, decision, alternatives, consequences, and which requirements/tests enforce it.
+
+The Rust-owned business-logic boundary and the one-time pre-deployment migration rewrite are fixed by ADR-0016. Adding an application-callable stored routine, a business trigger, or a new exception to the RLS-helper allowlist is an architectural change and requires an owner-approved superseding ADR.
 
 The implementation MUST NOT reinterpret a future-compatible extension point as v1 scope. Any discovered need to weaken a MUST, expose a new credential class, broaden provider permissions, make data public, or change a role/workflow requires an explicit specification change approved by the product owner.

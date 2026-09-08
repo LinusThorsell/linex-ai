@@ -2,6 +2,11 @@
 
 M1.5 provides the one-command development stack, M2.1 adds a behavioral GitHub OAuth identity flow, M2.2 adds the complete browser-session/logout/CSRF path, M2.3 adds organization administration, M2.4 adds the project-role schema and API, and M2.5 completes current-table forced RLS and the Viewer-safe project projection against the same database and browser boundary. From the repository root inside `nix-shell`, run:
 
+The active development trajectory is now the ADR-0016 Milestone 2R bridge.
+Treat the current M2.5 schema as a characterization baseline only: do not begin
+Milestone 3 work until the Rust-owned persistence migration and clean-database
+qualification are complete.
+
 ```console
 make dev
 ```
@@ -118,6 +123,13 @@ make reset-local
 ```
 
 For non-interactive local automation, use `CONFIRM=reset-linex-dev make reset-local`. The command refuses project overrides, runs Compose `down --volumes` for exactly `linex-dev`, and removes exactly `.local/compose`; it never prunes Docker, removes images, uses a volume glob, or touches another Compose project. Do not use reset when the local PostgreSQL or object data must be preserved.
+
+During the ADR-0016 M2R migration rewrite, every database created from the
+pre-M2R migrations 1–8 is intentionally incompatible and must use this reset
+before the rewritten stack starts. A checksum/readiness failure is the safety
+fence; never repair `_sqlx_migrations`, copy old checksums, or create an upgrade
+shim. Confirm that the target is the disposable `linex-dev` project before
+resetting. This exception ends when M2R is accepted and migrations 1–8 freeze.
 
 ## Verification
 

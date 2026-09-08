@@ -205,8 +205,13 @@ built-server test remains authoritative for emitted CSP and local asset paths.
 - Current-browser privilege/security changes rotate the current session.
   Identity-wide compromise or suspension revokes every session.
 - M2.3 records its suspension and administration events in the minimum
-  append-only audit foundation. M2.6 expands the complete lifecycle/export
-  product; raw credentials and CSRF values never become audit metadata.
+  append-only audit foundation. M9.4 expands the audit browsing/export product,
+  while M3.4 and M9.6a own deletion/recovery/purge; raw credentials and CSRF
+  values never become audit metadata.
+- ADR-0016/M2R replaces database routine calls used by session, identity,
+  tenancy, and authorization paths with explicit Rust-owned adapter
+  transactions. This changes neither cookie/session semantics nor public
+  errors: existing browser and concurrency tests are parity requirements.
 
 ## Verification commands
 

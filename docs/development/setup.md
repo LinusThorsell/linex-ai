@@ -2,6 +2,10 @@
 
 M1.5 completes the foundation milestone with a hardened local Compose stack and fork-safe CI around PostgreSQL persistence, explicit migration, fail-closed RLS, readiness, and generated API contracts. M2.1 adds GitHub OAuth identity and the final opaque session format. M2.2 completes its server-side renewal, rotation/invalidation, synchronizer-CSRF, logout UI, and browser-header lifecycle. M2.3 adds organizations, Owner/Member administration, exact-email admission, suspension, minimum durable audit, and the first tenant/admin UI. M2.4 adds the minimal project authorization root, persistent Operator/Developer/Viewer assignments, capability-specific grants, durable authorization generations, delayed-effect rechecks, and project-role APIs. M2.5 forces RLS on every current product table, splits ordinary and platform repository ports, adds structurally distinct Viewer/Developer projections, a minimal Viewer-safe project API, persistence-derived object/subscription authorization seams, and a non-optional tenant-job scope. It intentionally adds no role UI before M3.4 provides product-created projects and no durable jobs, object storage, or SSE endpoints before their owning packages.
 
+Development is temporarily gated on Milestone 2R under ADR-0016. Finish its
+Rust-owned business-logic migration, reset/clean-install path, and parity/
+isolation qualification before starting any Milestone 3 or later package.
+
 ## Supported hosts
 
 The root `shell.nix` supports x86-64 and ARM64 Linux (including NixOS and WSL2 with Nix) and macOS. Nix provides every required command-line package, including OpenSSL and the exact Docker Compose CLI. Docker Engine or another compatible daemon must be running for the local stack, secret scanning, PostgreSQL integration, and Compose/E2E tests; the daemon itself remains a host prerequisite.
@@ -64,7 +68,7 @@ make dev
 
 Use Manager directly at `http://127.0.0.1:8080` and the UI/HMR server at `http://127.0.0.1:5173`. Internal PostgreSQL, object-storage, and fake ports are not published. To add the local HTTP routing-parity edge at `http://127.0.0.1:8088`, run `PROFILES=proxy make dev`. The proxy is not a production TLS deployment.
 
-Stop without data loss using `make stop`. Read [the local stack guide](local-stack.md) before using `make reset-local`; reset removes only the fixed local project after explicit confirmation, but its PostgreSQL/object data and generated local credentials cannot be recovered through Linex. Normal development never requires a repository `.env`.
+Stop without data loss using `make stop`. Read [the local stack guide](local-stack.md) before using `make reset-local`; reset removes only the fixed local project after explicit confirmation, but its PostgreSQL/object data and generated local credentials cannot be recovered through Linex. The ADR-0016 M2R rewrite requires this reset for every database created from the abandoned pre-M2R migrations 1–8; do not repair its migration history or expect an upgrade path. Normal development never requires a repository `.env`.
 
 ## Continuous integration
 

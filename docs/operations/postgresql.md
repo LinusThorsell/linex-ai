@@ -1,6 +1,30 @@
 # PostgreSQL provisioning, migration, and recovery
 
-ADR-0006 defines the binding M1.4 database boundary. Linex supports PostgreSQL 18.6 and later PostgreSQL 18 minors. The Manager checks this range, the session contract, installed migration history, role capabilities, object ownership, grants, and forced RLS before reporting ready.
+ADR-0006 defines the M1.4 ownership/RLS boundary, as partially superseded by
+ADR-0016's Rust-owned business-logic decision. Linex supports PostgreSQL 18.6
+and later PostgreSQL 18 minors. The Manager checks this range, the session
+contract, installed migration history, role capabilities, object ownership,
+grants, and forced RLS before reporting ready.
+
+## M2R transition and mandatory local reset
+
+The detailed schema-8 catalog below describes the currently implemented M2.5
+database until M2R is complete. Its application-callable routines and business
+triggers are legacy migration targets, not patterns for new work. Do not begin
+Milestone 3+ implementation or add another such routine/trigger.
+
+ADR-0016 authorizes migrations 1–8 to be rewritten in place because Linex has
+not been deployed and every current database is disposable. During M2R, a
+checksum mismatch with a database created from the old files is expected and
+is not an upgrade case. Do not edit `_sqlx_migrations`, preserve old checksums,
+or build a compatibility shim. Stop the local stack and use the explicitly
+confirmed, project-scoped `make reset-local` workflow, then recreate it from
+the rewritten migrations. This destroys the local Linex PostgreSQL and object
+data and cannot be recovered through Linex.
+
+M2R acceptance freezes the rewritten migrations 1–8. After that point, and for
+every non-disposable/deployed database, the ordinary forward-only recovery
+rules in this document apply without exception.
 
 ## Ownership model
 
@@ -77,8 +101,10 @@ Versions 1–7 are migratable upgrade boundaries but are not serve-compatible wi
 
 Version 4 intentionally revokes every schema-v3 session with reason
 `schema_upgrade`. Linex was not publicly launched, so there is no lazy CSRF
-compatibility mode: users sign in again after the upgrade. Do not edit migrations 3 or 4. Treat the migration as an authentication cutover and complete it before
-starting M2.2 replicas. If a deployment needs uninterrupted browser sessions,
+compatibility mode: users sign in again after the upgrade. Outside the
+ADR-0016 M2R rewrite, do not edit migrations 3 or 4. Treat the migration as an
+authentication cutover and complete it before starting M2.2 replicas. If a
+deployment needs uninterrupted browser sessions,
 that is a new compatibility decision requiring product-owner approval and a
 forward migration; do not weaken the v4 constraints.
 
@@ -242,7 +268,7 @@ The HTTP response never distinguishes these cases. Internal logs use a bounded v
 
 There are no down migrations. A failed transactional migration rolls back that file; earlier committed versions remain. Correct the cause and rerun. An interrupted connection releases its session advisory lock after PostgreSQL finishes/cancels the active statement and observes the disconnect, and the active transaction rolls back.
 
-If readiness finds a newer database, deploy a binary whose compatibility interval includes it. Never delete history or attempt an automatic downgrade. If a committed migration's checksum differs, restore the expected migration binary/file or recover the database from a verified isolated backup; do not rewrite the checksum.
+If readiness finds a newer database, deploy a binary whose compatibility interval includes it. Never delete history or attempt an automatic downgrade. If a committed migration's checksum differs, restore the expected migration binary/file or recover the database from a verified isolated backup; do not rewrite the checksum. The sole exception is an old disposable pre-M2R database covered by ADR-0016: destroy it with the scoped reset and recreate it rather than repairing its history.
 
 For migration-login rotation, create a new equally constrained dedicated login, transfer ownership of the `linex` schema and every contained table, index, history object, and function under operator control, update the one-off migration secret, run `manager migrate` to verify the complete installation, then revoke/drop the old login. Do not leave mixed owners.
 
