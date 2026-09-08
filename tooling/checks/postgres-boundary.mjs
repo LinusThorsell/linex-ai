@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const policyPath = join(root, 'tooling/policies/postgres-boundary-policy.json');
 const observationsPath = join(root, 'tooling/policies/postgres-boundary-observations.json');
+const ADR_0016_POLICY_SHA256 = '89005b2f899819d0865cfb67d68dffb0f1d5a2d8d6767ae0a3fd9a659bfcc89c';
 const SQL_IDENTIFIER = String.raw`(?:(?:"(?:""|[^"])+")|(?:[A-Za-z_][A-Za-z0-9_$]*))`;
 const SQL_QUALIFIED_NAME = String.raw`${SQL_IDENTIFIER}(?:\s*\.\s*${SQL_IDENTIFIER})?`;
 
@@ -113,6 +114,18 @@ function readSqlString(source, offset) {
         cursor += octal[0].length + 1;
         continue;
       }
+      const unicode = source.slice(cursor + 1).match(/^u([0-9a-f]{4})/i);
+      if (unicode) {
+        value += String.fromCodePoint(Number.parseInt(unicode[1], 16));
+        cursor += unicode[0].length + 1;
+        continue;
+      }
+      const longUnicode = source.slice(cursor + 1).match(/^U([0-9a-f]{8})/);
+      if (longUnicode) {
+        value += String.fromCodePoint(Number.parseInt(longUnicode[1], 16));
+        cursor += longUnicode[0].length + 1;
+        continue;
+      }
       value += escaped;
       cursor += 2;
       continue;
@@ -121,6 +134,63 @@ function readSqlString(source, offset) {
     cursor += 1;
   }
   throw new Error(`unterminated PostgreSQL string at line ${lineAt(source, offset)}`);
+}
+
+function readSqlStringSequence(source, offset) {
+  const first = readSqlString(source, offset);
+  if (!first) return null;
+  let end = first.end;
+  let value = first.value;
+  while (end < source.length) {
+    let cursor = end;
+    let sawNewline = false;
+    while (cursor < source.length) {
+      if (/\s/.test(source[cursor])) {
+        sawNewline ||= source[cursor] === '\n';
+        cursor += 1;
+        continue;
+      }
+      if (source.startsWith('--', cursor)) {
+        const commentEnd = source.indexOf('\n', cursor + 2);
+        if (commentEnd < 0) return { end, value };
+        sawNewline = true;
+        cursor = commentEnd + 1;
+        continue;
+      }
+      if (source.startsWith('/*', cursor)) {
+        const commentStart = cursor;
+        let depth = 1;
+        cursor += 2;
+        while (cursor < source.length && depth > 0) {
+          if (source.startsWith('/*', cursor)) {
+            depth += 1;
+            cursor += 2;
+          } else if (source.startsWith('*/', cursor)) {
+            depth -= 1;
+            cursor += 2;
+          } else {
+            sawNewline ||= source[cursor] === '\n';
+            cursor += 1;
+          }
+        }
+        assert(
+          depth === 0,
+          `unterminated PostgreSQL block comment at line ${lineAt(source, commentStart)}`,
+        );
+        continue;
+      }
+      break;
+    }
+    const next = readSqlString(source, cursor);
+    if (!next) break;
+    assert(
+      sawNewline,
+      `adjacent PostgreSQL body strings lack a separating newline at line ${lineAt(source, cursor)}`,
+    );
+    value += next.value;
+    end = next.end;
+  }
+  return { end, value };
 }
 
 function readDollarString(source, offset) {
@@ -442,7 +512,7 @@ function routineBody(statement, closeArguments) {
   for (const match of masked.matchAll(/\bAS\b/gi)) {
     let cursor = closeArguments + 1 + match.index + match[0].length;
     while (/\s/.test(statement[cursor] ?? '')) cursor += 1;
-    const body = readSqlString(statement, cursor) ?? readDollarString(statement, cursor);
+    const body = readSqlStringSequence(statement, cursor) ?? readDollarString(statement, cursor);
     if (body) return { certain: true, style: 'as_literal', value: body.value };
   }
   const bodyMatch = afterArguments.match(/\bRETURN\b([\s\S]*);\s*$/i);
@@ -455,16 +525,28 @@ function routineBody(statement, closeArguments) {
 function bodyCharacteristics(body) {
   const masked = maskSql(body, { maskDollarBodies: false });
   return {
+    catalog_ddl:
+      /\b(?:CREATE|ALTER|DROP)\s+(?:AGGREGATE|CAST|DOMAIN|EVENT\s+TRIGGER|EXTENSION|FUNCTION|INDEX|MATERIALIZED\s+VIEW|OPERATOR|POLICY|PROCEDURE|ROLE|RULE|SCHEMA|SEQUENCE|TABLE|TRANSFORM|TRIGGER|TYPE|VIEW)\b/i.test(
+        masked,
+      ) ||
+      /\b(?:GRANT|REVOKE|REFRESH\s+MATERIALIZED\s+VIEW|REASSIGN\s+OWNED|DROP\s+OWNED)\b/i.test(
+        masked,
+      ),
     dml: /\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+[^;]+?\s+SET\b|MERGE\s+INTO|TRUNCATE\b|COPY\b)/i.test(
       masked,
     ),
     dynamic_sql: /\bEXECUTE\b(?!\s+(?:FUNCTION|PROCEDURE)\b)/i.test(masked),
     exception_handler: /\bEXCEPTION\s+WHEN\b/i.test(masked),
     raises_exception: /\bRAISE\s+EXCEPTION\b/i.test(masked),
+    raise_statement: /\bRAISE\b/i.test(masked),
     relation_reads: new RegExp(String.raw`\b(?:FROM|JOIN)\s+${SQL_IDENTIFIER}\s*\.`, 'i').test(
       masked,
     ),
     row_lock: /\bFOR\s+(?:UPDATE|NO\s+KEY\s+UPDATE|SHARE|KEY\s+SHARE)\b/i.test(masked),
+    signaling_or_session_effect:
+      /\b(?:LISTEN|NOTIFY|UNLISTEN|DISCARD\s+ALL|LOCK\s+TABLE|SET\s+(?:LOCAL|ROLE|SESSION|SESSION\s+AUTHORIZATION|TRANSACTION)|RESET\s+(?:ALL|ROLE|SESSION\s+AUTHORIZATION|[A-Za-z_]))\b/i.test(
+        masked,
+      ),
   };
 }
 
@@ -486,6 +568,9 @@ export function parseRoutineDefinition(statement) {
   const name = parseQualifiedName(header[3]);
   const body = routineBody(statement.text, closing);
   const suffix = masked.slice(closing + 1);
+  const returnType = suffix.match(
+    /\bRETURNS\s+([\s\S]+?)(?=\s+(?:LANGUAGE|IMMUTABLE|STABLE|VOLATILE|SECURITY|SET|AS|RETURN|BEGIN)\b)/i,
+  );
   const searchPathMatch = suffix.match(
     /\bSET\s+search_path\s*(?:=|TO)\s*([^\n\r]+?)(?=\s+(?:AS|RETURN|BEGIN)\b|$)/i,
   );
@@ -506,6 +591,7 @@ export function parseRoutineDefinition(statement) {
     migration: statement.path,
     name: name.name,
     or_replace: Boolean(header[1]),
+    return_type: returnType ? canonicalType(returnType[1]) : null,
     schema: name.schema,
     search_path: searchPathMatch?.[1]?.replace(/\s+/g, '').toLowerCase() ?? null,
     security: suffix.match(/\bSECURITY\s+(INVOKER|DEFINER)\b/i)?.[1]?.toLowerCase() ?? 'invoker',
@@ -1111,9 +1197,6 @@ function rejectUnmodeledCatalogChange(statement) {
   if (/^\s*(?:GRANT|REVOKE)\b/i.test(masked) && /\bON\s+ROUTINE\b/i.test(masked)) {
     throw new Error(`${location} contains unmodeled polymorphic routine privileges`);
   }
-  if (/^\s*(?:GRANT|REVOKE)\b/i.test(masked) && /\bON\s+ROUTINE\b/i.test(masked)) {
-    throw new Error(`${location} contains an unmodeled polymorphic routine privilege`);
-  }
   if (/^\s*DROP\s+(?:FUNCTION|PROCEDURE|ROUTINE|TRIGGER|EVENT\s+TRIGGER)\b/i.test(masked)) {
     throw new Error(`${location} contains an unmodeled routine or trigger removal`);
   }
@@ -1174,7 +1257,27 @@ function validateHelperDefinition(routine, identity, contract) {
     !routine.body_characteristics.dynamic_sql,
     `${routine.migration}:${routine.line} ${identity} contains forbidden helper dynamic SQL`,
   );
-  for (const attribute of ['language', 'security', 'volatility']) {
+  assert(
+    !routine.body_characteristics.catalog_ddl,
+    `${routine.migration}:${routine.line} ${identity} contains forbidden helper catalog DDL`,
+  );
+  assert(
+    !routine.body_characteristics.row_lock,
+    `${routine.migration}:${routine.line} ${identity} contains a forbidden helper row lock`,
+  );
+  assert(
+    !routine.body_characteristics.signaling_or_session_effect,
+    `${routine.migration}:${routine.line} ${identity} contains a forbidden helper signaling or session effect`,
+  );
+  assert(
+    !routine.body_characteristics.raise_statement,
+    `${routine.migration}:${routine.line} ${identity} contains a forbidden helper RAISE statement`,
+  );
+  assert(
+    !routine.body_characteristics.exception_handler || contract.allow_exception_handler === true,
+    `${routine.migration}:${routine.line} ${identity} contains a non-reviewed helper exception handler`,
+  );
+  for (const attribute of ['language', 'return_type', 'security', 'volatility']) {
     if (contract[attribute] === undefined) continue;
     assert(
       routine[attribute] === contract[attribute],
@@ -1542,6 +1645,7 @@ function definitionRecord(definition) {
     migration: definition.migration,
     name: definition.name,
     or_replace: definition.or_replace,
+    return_type: definition.return_type,
     schema: definition.schema,
     search_path: definition.search_path,
     security: definition.security,
@@ -1605,10 +1709,15 @@ function grantRecord(grant) {
   };
 }
 
-function rustCallRecord(callSite) {
+function rustCallRecord(callSite, policy) {
+  const policyKey = rustCallPolicyKey(callSite, policy);
+  const dispositionDetail = policyKey.split('|')[1];
+  assert(dispositionDetail !== 'unapproved_call', `${callSite.path} has no M2R disposition`);
   return {
     calls: callSite.calls,
     classification: callSite.classification,
+    disposition: 'remove_in_m2r',
+    disposition_detail: dispositionDetail,
     path: callSite.path,
     sql_sha256: callSite.sql_sha256,
   };
@@ -1617,6 +1726,10 @@ function rustCallRecord(callSite) {
 function validatePolicyShape(policy) {
   assert(policy.version === 1, 'PostgreSQL boundary policy version must be 1');
   assert(policy.authority === 'ADR-0016', 'PostgreSQL boundary policy must derive from ADR-0016');
+  assert(
+    sha256(JSON.stringify(stable(policy))) === ADR_0016_POLICY_SHA256,
+    'PostgreSQL boundary policy does not match the fixed ADR-0016 enforcement anchor',
+  );
   assert(
     JSON.stringify(policy.scope.migration_versions) === JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8]),
     'PostgreSQL boundary policy must retain the ADR-0016 migration baseline',
@@ -1647,6 +1760,11 @@ function validatePolicyShape(policy) {
     assert(
       helper.security !== 'definer' || helper.security_definer_necessity,
       `${helper.identity} SECURITY DEFINER requires documented necessity`,
+    );
+    assert(helper.return_type, `${helper.identity} must fix its return type`);
+    assert(
+      helper.allow_exception_handler !== true || helper.exception_handler_necessity,
+      `${helper.identity} exception handling requires documented necessity`,
     );
   }
   for (const path of policy.scope.test_only_rust_files) {
@@ -1728,6 +1846,7 @@ function validateAuthority(observed, policy) {
     const helper = candidates.get(identity);
     if (helper) {
       validateHelperDefinition(routine, identity, {
+        allow_exception_handler: helper.allow_exception_handler,
         allowed_builtin_calls: helper.allowed_builtin_calls,
         allowed_helper_calls: helper.allowed_helper_calls,
         search_path: helper.search_path,
@@ -1857,6 +1976,9 @@ export function observeRepository(policy = null) {
     ...effectivePolicy.rls_helper_maximum.map((helper) => helper.identity),
     ...Object.keys(effectivePolicy.temporary_debt.routine_maximum_definitions),
   ];
+  const candidateIdentities = new Set(
+    effectivePolicy.rls_helper_maximum.map((helper) => helper.identity),
+  );
   const catalogReferences = effectivePolicy.scope.catalog_reference_files.flatMap((path) =>
     catalogReferenceSites(
       readFileSync(join(root, path), 'utf8'),
@@ -1881,12 +2003,20 @@ export function observeRepository(policy = null) {
     authority: 'tooling/policies/postgres-boundary-policy.json',
     catalog_references: catalogReferences,
     final_rls_policies: finalPolicies(parsed.records).map(policyRecord),
-    routine_definitions: parsed.routines.map(definitionRecord),
+    routine_definitions: parsed.routines.map((routine) => ({
+      ...definitionRecord(routine),
+      disposition: candidateIdentities.has(routineKey(routine))
+        ? 'rls_only_candidate'
+        : 'remove_in_m2r',
+    })),
     routine_grants: parsed.grants.map(grantRecord),
     rls_policy_removals: parsed.policyDrops.map(policyDropRecord),
     rls_policy_references: parsed.policies.map(policyRecord),
-    rust_call_sites: rustCalls.map(rustCallRecord),
-    trigger_definitions: parsed.triggers.map(triggerRecord),
+    rust_call_sites: rustCalls.map((callSite) => rustCallRecord(callSite, effectivePolicy)),
+    trigger_definitions: parsed.triggers.map((trigger) => ({
+      ...triggerRecord(trigger),
+      disposition: 'remove_in_m2r',
+    })),
   };
 }
 

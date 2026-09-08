@@ -444,6 +444,90 @@ public API. Any discovered behavior difference is either a regression to fix or
 a separate owner-approved spec/ADR decision; it must not be hidden inside the
 migration.
 
+### M2R.1 implementation record — complete
+
+M2R.1 is represented by the checker-side-fingerprinted ADR-0016 policy in
+`tooling/policies/postgres-boundary-policy.json`, generated exact observations in
+`tooling/policies/postgres-boundary-observations.json`, the SQL/Rust lexical enforcement in
+`tooling/checks/postgres-boundary.mjs`, its repository adversarial suite, and the `make lint`
+gate. Generated observations are evidence rather than authority: refreshing them first validates
+the independent delete-only policy, and neither an equal-count policy swap nor a changed routine,
+trigger, grant, helper dependency, or Rust SQLx occurrence can authorize itself.
+
+The qualified schema-8 source inventory contains 21 distinct routine identities represented by
+26 definitions. Exactly 11 identities/15 definitions have the `rls_only_candidate` disposition;
+exactly 10 identities/11 definitions have `remove_in_m2r`. Both observed triggers have
+`remove_in_m2r`. All 23 observed SQLx routine-call sites have `remove_in_m2r`: 16 production
+legacy sites, one production readiness direct-RLS site, five direct legacy test sites, and one
+direct RLS test site. The generated evidence also fixes 31 historical policy definitions (24 in
+the resulting catalog), seven policy removals, 40 routine privilege changes, and five exact
+compatibility/integration catalog-reference strings. Every observed routine definition, trigger,
+and Rust call site carries exactly one named disposition.
+
+The maximum RLS-only candidate set is exactly:
+
+- `try_uuid_v7(text)`;
+- `context_organization_id()`;
+- `context_user_id()`;
+- `context_bootstrap_operation()`;
+- `context_is_valid()`;
+- `can_access_organization(uuid)`;
+- `current_user_is_member(uuid)`;
+- `current_user_is_owner(uuid)`;
+- `current_user_has_project_access(uuid, uuid)`;
+- `context_user_is_active()`; and
+- `context_can_access_user(uuid)`.
+
+The delete-only routine debt is exactly `lock_session_user(uuid)`,
+`purge_expired_sessions(integer)`, `purge_expired_platform_idempotency(integer)`,
+`purge_expired_organization_idempotency(integer)`,
+`delete_expired_platform_idempotency(uuid, bytea)`,
+`delete_expired_organization_idempotency(uuid, uuid, bytea)`,
+`delete_expired_project_role_idempotency(uuid, uuid, text, bytea)`,
+`eligible_user_by_verified_email(text)`, `enforce_assignable_project_membership()`, and
+`enforce_owner_has_no_project_assignments()`. The two delete-only triggers are
+`project_role_assignments_assignable_membership` and
+`organization_memberships_owner_has_no_project_assignments`.
+
+The 17 production SQLx debt sites are fixed as follows:
+
+- `authorization.rs`: one `lock_session_user` and one
+  `delete_expired_project_role_idempotency` site;
+- `compatibility.rs`: one readiness site containing one `context_is_valid` and two
+  `can_access_organization` calls;
+- `context.rs`: one `lock_session_user` site;
+- `oauth.rs`: one `lock_session_user` and one `purge_expired_sessions` site;
+- `session.rs`: one `lock_session_user` and one `purge_expired_sessions` site; and
+- `tenancy.rs`: one `delete_expired_platform_idempotency`, one
+  `delete_expired_organization_idempotency`, two `eligible_user_by_verified_email`, two
+  `lock_session_user`, two `purge_expired_organization_idempotency`, and one
+  `purge_expired_platform_idempotency` site.
+
+The review-to-regression closure is exact:
+
+| Review finding                                              | Enforcement                                                                                                                                      | Repository regression (all in `postgres-boundary.test.mjs`)                                                                                                     |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Editable inventory could self-authorize equal-count swaps   | Checker-side policy fingerprint plus delete-only identity/hash/call-site multisets                                                               | `the checker-side ADR anchor rejects edits to the fixed policy itself`; `generated evidence cannot authorize equal-count routine or caller swaps`               |
+| Catalog-reference inventory was not validated               | Exact hashed Rust/ECMAScript catalog-reference extraction and observation comparison                                                             | `catalog reference evidence changes when a compatibility reference is removed or added`                                                                         |
+| Quoted routine calls bypassed detection                     | PostgreSQL identifier tokenizer normalizes quoted, mixed, spaced, and folded identifiers                                                         | `quoted, mixed-quoted, case-folded, and spaced routine calls are detected`; `quoted business-routine calls in helper bodies are rejected`                       |
+| Isolated Rust literals caused SQLx bypasses/false positives | Only SQLx arguments are resolved through literals, constants, `concat!`, `include_str!`, and query files; unresolved production SQL fails closed | `SQLx analysis resolves concat, constants, include_str, and query files`; `SQLx analysis rejects unresolved production SQL but ignores unrelated literals`      |
+| Non-`.rs` compiled sources were skipped                     | Recursive `include!` and `#[path]` traversal independent of suffix                                                                               | `compiled include! sources are recursively scanned regardless of suffix`; `#[path] Rust modules with nonstandard suffixes are scanned`                          |
+| Quoted trigger names bypassed detection                     | Delimited-identifier parsing for ordinary, constraint, and event triggers                                                                        | Three `quoted mixed-case … trigger identifiers are parsed and rejected` cases                                                                                   |
+| Dynamic DDL could create routines/triggers                  | Dynamic SQL is rejected in procedural blocks and stored routines                                                                                 | Four `dynamic … DDL is rejected` cases covering functions, procedures, ordinary triggers, and event triggers                                                    |
+| Later catalog mutations/grants were unmodeled               | Relevant `ALTER`/`DROP`/default/schema-wide forms fail closed; quoted/multi-routine ACL changes and final policy state are modeled               | Security/owner/volatility/search-path/policy mutation cases; schema/default grant, quoted/multi-grant, and policy-drop cases                                    |
+| RLS helpers could be used outside policies                  | All migration statements are scanned; only policies and pinned temporary routine dependencies qualify                                            | `RLS helpers are rejected outside policies and approved temporary routine debt`                                                                                 |
+| Single-quoted bodies were not inspected                     | Dollar, `RETURN`, atomic, standard, escape, Unicode-escape, multiline, and newline-concatenated bodies are decoded or rejected                   | `single-quoted, escaped, and multiline helper bodies are decoded and inspected`                                                                                 |
+| `pg_catalog` calls were blanket-exempt                      | Per-helper call allowlists plus rejection of DML, catalog DDL, locks, signaling/session effects, raising, and unreviewed exception paths         | `RLS helpers permit only their reviewed read-only PostgreSQL builtins`; `RLS helpers reject non-call side effects, row locks, and non-reviewed exception paths` |
+
+M2R.1 changed no migration, grant, constraint, RLS policy, compatibility checker, integration
+fixture, public API, or product behavior. The only production Rust adjustment replaced three
+runtime string compositions with SQL-equivalent static constants so the checker can resolve
+their SQLx arguments; query text, binds, transaction boundaries, lock choice, and result handling
+are unchanged. Migrations 1–8 remain the M2.5 baseline and are not frozen by this package.
+
+M2R.2 is the next permitted package. M2R.2, M2R.3, and Milestone 2R remain incomplete, so every
+Milestone 3–10 package remains blocked.
+
 ## Milestone 3 — Projects and connections
 
 | Package                                                                   | Relevant spec            | Dependencies      | Concrete deliverables                                                                                                                                                                                                                | Required tests                                                                                                             | Completion criteria                                                                                                                  | Security implications                                                                                                                    |

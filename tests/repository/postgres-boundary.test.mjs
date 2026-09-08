@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   catalogReferenceSites,
   checkRepository,
+  observeRepository,
   parseRoutineReferences,
   parseRoutineDefinition,
   splitSqlStatements,
@@ -43,8 +44,31 @@ test('actual PostgreSQL routine, trigger, policy, grant, and Rust caller boundar
 });
 
 test('fixed policy and generated evidence have distinct roles and exact M2R.1 coverage', () => {
-  assert.equal(policy.rls_helper_maximum.length, 11);
-  assert.equal(Object.keys(policy.temporary_debt.routine_maximum_definitions).length, 10);
+  assert.deepEqual(policy.rls_helper_maximum.map((helper) => helper.identity).sort(), [
+    'linex.can_access_organization(uuid)/function',
+    'linex.context_bootstrap_operation()/function',
+    'linex.context_can_access_user(uuid)/function',
+    'linex.context_is_valid()/function',
+    'linex.context_organization_id()/function',
+    'linex.context_user_id()/function',
+    'linex.context_user_is_active()/function',
+    'linex.current_user_has_project_access(uuid,uuid)/function',
+    'linex.current_user_is_member(uuid)/function',
+    'linex.current_user_is_owner(uuid)/function',
+    'linex.try_uuid_v7(text)/function',
+  ]);
+  assert.deepEqual(Object.keys(policy.temporary_debt.routine_maximum_definitions).sort(), [
+    'linex.delete_expired_organization_idempotency(uuid,uuid,bytea)/function',
+    'linex.delete_expired_platform_idempotency(uuid,bytea)/function',
+    'linex.delete_expired_project_role_idempotency(uuid,uuid,text,bytea)/function',
+    'linex.eligible_user_by_verified_email(text)/function',
+    'linex.enforce_assignable_project_membership()/function',
+    'linex.enforce_owner_has_no_project_assignments()/function',
+    'linex.lock_session_user(uuid)/function',
+    'linex.purge_expired_organization_idempotency(integer)/function',
+    'linex.purge_expired_platform_idempotency(integer)/function',
+    'linex.purge_expired_sessions(integer)/function',
+  ]);
   assert.equal(Object.keys(policy.temporary_debt.trigger_maximum_occurrences).length, 2);
   assert.equal(observations.generated, true);
   assert.equal(observations.authority, 'tooling/policies/postgres-boundary-policy.json');
@@ -62,6 +86,73 @@ test('fixed policy and generated evidence have distinct roles and exact M2R.1 co
   assert.equal(observations.rls_policy_references.length, 31);
   assert.equal(observations.routine_grants.length, 40);
   assert.equal(observations.catalog_references.length, 5);
+  assert.equal(
+    observations.routine_definitions.filter(
+      (routine) => routine.disposition === 'rls_only_candidate',
+    ).length,
+    15,
+  );
+  assert.equal(
+    observations.routine_definitions.filter((routine) => routine.disposition === 'remove_in_m2r')
+      .length,
+    11,
+  );
+  assert.ok(
+    observations.trigger_definitions.every((trigger) => trigger.disposition === 'remove_in_m2r'),
+  );
+  assert.ok(
+    observations.rust_call_sites.every((callSite) => callSite.disposition === 'remove_in_m2r'),
+  );
+  assert.deepEqual(
+    Object.fromEntries(
+      [
+        'production_legacy_call',
+        'readiness_direct_rls_call',
+        'test_direct_legacy_call',
+        'test_direct_rls_call',
+      ].map((detail) => [
+        detail,
+        observations.rust_call_sites.filter((callSite) => callSite.disposition_detail === detail)
+          .length,
+      ]),
+    ),
+    {
+      production_legacy_call: 16,
+      readiness_direct_rls_call: 1,
+      test_direct_legacy_call: 5,
+      test_direct_rls_call: 1,
+    },
+  );
+});
+
+test('the checker-side ADR anchor rejects edits to the fixed policy itself', () => {
+  for (const mutate of [
+    (candidate) => {
+      candidate.rls_helper_maximum[0].identity = 'linex.equal_count_swap(uuid)/function';
+    },
+    (candidate) => {
+      delete candidate.temporary_debt.routine_maximum_definitions[
+        'linex.lock_session_user(uuid)/function'
+      ];
+      candidate.temporary_debt.routine_maximum_definitions[
+        'linex.equal_count_swap(uuid)/function'
+      ] = 1;
+    },
+    (candidate) => {
+      candidate.temporary_debt.rust_call_site_maximum[0] =
+        candidate.temporary_debt.rust_call_site_maximum[0].replace(
+          'lock_session_user',
+          'equal_count_swap',
+        );
+    },
+  ]) {
+    const candidate = structuredClone(policy);
+    mutate(candidate);
+    assert.throws(
+      () => observeRepository(candidate),
+      /does not match the fixed ADR-0016 enforcement anchor/,
+    );
+  }
 });
 
 test('generated evidence cannot authorize equal-count routine or caller swaps', () => {
@@ -186,6 +277,25 @@ test('SECURITY DEFINER helpers require the declared fixed safe search_path', () 
         },
       ),
     /lacks required safe search_path/,
+  );
+});
+
+test('RLS helper return types are part of the fixed catalog contract', () => {
+  assert.throws(
+    () =>
+      migration(
+        `CREATE FUNCTION linex.predicate() RETURNS text LANGUAGE sql STABLE SECURITY INVOKER
+         SET search_path = pg_catalog RETURN 'not a predicate';`,
+        {
+          allowedRoutines: [
+            {
+              identity: 'linex.predicate()/function',
+              helper_contract: { ...safeHelperContract, return_type: 'boolean' },
+            },
+          ],
+        },
+      ),
+    /return_type=text, expected boolean/,
   );
 });
 
@@ -604,6 +714,11 @@ test('single-quoted, escaped, and multiline helper bodies are decoded and inspec
       DELETE FROM linex.items;
       RETURN true;
     END'`,
+    String.raw`AS E'BEGIN \u0044ELETE FROM linex.items; RETURN true; END'`,
+    `AS 'BEGIN DE'
+        'LETE FROM linex.items; RETURN true; END'`,
+    `AS 'BEGIN DE' /* nested /* still trivia */
+        */ 'LETE FROM linex.items; RETURN true; END'`,
   ]) {
     assert.throws(
       () =>
@@ -622,6 +737,58 @@ test('single-quoted, escaped, and multiline helper bodies are decoded and inspec
       /contains forbidden helper DML/,
     );
   }
+});
+
+test('RLS helpers reject non-call side effects, row locks, and non-reviewed exception paths', () => {
+  for (const [body, expected] of [
+    ['SELECT true FROM linex.items FOR UPDATE', /forbidden helper row lock/],
+    ["BEGIN NOTIFY changed, 'payload'; RETURN true; END", /signaling or session effect/],
+    ['BEGIN CREATE TABLE hidden (id integer); RETURN true; END', /forbidden helper catalog DDL/],
+    ["BEGIN RAISE EXCEPTION 'stop'; END", /forbidden helper RAISE statement/],
+    ["BEGIN RAISE NOTICE 'signal'; RETURN true; END", /forbidden helper RAISE statement/],
+    [
+      'BEGIN RETURN true; EXCEPTION WHEN others THEN RETURN false; END',
+      /non-reviewed helper exception handler/,
+    ],
+  ]) {
+    assert.throws(
+      () =>
+        migration(
+          `CREATE FUNCTION linex.helper() RETURNS boolean LANGUAGE plpgsql STABLE
+           SECURITY INVOKER SET search_path = pg_catalog AS $$ ${body}; $$;`,
+          {
+            allowedRoutines: [
+              {
+                identity: 'linex.helper()/function',
+                helper_contract: { ...safeHelperContract, language: 'plpgsql' },
+              },
+            ],
+          },
+        ),
+      expected,
+    );
+  }
+
+  assert.doesNotThrow(() =>
+    migration(
+      `CREATE FUNCTION linex.safe_parser() RETURNS boolean LANGUAGE plpgsql STABLE
+       SECURITY INVOKER SET search_path = pg_catalog AS $$
+         BEGIN RETURN true; EXCEPTION WHEN invalid_text_representation THEN RETURN false; END;
+       $$;`,
+      {
+        allowedRoutines: [
+          {
+            identity: 'linex.safe_parser()/function',
+            helper_contract: {
+              ...safeHelperContract,
+              allow_exception_handler: true,
+              language: 'plpgsql',
+            },
+          },
+        ],
+      },
+    ),
+  );
 });
 
 test('RLS helpers permit only their reviewed read-only PostgreSQL builtins', () => {
