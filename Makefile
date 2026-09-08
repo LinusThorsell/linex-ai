@@ -55,6 +55,7 @@ lint:
 	node tooling/checks/workflow-policy.mjs
 	node tooling/checks/structure.mjs
 	node tooling/checks/rust-boundaries.mjs
+	node tooling/checks/postgres-boundary.mjs
 	cargo check --workspace --all-targets --locked
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	$(PNPM) run lint

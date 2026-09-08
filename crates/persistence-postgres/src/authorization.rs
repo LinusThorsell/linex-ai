@@ -17,7 +17,7 @@ use linex_domain::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{AssertSqlSafe, PgPool, Postgres, Row, Transaction};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use crate::{
     PersistenceError, PersistenceErrorKind, PostgresPersistence,
@@ -122,7 +122,23 @@ fn assignment_from_row(
     })
 }
 
-const ASSIGNMENT_SELECT: &str = "SELECT assignment.id, assignment.organization_id, \
+const CURRENT_ROLE_ADMIN_FOR_UPDATE: &str = "SELECT organization.lifecycle_state, \
+    organization.authorization_generation, project.id AS project_id, \
+    account.lifecycle_state AS user_state, account.revision AS user_revision \
+ FROM linex.organizations organization \
+ JOIN linex.projects project ON project.organization_id = organization.id AND project.id = $2 \
+ JOIN linex.users account ON account.id = $3 \
+ WHERE organization.id = $1 FOR UPDATE OF organization";
+
+const CURRENT_ROLE_ADMIN_FOR_KEY_SHARE: &str = "SELECT organization.lifecycle_state, \
+    organization.authorization_generation, project.id AS project_id, \
+    account.lifecycle_state AS user_state, account.revision AS user_revision \
+ FROM linex.organizations organization \
+ JOIN linex.projects project ON project.organization_id = organization.id AND project.id = $2 \
+ JOIN linex.users account ON account.id = $3 \
+ WHERE organization.id = $1 FOR KEY SHARE OF organization";
+
+const ASSIGNMENT_BY_ID: &str = "SELECT assignment.id, assignment.organization_id, \
     assignment.project_id, assignment.organization_membership_id, membership.user_id, \
     identity.login, identity.display_name, assignment.role, assignment.revision, \
     assignment.created_at, assignment.updated_at \
@@ -130,7 +146,21 @@ const ASSIGNMENT_SELECT: &str = "SELECT assignment.id, assignment.organization_i
  JOIN linex.organization_memberships membership \
    ON membership.id = assignment.organization_membership_id \
   AND membership.organization_id = assignment.organization_id \
- JOIN linex.github_identities identity ON identity.user_id = membership.user_id";
+ JOIN linex.github_identities identity ON identity.user_id = membership.user_id \
+ WHERE assignment.organization_id = $1 AND assignment.project_id = $2 AND assignment.id = $3";
+
+const ASSIGNMENT_PAGE: &str = "SELECT assignment.id, assignment.organization_id, \
+    assignment.project_id, assignment.organization_membership_id, membership.user_id, \
+    identity.login, identity.display_name, assignment.role, assignment.revision, \
+    assignment.created_at, assignment.updated_at \
+ FROM linex.project_role_assignments assignment \
+ JOIN linex.organization_memberships membership \
+   ON membership.id = assignment.organization_membership_id \
+  AND membership.organization_id = assignment.organization_id \
+ JOIN linex.github_identities identity ON identity.user_id = membership.user_id \
+ WHERE assignment.organization_id = $1 AND assignment.project_id = $2 \
+   AND ($3::timestamptz IS NULL OR (assignment.created_at, assignment.id) > ($3, $4)) \
+ ORDER BY assignment.created_at, assignment.id LIMIT $5";
 
 async fn begin_for_grant<C: linex_application::Capability>(
     pool: &PgPool,
@@ -189,22 +219,12 @@ async fn require_current_role_admin<C: linex_application::Capability>(
     lock_for_update: bool,
 ) -> Result<(OrganizationId, ProjectId), TenancyFailure> {
     let (organization_id, project_id) = project_scope(grant)?;
-    let lock = if lock_for_update {
-        "FOR UPDATE OF organization"
+    let query = if lock_for_update {
+        sqlx::query(CURRENT_ROLE_ADMIN_FOR_UPDATE)
     } else {
-        "FOR KEY SHARE OF organization"
+        sqlx::query(CURRENT_ROLE_ADMIN_FOR_KEY_SHARE)
     };
-    let query = format!(
-        "SELECT organization.lifecycle_state, organization.authorization_generation, \
-            project.id AS project_id, account.lifecycle_state AS user_state, \
-            account.revision AS user_revision \
-         FROM linex.organizations organization \
-         JOIN linex.projects project ON project.organization_id = organization.id AND project.id = $2 \
-         JOIN linex.users account ON account.id = $3 \
-         WHERE organization.id = $1 {lock}"
-    );
-    // The only interpolation is the closed lock clause selected above.
-    let row = sqlx::query(AssertSqlSafe(query))
+    let row = query
         .bind(organization_id.as_uuid())
         .bind(project_id.as_uuid())
         .bind(grant.actor_user_id().as_uuid())
@@ -322,11 +342,7 @@ async fn assignment_by_id(
     project_id: ProjectId,
     assignment_id: ProjectRoleAssignmentId,
 ) -> Result<ProjectRoleAssignmentRecord, TenancyFailure> {
-    let query = format!(
-        "{ASSIGNMENT_SELECT} WHERE assignment.organization_id = $1 AND assignment.project_id = $2 AND assignment.id = $3"
-    );
-    // This string is composed only from the module-private constant SELECT.
-    let row = sqlx::query(AssertSqlSafe(query))
+    let row = sqlx::query(ASSIGNMENT_BY_ID)
         .bind(organization_id.as_uuid())
         .bind(project_id.as_uuid())
         .bind(assignment_id.as_uuid())
@@ -598,11 +614,7 @@ impl PostgresPersistence {
                     Some(p.id.as_uuid()),
                 )
             });
-            let query = format!(
-                "{ASSIGNMENT_SELECT} WHERE assignment.organization_id = $1 AND assignment.project_id = $2 AND ($3::timestamptz IS NULL OR (assignment.created_at, assignment.id) > ($3, $4)) ORDER BY assignment.created_at, assignment.id LIMIT $5"
-            );
-            // This string is composed only from the module-private constant SELECT.
-            let rows = sqlx::query(AssertSqlSafe(query))
+            let rows = sqlx::query(ASSIGNMENT_PAGE)
                 .bind(organization_id.as_uuid())
                 .bind(project_id.as_uuid())
                 .bind(after_time)
