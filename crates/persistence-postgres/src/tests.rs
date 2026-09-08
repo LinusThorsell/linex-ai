@@ -2,8 +2,8 @@ use std::{borrow::Cow, collections::BTreeSet, future::Future, sync::Arc, time::D
 
 use linex_application::{
     AcceptedAuthorization, AddMembershipCommand, AddProjectRoleCommand, AuthFailure,
-    AuthenticatedUserContext, AuthorizationBasis, CreateOrganizationCommand, CsrfToken,
-    CurrentSessionInvalidator, IdempotencyInput, IdentityBootstrapRepository,
+    AuthenticatedUserContext, AuthorizationBasis, CleanupBatchSize, CreateOrganizationCommand,
+    CsrfToken, CurrentSessionInvalidator, IdempotencyInput, IdentityBootstrapRepository,
     ListProjectRoleAssignments, ManageProjectRoleAssignments, NormalizedProviderIdentity,
     OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionOutcome,
     OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization, PlatformAdminContext,
@@ -30,9 +30,15 @@ use crate::{
     ConnectionSecurity, MigrationDatabaseOptions, PersistenceErrorKind, PostgresMigrator,
     PostgresPersistence, ReadinessState, RuntimeDatabaseOptions, RuntimePoolConfig, SessionPolicy,
     compatibility::verify_history,
-    context::{begin_test_context, begin_test_identity_context, install_active_tenant_barrier},
+    context::{
+        begin_test_context, begin_test_identity_context, install_active_tenant_barrier,
+        lock_user_state,
+    },
     migrations::embedded_migrator,
-    session::{revoke_all_for_user_in_transaction, revoke_current_in_transaction},
+    session::{
+        purge_expired_sessions_in_transaction, purge_expired_sessions_with_raw_limit_for_test,
+        revoke_all_for_user_in_transaction, revoke_current_in_transaction,
+    },
 };
 
 #[test]
@@ -461,9 +467,9 @@ async fn postgres_m2_2_contract() {
         (true, Some("schema_upgrade".to_owned()), true, true)
     );
 
-    // An upgrade from version 4 to version 5 must install the
-    // replacement-aware purge without rewriting either released migration. A live rotation ancestor remains
-    // available for logout traversal after bounded cleanup runs.
+    // Version 5 intentionally remains an occupied no-op in the unreleased
+    // rewrite. After the remaining versions install, Rust-owned bounded
+    // cleanup must retain a live rotation ancestor for logout traversal.
     drop(migration);
     reset_schema(&migration_url).await;
     let mut migration = migration_connection(&migration_url).await;
@@ -525,10 +531,22 @@ async fn postgres_m2_2_contract() {
     drop(migration);
     migrate(&runtime_url, &migration_url).await;
     let mut migration = migration_connection(&migration_url).await;
-    let _: i32 = sqlx::query_scalar("SELECT linex.purge_expired_sessions(1000)")
-        .fetch_one(&mut migration)
-        .await
-        .unwrap();
+    sqlx::query(
+        "WITH expired AS (\
+            SELECT id FROM linex.sessions WHERE \
+                absolute_expires_at <= transaction_timestamp() OR (\
+                    revocation_reason IS DISTINCT FROM 'rotation' AND (\
+                        revoked_at IS NOT NULL OR inactivity_expires_at <= transaction_timestamp()\
+                    )\
+                ) \
+            ORDER BY LEAST(inactivity_expires_at, absolute_expires_at), id \
+            LIMIT 1000 FOR UPDATE SKIP LOCKED\
+         ) DELETE FROM linex.sessions AS session USING expired \
+           WHERE session.id = expired.id",
+    )
+    .execute(&mut migration)
+    .await
+    .unwrap();
     let retained_lineage: i64 =
         sqlx::query_scalar("SELECT count(*) FROM linex.sessions WHERE id = $1")
             .bind(lineage_ancestor.as_uuid())
@@ -857,12 +875,17 @@ async fn postgres_m2_2_contract() {
             "migration 4 accepted invalid session state: {invalid_update}"
         );
     }
-    let missing_user_lock: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
-        .bind(UserId::generate().as_uuid())
-        .fetch_one(auth_persistence.test_pool())
-        .await
-        .unwrap();
-    assert!(!missing_user_lock);
+    let mut missing_user_transaction =
+        begin_test_identity_context(auth_persistence.test_pool(), "session_protocol")
+            .await
+            .unwrap();
+    assert_eq!(
+        lock_user_state(&mut missing_user_transaction, UserId::generate())
+            .await
+            .unwrap(),
+        None
+    );
+    missing_user_transaction.rollback().await.unwrap();
     let successful_attempt_id = OAuthAttemptId::generate();
     OAuthAttemptStore::create(
         &auth_persistence,
@@ -1690,22 +1713,54 @@ async fn postgres_m2_2_contract() {
         Err(SessionFailure::Invalid)
     ));
 
-    assert!(
-        sqlx::query("DELETE FROM linex.sessions WHERE verifier_hash = $1")
-            .bind(session_hash.as_slice())
-            .execute(auth_persistence.test_pool())
+    let unauthorized_delete = sqlx::query("DELETE FROM linex.sessions WHERE verifier_hash = $1")
+        .bind(session_hash.as_slice())
+        .execute(auth_persistence.test_pool())
+        .await
+        .unwrap();
+    assert_eq!(unauthorized_delete.rows_affected(), 0);
+    let guarded_session = auth_persistence
+        .issue(SessionIssue {
+            id: SessionId::generate(),
+            user_id: first.user_id,
+            verifier_hash: SessionVerifierHash::new([0xB5; 32]),
+            csrf_token: CsrfToken::new([0xB6; 32]),
+        })
+        .await
+        .unwrap();
+    let mut valid_cleanup_context =
+        begin_test_identity_context(auth_persistence.test_pool(), "session_protocol")
             .await
-            .is_err()
-    );
-    for invalid_bound in [0, 1001] {
-        assert!(
-            sqlx::query_scalar::<_, i32>("SELECT linex.purge_expired_sessions($1)")
-                .bind(invalid_bound)
-                .fetch_one(auth_persistence.test_pool())
+            .unwrap();
+    let nonexpired_delete = sqlx::query("DELETE FROM linex.sessions WHERE id = $1")
+        .bind(guarded_session.id.as_uuid())
+        .execute(&mut *valid_cleanup_context)
+        .await
+        .unwrap();
+    assert_eq!(nonexpired_delete.rows_affected(), 0);
+    valid_cleanup_context.commit().await.unwrap();
+    assert!(CleanupBatchSize::new(0).is_err());
+    assert!(CleanupBatchSize::new(1_001).is_err());
+    for invalid_limit in [0, 1_001] {
+        let mut invalid_cleanup =
+            begin_test_identity_context(auth_persistence.test_pool(), "session_protocol")
                 .await
-                .is_err()
+                .unwrap();
+        assert_eq!(
+            purge_expired_sessions_with_raw_limit_for_test(&mut invalid_cleanup, invalid_limit,)
+                .await
+                .unwrap(),
+            0
         );
+        invalid_cleanup.commit().await.unwrap();
     }
+    let mut cleanup = begin_test_identity_context(auth_persistence.test_pool(), "session_protocol")
+        .await
+        .unwrap();
+    purge_expired_sessions_in_transaction(&mut cleanup, CleanupBatchSize::STANDARD)
+        .await
+        .unwrap();
+    cleanup.commit().await.unwrap();
     let purge_plan = sqlx::query_scalar::<_, String>(
         "EXPLAIN (FORMAT TEXT) WITH expired AS (\
             SELECT id FROM linex.sessions \
@@ -1725,6 +1780,69 @@ async fn postgres_m2_2_contract() {
     .join("\n");
     assert!(purge_plan.contains("Limit"));
     assert!(purge_plan.contains("LockRows"));
+
+    // A cleanup worker must skip a row locked by another connection instead
+    // of blocking the batch, then remove it after the competing transaction
+    // releases the lock.
+    let locked_expired = SessionId::generate();
+    let unlocked_expired = SessionId::generate();
+    for (session_id, verifier, csrf) in [
+        (locked_expired, [0xB1_u8; 32], [0xB2_u8; 32]),
+        (unlocked_expired, [0xB3_u8; 32], [0xB4_u8; 32]),
+    ] {
+        sqlx::query(
+            "INSERT INTO linex.sessions (id, user_id, verifier_hash, created_at, last_seen_at, \
+                inactivity_expires_at, absolute_expires_at, revoked_at, \
+                inactivity_timeout_seconds, csrf_token, revocation_reason) \
+             VALUES ($1, $2, $3, transaction_timestamp() - interval '20 days', \
+                transaction_timestamp() - interval '19 days', \
+                transaction_timestamp() - interval '18 days', \
+                transaction_timestamp() + interval '5 days', \
+                transaction_timestamp() - interval '17 days', 604800, $4, 'user_wide')",
+        )
+        .bind(session_id.as_uuid())
+        .bind(first.user_id.as_uuid())
+        .bind(verifier.as_slice())
+        .bind(csrf.as_slice())
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    }
+    let mut locked_row = migration.begin().await.unwrap();
+    sqlx::query("SELECT id FROM linex.sessions WHERE id = $1 FOR UPDATE")
+        .bind(locked_expired.as_uuid())
+        .execute(&mut *locked_row)
+        .await
+        .unwrap();
+    let mut cleanup = begin_test_identity_context(auth_persistence.test_pool(), "session_protocol")
+        .await
+        .unwrap();
+    purge_expired_sessions_in_transaction(&mut cleanup, CleanupBatchSize::STANDARD)
+        .await
+        .unwrap();
+    cleanup.commit().await.unwrap();
+    let remaining_during_lock: Vec<uuid::Uuid> =
+        sqlx::query_scalar("SELECT id FROM linex.sessions WHERE id = ANY($1) ORDER BY id")
+            .bind([locked_expired.as_uuid(), unlocked_expired.as_uuid()])
+            .fetch_all(&mut *locked_row)
+            .await
+            .unwrap();
+    assert_eq!(remaining_during_lock, [locked_expired.as_uuid()]);
+    locked_row.rollback().await.unwrap();
+    let mut cleanup = begin_test_identity_context(auth_persistence.test_pool(), "session_protocol")
+        .await
+        .unwrap();
+    purge_expired_sessions_in_transaction(&mut cleanup, CleanupBatchSize::STANDARD)
+        .await
+        .unwrap();
+    cleanup.commit().await.unwrap();
+    let expired_remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM linex.sessions WHERE id = ANY($1)")
+            .bind([locked_expired.as_uuid(), unlocked_expired.as_uuid()])
+            .fetch_one(&mut migration)
+            .await
+            .unwrap();
+    assert_eq!(expired_remaining, 0);
     sqlx::query(
         "UPDATE linex.sessions SET \
             created_at = transaction_timestamp() - interval '8 days', \
@@ -1924,15 +2042,19 @@ async fn postgres_m2_2_contract() {
         .await
         .unwrap();
     assert_eq!(platform_count, 1);
-    let foreign_exact_delete = sqlx::query_scalar::<_, i32>(
-        "SELECT linex.delete_expired_organization_idempotency($1, $2, $3)",
+    let foreign_exact_delete = sqlx::query(
+        "DELETE FROM linex.organization_idempotency_records \
+         WHERE organization_id = $1 AND actor_user_id = $2 \
+           AND operation = 'membership.add' AND key_hash = $3 \
+           AND expires_at <= transaction_timestamp()",
     )
     .bind(organization_b.as_uuid())
     .bind(administrator.as_uuid())
     .bind([0xC7_u8; 32].as_slice())
-    .fetch_one(&mut *platform_organization)
-    .await;
-    assert!(foreign_exact_delete.is_err());
+    .execute(&mut *platform_organization)
+    .await
+    .unwrap();
+    assert_eq!(foreign_exact_delete.rows_affected(), 0);
     platform_organization.rollback().await.unwrap();
     assert_context_cleared(&persistence).await;
 
@@ -1947,13 +2069,17 @@ async fn postgres_m2_2_contract() {
     )
     .await
     .unwrap();
-    let wrong_actor_exact_delete =
-        sqlx::query_scalar::<_, i32>("SELECT linex.delete_expired_platform_idempotency($1, $2)")
-            .bind(member_a.as_uuid())
-            .bind([0xC8_u8; 32].as_slice())
-            .fetch_one(&mut *platform_wrong_actor)
-            .await;
-    assert!(wrong_actor_exact_delete.is_err());
+    let wrong_actor_exact_delete = sqlx::query(
+        "DELETE FROM linex.platform_idempotency_records \
+         WHERE actor_user_id = $1 AND operation = 'organization.create' AND key_hash = $2 \
+           AND expires_at <= transaction_timestamp()",
+    )
+    .bind(member_a.as_uuid())
+    .bind([0xC8_u8; 32].as_slice())
+    .execute(&mut *platform_wrong_actor)
+    .await
+    .unwrap();
+    assert_eq!(wrong_actor_exact_delete.rows_affected(), 0);
     platform_wrong_actor.rollback().await.unwrap();
     assert_context_cleared(&persistence).await;
 
@@ -2458,6 +2584,38 @@ async fn postgres_m2_3_contract() {
     assert!(replay.replayed);
     assert_eq!(replay.organization.id, created.organization.id);
     assert_eq!(replay.first_owner.id, created.first_owner.id);
+    let mut platform_delete_guard = begin_test_context(
+        persistence.test_pool(),
+        "platform_global",
+        String::new(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let nonexpired_platform_delete = sqlx::query(
+        "DELETE FROM linex.platform_idempotency_records \
+         WHERE actor_user_id = $1 AND operation = 'organization.create' AND key_hash = $2",
+    )
+    .bind(admin_identity.user_id.as_uuid())
+    .bind(create.idempotency.key_hash.as_slice())
+    .execute(&mut *platform_delete_guard)
+    .await
+    .unwrap();
+    assert_eq!(nonexpired_platform_delete.rows_affected(), 0);
+    let nonexpired_platform_lock_update = sqlx::query(
+        "UPDATE linex.platform_idempotency_records SET id = id \
+         WHERE actor_user_id = $1 AND operation = 'organization.create' AND key_hash = $2",
+    )
+    .bind(admin_identity.user_id.as_uuid())
+    .bind(create.idempotency.key_hash.as_slice())
+    .execute(&mut *platform_delete_guard)
+    .await
+    .unwrap();
+    assert_eq!(nonexpired_platform_lock_update.rows_affected(), 0);
+    platform_delete_guard.commit().await.unwrap();
     let mut mismatch = create.clone();
     mismatch.idempotency.request_fingerprint = [0xFE; 32];
     assert_eq!(
@@ -2508,6 +2666,42 @@ async fn postgres_m2_3_contract() {
         .unwrap();
     assert!(add_replay.replayed);
     assert_eq!(add_replay.membership.id, added.membership.id);
+    let mut organization_delete_guard = begin_test_context(
+        persistence.test_pool(),
+        "tenant",
+        organization_id.to_string(),
+        owner_identity.user_id.to_string(),
+        "",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let nonexpired_organization_delete = sqlx::query(
+        "DELETE FROM linex.organization_idempotency_records \
+         WHERE organization_id = $1 AND actor_user_id = $2 \
+           AND operation = 'membership.add' AND key_hash = $3",
+    )
+    .bind(organization_id.as_uuid())
+    .bind(owner_identity.user_id.as_uuid())
+    .bind(add.idempotency.key_hash.as_slice())
+    .execute(&mut *organization_delete_guard)
+    .await
+    .unwrap();
+    assert_eq!(nonexpired_organization_delete.rows_affected(), 0);
+    let nonexpired_organization_lock_update = sqlx::query(
+        "UPDATE linex.organization_idempotency_records SET id = id \
+         WHERE organization_id = $1 AND actor_user_id = $2 \
+           AND operation = 'membership.add' AND key_hash = $3",
+    )
+    .bind(organization_id.as_uuid())
+    .bind(owner_identity.user_id.as_uuid())
+    .bind(add.idempotency.key_hash.as_slice())
+    .execute(&mut *organization_delete_guard)
+    .await
+    .unwrap();
+    assert_eq!(nonexpired_organization_lock_update.rows_affected(), 0);
+    organization_delete_guard.commit().await.unwrap();
     let duplicate = AddMembershipCommand {
         membership_id: MembershipId::generate(),
         idempotency: test_idempotency(0x22),
@@ -2590,6 +2784,34 @@ async fn postgres_m2_3_contract() {
         admin_identity.user_id,
     )
     .await;
+    let mut organization_lock_only_update = begin_test_context(
+        persistence.test_pool(),
+        "platform_organization",
+        organization_two.to_string(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let expired_organization_record: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM linex.organization_idempotency_records \
+         WHERE expires_at <= transaction_timestamp() ORDER BY expires_at, id LIMIT 1",
+    )
+    .fetch_one(&mut *organization_lock_only_update)
+    .await
+    .unwrap();
+    assert!(
+        sqlx::query("UPDATE linex.organization_idempotency_records SET id = $2 WHERE id = $1")
+            .bind(expired_organization_record)
+            .bind(IdempotencyRecordId::generate().as_uuid())
+            .execute(&mut *organization_lock_only_update)
+            .await
+            .is_err(),
+        "lock-only UPDATE(id) privilege must not mutate an expired organization record"
+    );
+    organization_lock_only_update.rollback().await.unwrap();
     let mut membership_expiry = migration_connection(&migration_url).await;
     install_platform_test_context(
         &mut membership_expiry,
@@ -3053,6 +3275,34 @@ async fn postgres_m2_3_contract() {
     ));
 
     insert_expired_platform_idempotency_backlog(&persistence, admin_identity.user_id).await;
+    let mut platform_lock_only_update = begin_test_context(
+        persistence.test_pool(),
+        "platform_global",
+        String::new(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let expired_platform_record: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM linex.platform_idempotency_records \
+         WHERE expires_at <= transaction_timestamp() ORDER BY expires_at, id LIMIT 1",
+    )
+    .fetch_one(&mut *platform_lock_only_update)
+    .await
+    .unwrap();
+    assert!(
+        sqlx::query("UPDATE linex.platform_idempotency_records SET id = $2 WHERE id = $1")
+            .bind(expired_platform_record)
+            .bind(IdempotencyRecordId::generate().as_uuid())
+            .execute(&mut *platform_lock_only_update)
+            .await
+            .is_err(),
+        "lock-only UPDATE(id) privilege must not mutate an expired platform record"
+    );
+    platform_lock_only_update.rollback().await.unwrap();
     let mut expiry_check = migration_connection(&migration_url).await;
     install_platform_test_context(
         &mut expiry_check,
@@ -3570,8 +3820,8 @@ async fn postgres_m2_4_contract() {
     assert!(
         sqlx::query(
             "INSERT INTO linex.project_role_assignments (id, organization_id, project_id, \
-                organization_membership_id, role, revision, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, 'viewer', 1, transaction_timestamp(), transaction_timestamp())",
+                organization_membership_id, membership_role, role, revision, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, 'member', 'viewer', 1, transaction_timestamp(), transaction_timestamp())",
         )
         .bind(ProjectRoleAssignmentId::generate().as_uuid())
         .bind(organization_id.as_uuid())
@@ -3584,8 +3834,8 @@ async fn postgres_m2_4_contract() {
     assert!(
         sqlx::query(
             "INSERT INTO linex.project_role_assignments (id, organization_id, project_id, \
-                organization_membership_id, role, revision, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, 'viewer', 1, transaction_timestamp(), transaction_timestamp())",
+                organization_membership_id, membership_role, role, revision, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, 'member', 'viewer', 1, transaction_timestamp(), transaction_timestamp())",
         )
         .bind(ProjectRoleAssignmentId::generate().as_uuid())
         .bind(organization_id.as_uuid())
@@ -4057,6 +4307,246 @@ async fn postgres_m2_4_contract() {
             .await,
         Err(TenancyFailure::NotFound)
     );
+
+    // Assignment creation and membership promotion serialize on the
+    // organization before inspecting the target user/membership. Whichever
+    // commits first, the final Owner cannot retain an explicit assignment.
+    let promotion_grant = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let promotion_member_id = concurrent_member.id;
+    let promotion_member_revision = concurrent_member.revision;
+    let assignment_during_promotion = {
+        let replica = Arc::clone(&replica);
+        tokio::spawn(async move {
+            replica
+                .add_project_role(
+                    promotion_grant,
+                    None,
+                    AddProjectRoleCommand {
+                        assignment_id: ProjectRoleAssignmentId::generate(),
+                        membership_id: promotion_member_id,
+                        role: ProjectRole::Viewer,
+                        idempotency: test_idempotency(0x52),
+                    },
+                )
+                .await
+        })
+    };
+    let promotion = {
+        let persistence = Arc::clone(&persistence);
+        tokio::spawn(async move {
+            persistence
+                .change_membership_as_owner(
+                    owner,
+                    promotion_member_id,
+                    promotion_member_revision,
+                    OrganizationRole::Owner,
+                )
+                .await
+        })
+    };
+    let (assignment_during_promotion, promotion) =
+        tokio::join!(assignment_during_promotion, promotion);
+    let promoted_concurrent = promotion.unwrap().unwrap();
+    assert_eq!(promoted_concurrent.role, OrganizationRole::Owner);
+    assert!(matches!(
+        assignment_during_promotion.unwrap(),
+        Ok(_) | Err(TenancyFailure::ProjectRoleNotAssignable)
+    ));
+    let mut race_catalog = begin_test_context(
+        persistence.test_pool(),
+        "platform_organization",
+        organization_id.to_string(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let promotion_final_state: (String, i64) = sqlx::query_as(
+        "SELECT membership.role, count(assignment.id) \
+         FROM linex.organization_memberships membership \
+         LEFT JOIN linex.project_role_assignments assignment \
+           ON assignment.organization_membership_id = membership.id \
+          AND assignment.organization_id = membership.organization_id \
+         WHERE membership.id = $1 AND membership.organization_id = $2 \
+         GROUP BY membership.role",
+    )
+    .bind(promotion_member_id.as_uuid())
+    .bind(organization_id.as_uuid())
+    .fetch_one(&mut *race_catalog)
+    .await
+    .unwrap();
+    assert_eq!(promotion_final_state, ("owner".to_owned(), 0));
+    race_catalog.rollback().await.unwrap();
+
+    let demoted_concurrent = persistence
+        .change_membership_as_owner(
+            owner,
+            promoted_concurrent.id,
+            promoted_concurrent.revision,
+            OrganizationRole::Member,
+        )
+        .await
+        .unwrap();
+
+    // Assignment creation and membership removal have the same serialized
+    // outcome: creation either loses authority or commits before removal,
+    // which then atomically removes the assignment and membership.
+    let removal_grant = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let removal_member_id = demoted_concurrent.id;
+    let removal_member_revision = demoted_concurrent.revision;
+    let assignment_during_removal = {
+        let persistence = Arc::clone(&persistence);
+        tokio::spawn(async move {
+            persistence
+                .add_project_role(
+                    removal_grant,
+                    None,
+                    AddProjectRoleCommand {
+                        assignment_id: ProjectRoleAssignmentId::generate(),
+                        membership_id: removal_member_id,
+                        role: ProjectRole::Developer,
+                        idempotency: test_idempotency(0x53),
+                    },
+                )
+                .await
+        })
+    };
+    let removal = {
+        let replica = Arc::clone(&replica);
+        tokio::spawn(async move {
+            replica
+                .remove_membership_as_owner(owner, removal_member_id, removal_member_revision)
+                .await
+        })
+    };
+    let (assignment_during_removal, removal) = tokio::join!(assignment_during_removal, removal);
+    removal.unwrap().unwrap();
+    assert!(matches!(
+        assignment_during_removal.unwrap(),
+        Ok(_) | Err(TenancyFailure::NotFound)
+    ));
+    let mut race_catalog = begin_test_context(
+        persistence.test_pool(),
+        "platform_organization",
+        organization_id.to_string(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let removal_final_state: (i64, i64) = sqlx::query_as(
+        "SELECT \
+            (SELECT count(*) FROM linex.organization_memberships \
+             WHERE id = $1 AND organization_id = $2), \
+            (SELECT count(*) FROM linex.project_role_assignments \
+             WHERE organization_membership_id = $1 AND organization_id = $2)",
+    )
+    .bind(removal_member_id.as_uuid())
+    .bind(organization_id.as_uuid())
+    .fetch_one(&mut *race_catalog)
+    .await
+    .unwrap();
+    assert_eq!(removal_final_state, (0, 0));
+    race_catalog.rollback().await.unwrap();
+
+    // Target suspension and assignment creation serialize on the same user
+    // row. Creation may commit first and remain stored, or observe suspension
+    // and fail; the suspended user is unauthorized in either outcome.
+    let suspension_member = persistence
+        .add_membership_as_owner(
+            owner,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new("roles-concurrent@example.invalid").unwrap(),
+                role: OrganizationRole::Member,
+                idempotency: test_idempotency(0x54),
+            },
+        )
+        .await
+        .unwrap()
+        .membership;
+    let suspension_grant = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let assignment_during_suspension = {
+        let replica = Arc::clone(&replica);
+        tokio::spawn(async move {
+            replica
+                .add_project_role(
+                    suspension_grant,
+                    None,
+                    AddProjectRoleCommand {
+                        assignment_id: ProjectRoleAssignmentId::generate(),
+                        membership_id: suspension_member.id,
+                        role: ProjectRole::Operator,
+                        idempotency: test_idempotency(0x55),
+                    },
+                )
+                .await
+        })
+    };
+    let target_suspension = {
+        let persistence = Arc::clone(&persistence);
+        tokio::spawn(async move {
+            persistence
+                .transition_user(
+                    global_admin,
+                    &AdministrativeReason::new("Target assignment race verification").unwrap(),
+                    concurrent_identity.user_id,
+                    Revision::new(1).unwrap(),
+                    UserState::Suspended,
+                    &[10_001],
+                )
+                .await
+        })
+    };
+    let (assignment_during_suspension, target_suspension) =
+        tokio::join!(assignment_during_suspension, target_suspension);
+    let suspended_concurrent = target_suspension.unwrap().unwrap();
+    assert!(matches!(
+        assignment_during_suspension.unwrap(),
+        Ok(_) | Err(TenancyFailure::NotFound)
+    ));
+    let suspended_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        concurrent_identity.user_id,
+        CorrelationId::generate(),
+    );
+    assert_eq!(
+        authorize_project::<RequestMerge>(replica.as_ref(), suspended_authenticated, project_id,)
+            .await,
+        Err(TenancyFailure::Forbidden)
+    );
+    persistence
+        .transition_user(
+            global_admin,
+            &AdministrativeReason::new("Target assignment race cleanup").unwrap(),
+            concurrent_identity.user_id,
+            suspended_concurrent.revision,
+            UserState::Active,
+            &[10_001],
+        )
+        .await
+        .unwrap();
 
     // Promotion implicitly revokes every explicit assignment. Demotion never
     // resurrects one, and a fresh assignment is removed with membership.
@@ -4645,6 +5135,27 @@ async fn postgres_m2_5_contract() {
     )
     .bind(developer_identity.user_id.as_uuid())
     .execute(&mut *tenant_identity_write)
+    .await;
+    assert!(lifecycle_update.is_err());
+    tenant_identity_write.rollback().await.unwrap();
+
+    let mut tenant_identity_write = begin_test_context(
+        persistence.test_pool(),
+        "tenant",
+        organization_a.to_string(),
+        viewer_identity.user_id.to_string(),
+        "",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "SELECT pg_catalog.set_config(\
+            'linex.eligible_email', 'rls-developer@example.invalid', true\
+        )",
+    )
+    .execute(&mut *tenant_identity_write)
     .await
     .unwrap();
     let identity_update =
@@ -4663,11 +5174,10 @@ async fn postgres_m2_5_contract() {
     .unwrap();
     assert_eq!(
         (
-            lifecycle_update.rows_affected(),
             identity_update.rows_affected(),
-            email_delete.rows_affected(),
+            email_delete.rows_affected()
         ),
-        (0, 0, 0)
+        (0, 0)
     );
     tenant_identity_write.commit().await.unwrap();
     assert_context_cleared(&persistence).await;
@@ -4991,12 +5501,11 @@ async fn postgres_m2_5_contract() {
     .execute(&mut *malformed_email_context)
     .await
     .unwrap();
-    let malformed_email_visible: (bool, i64) =
-        sqlx::query_as("SELECT linex.context_is_valid(), (SELECT count(*) FROM linex.users)")
-            .fetch_one(&mut *malformed_email_context)
-            .await
-            .unwrap();
-    assert_eq!(malformed_email_visible, (false, 0));
+    let malformed_email_visible: i64 = sqlx::query_scalar("SELECT count(*) FROM linex.users")
+        .fetch_one(&mut *malformed_email_context)
+        .await
+        .unwrap();
+    assert_eq!(malformed_email_visible, 0);
     malformed_email_context.commit().await.unwrap();
     assert_context_cleared(&persistence).await;
 

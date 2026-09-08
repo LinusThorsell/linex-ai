@@ -1,17 +1,18 @@
 //! PostgreSQL-backed one-time OAuth attempts and safe completion results.
 
 use linex_application::{
-    AuthFailure, BoxFuture, OAuthAttemptClaim, OAuthAttemptCreate, OAuthAttemptStore,
-    OAuthCallbackFinalizer, OAuthCompletion, OAuthCompletionOutcome, OAuthCompletionStore,
-    OAuthFailureFinalization, OAuthLoginFinalization, ProtocolSecret, RetryAfterSeconds,
-    SessionRecord,
+    AuthFailure, BoxFuture, CleanupBatchSize, OAuthAttemptClaim, OAuthAttemptCreate,
+    OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletion, OAuthCompletionOutcome,
+    OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization, ProtocolSecret,
+    RetryAfterSeconds, SessionRecord,
 };
-use linex_domain::{CorrelationId, OAuthAttemptId, UtcTimestamp};
+use linex_domain::{CorrelationId, OAuthAttemptId, UserState, UtcTimestamp};
 use sqlx::Row;
 
 use crate::{
     PostgresPersistence,
-    context::{IdentityOperation, begin_identity},
+    context::{IdentityOperation, begin_identity, lock_user_state},
+    session::purge_expired_sessions_in_transaction,
 };
 
 fn unavailable() -> AuthFailure {
@@ -263,22 +264,13 @@ impl OAuthCallbackFinalizer for PostgresPersistence {
             let mut transaction = begin_identity(&self.pool, IdentityOperation::OauthProtocol)
                 .await
                 .map_err(|_| unavailable())?;
-            let user_exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
-                .bind(finalization.user_id.as_uuid())
-                .fetch_one(&mut *transaction)
+            let state = lock_user_state(&mut transaction, finalization.user_id)
                 .await
                 .map_err(|_| unavailable())?;
-            if !user_exists {
+            if state.is_none() {
                 return Err(AuthFailure::Internal);
             }
-            let active: bool = sqlx::query_scalar(
-                "SELECT lifecycle_state = 'active' FROM linex.users WHERE id = $1",
-            )
-            .bind(finalization.user_id.as_uuid())
-            .fetch_one(&mut *transaction)
-            .await
-            .map_err(|_| unavailable())?;
-            if !active {
+            if state != Some(UserState::Active) {
                 let affected = sqlx::query(
                     "UPDATE linex.oauth_authorization_attempts \
                      SET status = 'failed', completed_at = transaction_timestamp(), \
@@ -321,8 +313,7 @@ impl OAuthCallbackFinalizer for PostgresPersistence {
             if affected != 1 {
                 return Err(AuthFailure::InvalidFlow);
             }
-            sqlx::query_scalar::<_, i32>("SELECT linex.purge_expired_sessions(1000)")
-                .fetch_one(&mut *transaction)
+            purge_expired_sessions_in_transaction(&mut transaction, CleanupBatchSize::STANDARD)
                 .await
                 .map_err(|_| unavailable())?;
             let inactivity_seconds =

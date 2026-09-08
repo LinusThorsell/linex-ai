@@ -37,10 +37,12 @@ pub use ports::{
 pub use projections::{DeveloperProjectProjection, ViewerProjectProjection};
 pub use resource_access::*;
 pub use tenancy::{
-    AddMembershipCommand, AddProjectRoleCommand, AdminAccessReason, CreateOrganizationCommand,
-    CurrentOrganizationRecord, IdempotencyInput, MembershipCreation, MembershipPagePosition,
-    MembershipRecord, OrganizationCreation, OrganizationPagePosition, OrganizationRecord, Page,
-    ProjectRoleAssignmentRecord, ProjectRoleCreation, ProjectRolePagePosition, TenancyFailure,
-    UserRecord,
+    AddMembershipCommand, AddProjectRoleCommand, AdminAccessReason, CleanupBatchSize,
+    CreateOrganizationCommand, CurrentOrganizationRecord, EligibleUserFacts, IdempotencyInput,
+    IdempotencyOperation, InvalidCleanupBatchSize, MembershipCreation, MembershipMutationDecision,
+    MembershipPagePosition, MembershipRecord, OrganizationCreation, OrganizationPagePosition,
+    OrganizationRecord, Page, ProjectRoleAssignmentRecord, ProjectRoleCreation,
+    ProjectRolePagePosition, TenancyFailure, UserRecord, decide_email_admission,
+    decide_membership_mutation, decide_project_role_assignment_target,
 };
 pub use tenant_job::{TenantJob, TenantJobScope};

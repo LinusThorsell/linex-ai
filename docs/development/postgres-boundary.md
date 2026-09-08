@@ -12,11 +12,25 @@ The boundary has two deliberately separate machine-readable layers:
   compatibility/integration catalog references. It detects an incomplete or stale inventory but
   does not authorize additions.
 
-Both layers are delete-only during M2R.2. Removing temporary debt or inlining an RLS candidate
-requires regenerating the observations, while the fixed ADR maximum does not need to change.
-Adding a helper, trigger, application caller, debt occurrence, built-in helper call, or broader
-grant still fails even if the generated file is refreshed. Such an expansion requires an
-owner-approved superseding ADR.
+The fixed policy remains delete-only throughout M2R. M2R.2 consumed every temporary-debt
+definition, trigger, and Rust caller and regenerated only the observations; it did not edit or
+refingerprint the authority. Adding a helper, trigger, application caller, debt occurrence,
+built-in helper call, or broader grant still fails even if the generated file is refreshed. Such
+an expansion requires an owner-approved superseding ADR.
+
+The post-M2R.2 generated source state is 11 helper identities represented by 15 historical
+definitions, zero removable definitions, zero triggers, zero Rust user-defined-routine calls, 37
+historical policy-helper references, 30 final policies, seven policy removals, 22 routine
+grant/revoke statements, and 17 exact catalog references. The maximum set did not become an
+editable inventory: `postgres-boundary-policy.json` retains SHA-256
+`2d66ef81a88232d615ede6d19a2853d70ccc38dd441d28e96b7cc89e19fdd6c2`.
+
+All remaining routines are side-effect-free and policy-only. Ten are `SECURITY INVOKER`.
+`context_user_is_active()` is the sole `SECURITY DEFINER` helper because querying the context
+user through ordinary forced RLS while membership policies are being evaluated would recurse. It
+accepts no caller ID, returns one boolean, has a fixed `pg_catalog` search path and migration
+owner, and is executable only by runtime. Readiness verifies the canonical definition of every
+helper and production code never calls one directly.
 
 ## What is checked
 

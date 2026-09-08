@@ -8,10 +8,11 @@ grants, and forced RLS before reporting ready.
 
 ## M2R transition and mandatory local reset
 
-The detailed schema-8 catalog below describes the currently implemented M2.5
-database until M2R is complete. Its application-callable routines and business
-triggers are legacy migration targets, not patterns for new work. Do not begin
-Milestone 3+ implementation or add another such routine/trigger.
+The detailed schema-8 catalog below describes the rewritten M2R.2 database.
+Application-callable routines and business triggers have been removed; the
+remaining 11 user-defined routines are side-effect-free, policy-only RLS
+helpers. M2R.3 and Milestone 2R are not complete, so do not begin Milestone 3+
+implementation or add another routine/trigger.
 
 ADR-0016 authorizes migrations 1–8 to be rewritten in place because Linex has
 not been deployed and every current database is disposable. During M2R, a
@@ -91,13 +92,14 @@ The initial forward-only versions are:
 
 1. `identity_tenant_foundation`: `linex.users`, `linex.organizations`, UUIDv7 checks, `timestamptz`, and forced default-deny organization RLS.
 2. `rls_context_and_runtime_grants`: safe context functions, the organization policy, migration-history read access, and exact runtime grants.
-3. `github_oauth_identity`: numeric GitHub identities, verified-email snapshots, one-time authorization/completion records, minimum sessions, pre-authentication rate limits, bounded expired/revoked-session cleanup, constraints, indexes, and exact runtime grants.
-4. `server_side_sessions`: invalidates unreleased schema-v3 sessions, pins inactivity policy and 32-byte CSRF state into new sessions, records bounded revocation/rotation lineage, adds cleanup/user/replacement indexes, and grants only the exact one-user locking function required for lifecycle serialization.
-5. `retain_session_rotation_lineage`: replaces the bounded purge function so rotation ancestors remain available through their shared absolute deadline while other expired or revoked sessions remain eligible for cleanup.
-6. `organization_membership_administration`: extends global users with active/suspended lifecycle, completes organization attributes, and adds memberships, append-only audit, scoped idempotency, exact contexts/RLS/grants, and bounded cleanup functions.
-7. `project_roles_authorization_kernel`: adds the minimal project authorization root, membership-bound project roles, organization authorization generations, project-attributed audit, and exact project/assignment RLS and grants.
+3. `github_oauth_identity`: numeric GitHub identities, verified-email snapshots, one-time authorization/completion records, minimum sessions, pre-authentication rate limits, constraints, indexes, and exact runtime grants. Session cleanup is adapter-issued DML, so this version defines no purge routine.
+4. `server_side_sessions`: invalidates unreleased schema-v3 sessions, pins inactivity policy and 32-byte CSRF state into new sessions, records bounded revocation/rotation lineage, and adds cleanup/user/replacement indexes. User serialization is an adapter-issued row lock, so this version defines no locking routine.
+5. `retain_session_rotation_lineage`: preserves the occupied migration version as a transactional no-op. Its rotation-lineage rule is enforced by the adapter cleanup predicate and final session DELETE policy.
+6. `organization_membership_administration`: extends global users with active/suspended lifecycle, completes organization attributes, and adds memberships, append-only audit, scoped idempotency, exact contexts/RLS/grants, direct expiry-scoped cleanup authority, and the composite membership identity/role key.
+7. `project_roles_authorization_kernel`: adds the minimal project authorization root, Member-only project roles backed by a check and composite foreign key, organization authorization generations, project-attributed audit, and exact project/assignment RLS and grants. It defines no business routine or trigger.
+8. `tenant_rls_safe_projections`: forces RLS over all product tables, installs final context/access helpers and projections, adds session cleanup/user-serialization policies, and completes the exact 11-helper/30-policy catalog without an email-admission routine.
 
-Versions 1–7 are migratable upgrade boundaries but are not serve-compatible with the M2.5 binary, which supports exactly version 8. SQLx embeds the files, records SHA-384 checksums in `linex._sqlx_migrations`, wraps each file in a transaction, rejects dirty/missing/checksum-drifted history, and uses a PostgreSQL advisory lock. A second migration invocation waits and then validates the converged history. Version 6 requires the unreleased organization scaffold to be empty and fails transactionally otherwise; operators must inspect and safely reconcile such pre-release rows before a forward retry.
+Versions 1–7 are migratable internal upgrade boundaries but are not serve-compatible with the M2R.2 binary, which supports exactly version 8. SQLx embeds the files, records SHA-384 checksums in `linex._sqlx_migrations`, wraps each file in a transaction, rejects dirty/missing/checksum-drifted history, and uses a PostgreSQL advisory lock. A second migration invocation waits and then validates the converged history. Version 6 requires the unreleased organization scaffold to be empty and fails transactionally otherwise; operators must inspect and safely reconcile such pre-release rows before a forward retry.
 
 Version 4 intentionally revokes every schema-v3 session with reason
 `schema_upgrade`. Linex was not publicly launched, so there is no lazy CSRF
@@ -144,19 +146,16 @@ all linex.* authorization settings empty
 
 Adapter repository code begins a transaction and installs one complete typed context with transaction-local `set_config(..., true)` before protected SQL. Valid schema-8 modes are `identity_bootstrap`, `user_self`, `tenant`, `platform_organization`, and `platform_global`. Identity bootstrap additionally requires exactly one closed operation (`oauth_protocol`, `identity_refresh`, `session_protocol`, or `rate_limit`) and forbids every tenant/admin setting. A user-self transaction can discover only that active user's own membership rows and corresponding organizations. The application first performs this narrow lookup and constructs an `OrganizationMemberContext` or `OrganizationOwnerContext` only after authoritative membership/role/organization-state authorization; only then can the adapter install tenant context. Platform authority is independently reconstructed from the authenticated user's current numeric GitHub identity and startup allowlist before either explicit platform scope is installed. Exact-email admission temporarily installs only the already-normalized complete email for the one bounded lookup and clears it before later statements. Missing, malformed, mixed, wrong-tenant, or stale settings reveal no protected rows and reject writes. Context returns to the empty session baseline on commit, rollback, statement failure, cancellation, and pooled reuse.
 
-RLS is defense in depth. Application RBAC and audited creation of `TenantContext`/`PlatformAdminContext` remain mandatory. OAuth/identity/session/rate-limit tables are global in ownership semantics because login precedes organization selection and a user can later belong to multiple organizations, but schema 8 now forces RLS on them and admits only their closed bootstrap or explicit global-administration operation. Runtime has no direct `DELETE` on `linex.sessions`; it can execute only `linex.purge_expired_sessions(integer)`, a migration-owned, fixed-search-path, `SECURITY DEFINER` function that rejects bounds outside 1–1000. It removes absolutely expired rows and non-rotation inactive or revoked rows, but retains rotation ancestors until their shared absolute deadline so a delayed logout can still follow replacement lineage. Session issuance invokes it with the fixed maximum bound.
+RLS is defense in depth. Application RBAC and audited creation of `TenantContext`/`PlatformAdminContext` remain mandatory. OAuth/identity/session/rate-limit tables are global in ownership semantics because login precedes organization selection and a user can later belong to multiple organizations, but schema 8 forces RLS on them and admits only their closed bootstrap or explicit global-administration operation. Runtime has direct `DELETE` on `linex.sessions`, but a restrictive policy admits a row only in valid `session_protocol` or `oauth_protocol` identity context and only when the exact lineage-aware PostgreSQL-time expiry predicate is true. `CleanupBatchSize` validates 1–1000 and the adapter repeats that bound in a deterministic `FOR UPDATE SKIP LOCKED` CTE/DELETE. It removes absolutely expired rows and non-rotation inactive or revoked rows, but retains rotation ancestors until their shared absolute deadline so delayed logout can still follow replacement lineage.
 
-M2.2 also grants runtime execute on `linex.lock_session_user(uuid)`. This
-migration-owned, fixed-search-path `SECURITY DEFINER` function locks exactly one
-existing user row and returns only a boolean; it cannot insert, update, delete,
-or enumerate users. Public execution is revoked. The persistence adapter uses
-the lock to serialize issuance, OAuth handoff, rotation, and user-wide
-invalidation without granting runtime `UPDATE` on `linex.users`. Authentication
-and current logout serialize on session row locks. The internal user-wide
-helper accepts an adapter-owned transaction so M2.3 can atomically combine user
-suspension and invalidation without exposing SQLx outside the adapter. Code
-outside `linex-persistence-postgres` has no raw pool, transaction, or arbitrary
-SQL access.
+User serialization is direct `SELECT lifecycle_state FROM linex.users WHERE id = $1 FOR UPDATE`
+inside the existing adapter transaction. The final permissive UPDATE policy exposes only a user
+selected by `context_can_access_user(id)`; non-platform contexts cannot pass an UPDATE check, and
+the existing platform-global lifecycle-column policy remains the sole mutation path. Session
+issuance, OAuth handoff, rotation, user-wide invalidation, active-tenant entry, role work, and user
+suspension all use the same row lock and typed state check. Authentication/current logout
+additionally serialize on session rows. Code outside `linex-persistence-postgres` receives no raw
+pool, transaction, or arbitrary SQL access.
 
 ### Schema 6 runtime grants and RLS
 
@@ -165,16 +164,20 @@ Schema 6 grants `linex_runtime` only:
 - column-level `UPDATE (lifecycle_state, revision, updated_at, suspended_at)` on global `users`;
 - `SELECT, INSERT, UPDATE, DELETE` on `organization_memberships`;
 - append-only `INSERT` on `audit_events`;
-- `SELECT, INSERT` on platform and organization idempotency records;
-- execute on `context_user_id`, `current_user_is_member`, and the two bounded idempotency purge functions.
+- `SELECT, INSERT, DELETE` on platform and organization idempotency records;
+- column-level `UPDATE (id)` on those two idempotency tables solely to permit row locking; and
+- execute on `context_user_id()` and `current_user_is_member(uuid)`.
 
 Existing organization `SELECT/INSERT/UPDATE/DELETE` and identity/session grants
 remain as established by migrations 2–5. Public receives none of these table or
 function privileges. Runtime owns no object, cannot assume the migration role,
-cannot bypass RLS, cannot update an audit row, and cannot directly delete an
-audit or idempotency row. Both purge functions are migration-owned,
-fixed-`pg_catalog`-search-path `SECURITY DEFINER` functions bounded to 1–1000
-rows; logical replay eligibility is always capped at 24 hours.
+cannot bypass RLS, and cannot update or delete an audit row. Idempotency DELETE
+is constrained by both the ordinary actor/organization/operation policy and a
+restrictive `expires_at <= transaction_timestamp()` policy. The column-only
+UPDATE privilege is paired with a restrictive expired-row `USING` expression
+and `WITH CHECK (false)`, so it permits `FOR UPDATE SKIP LOCKED` but cannot
+change a row. Adapter cleanup is Rust-bounded to 1–1000 and repeats the bound in
+SQL; logical replay eligibility is always capped at 24 hours.
 
 Organizations, memberships, audit events, and both idempotency tables use
 forced RLS. Organizations and memberships admit only the exact installed
@@ -212,13 +215,16 @@ projects or project assignments. Suspended user-self/tenant contexts fail
 closed; scoped administrators retain recovery access to a suspended
 organization under the existing audited application path.
 
-Verified-email admission is not a directory. The invoker-security
-`eligible_user_by_verified_email` function requires the exact same normalized
-email in its argument and transient transaction context, validates the active
-access plane, selects at most two exact matches, and never permits prefix or
-partial discovery. Readiness verifies the exact set of tables, columns, views,
-policies, policy commands/roles/expressions, owners, relation ACLs, function
-definitions/ACLs, indexes, constraints, and all forced-RLS bits.
+Verified-email admission is not a directory. The adapter takes an advisory lock
+for the already normalized complete email, installs only that value in
+transaction-local RLS context, and performs a parameterized exact join limited
+to two accounts. It locks the sole candidate user, repeats the exact query, and
+lets typed application policy accept only one unchanged active result. Missing,
+ambiguous, refreshed, or suspended candidates return the same nondisclosing
+failure; no prefix/partial query or directory method exists. Readiness verifies
+the exact set of tables, columns, views, policies, policy commands/roles/
+expressions, owners, relation/column ACLs, canonical function definitions/ACLs,
+indexes, constraints, triggers, and all forced-RLS bits.
 
 The migration-owned `context_user_is_active()` helper is the only new
 `SECURITY DEFINER` function in schema 8. It has a fixed `pg_catalog` search
@@ -229,26 +235,30 @@ creating recursive user/membership policy evaluation.
 
 ### Transaction ordering and invariants
 
-The stable lock order is authenticated actor user row (shared active check),
-then organization row, then target membership/owner count, then normalized-email
-advisory lock and target user where admission needs them. Verified-email refresh
-takes the GitHub numeric advisory lock followed by sorted normalized-email
-locks, so admission and replacement have one serial outcome without a cycle.
-Membership insert relies additionally on unique `(organization_id,user_id)`.
-All owner mutations count Owners while holding the organization lock; no Owner
-removal or demotion, including by platform administration, can commit with a
-zero count.
+The stable protected-operation order is authenticated actor user row, then
+organization row, actor membership when an Owner proof is needed, per-request
+idempotency advisory lock before replay/mutation, target user row, target
+membership row, project assignments sorted by `(project_id,id)`, and a session
+row when needed. Exact-email admission takes its normalized-email advisory lock
+before the candidate user. Verified-email refresh takes the GitHub numeric
+advisory lock followed by sorted normalized-email locks, so admission and
+replacement have one serial outcome without a cycle. Membership insert also
+relies on unique `(organization_id,user_id)`; role assignment relies on the
+Member-only check/composite foreign key.
 
-User-state changes serialize platform administrator-state work with one
-advisory lock, then take the target user's existing `lock_session_user` row
-lock. Suspension updates the user revision/state, invokes
-`revoke_all_for_user_in_transaction`, appends required audit, and commits once.
-Session issue/rotation and OAuth finalization take the same target user-row lock
-and require active state. M2.3 request transactions use a shared active-user
-lock. These orders make suspension races deterministic and prevent deadlock;
-reactivation changes state/revision and audit only and never clears revocation.
-Organization suspension locks only its organization row and therefore neither
-revokes global sessions nor blocks another organization.
+All owner mutations count Owners while holding the organization and target
+membership locks; no Owner removal or demotion, including by platform
+administration, can commit with a zero count. Promotion/removal locks and audits
+explicit project assignments before deleting them, then changes membership and
+authorization generation in the same transaction. User-state changes take the
+existing administrator-state advisory lock and then the target user row.
+Suspension updates revision/state, revokes sessions, appends required audit, and
+commits once. Session issue/rotation and OAuth finalization take the same target
+user lock and require active state. These orders make suspension and role races
+deterministic; reactivation never clears revocation. Organization suspension
+locks only its organization row and therefore neither revokes global sessions
+nor blocks another organization. Cleanup locks only deterministically ordered
+eligible rows and skips a row held by another connection.
 
 ## Readiness failures
 

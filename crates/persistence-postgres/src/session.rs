@@ -1,19 +1,34 @@
 //! Authoritative opaque browser-session lifecycle operations.
 
 use linex_application::{
-    AuthenticatedSession, BoxFuture, CsrfToken, CurrentSessionInvalidator, SessionAuthenticator,
-    SessionFailure, SessionIssue, SessionIssuer, SessionRecord, SessionRevocationReason,
-    SessionRotation, SessionRotator, UserSessionInvalidator,
+    AuthenticatedSession, BoxFuture, CleanupBatchSize, CsrfToken, CurrentSessionInvalidator,
+    SessionAuthenticator, SessionFailure, SessionIssue, SessionIssuer, SessionRecord,
+    SessionRevocationReason, SessionRotation, SessionRotator, UserSessionInvalidator,
 };
-use linex_domain::{SessionId, UserId, UtcTimestamp};
+use linex_domain::{SessionId, UserId, UserState, UtcTimestamp};
 use sqlx::{Postgres, Row, Transaction};
 
 use crate::{
     PostgresPersistence,
-    context::{IdentityOperation, begin_identity},
+    context::{IdentityOperation, begin_identity, lock_user_state},
 };
 
 const MAX_REPLACEMENT_CHAIN: usize = 32;
+
+const PURGE_EXPIRED_SESSIONS_SQL: &str = "WITH expired AS (\
+    SELECT id FROM linex.sessions \
+    WHERE $1::integer BETWEEN 1 AND 1000 AND (\
+        absolute_expires_at <= transaction_timestamp() \
+        OR (revocation_reason IS DISTINCT FROM 'rotation' AND (\
+            revoked_at IS NOT NULL \
+            OR inactivity_expires_at <= transaction_timestamp()\
+        ))\
+    ) \
+    ORDER BY LEAST(inactivity_expires_at, absolute_expires_at), id \
+    LIMIT $1 FOR UPDATE SKIP LOCKED\
+) \
+DELETE FROM linex.sessions AS session \
+USING expired WHERE session.id = expired.id";
 
 fn unavailable() -> SessionFailure {
     SessionFailure::Unavailable
@@ -46,12 +61,11 @@ pub(crate) async fn lock_user(
     transaction: &mut Transaction<'_, Postgres>,
     user_id: UserId,
 ) -> Result<(), SessionFailure> {
-    let exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
-        .bind(user_id.as_uuid())
-        .fetch_one(&mut **transaction)
+    if lock_user_state(transaction, user_id)
         .await
-        .map_err(|_| unavailable())?;
-    if !exists {
+        .map_err(|_| unavailable())?
+        .is_none()
+    {
         return Err(SessionFailure::Invalid);
     }
     Ok(())
@@ -61,18 +75,41 @@ async fn require_active_user(
     transaction: &mut Transaction<'_, Postgres>,
     user_id: UserId,
 ) -> Result<(), SessionFailure> {
-    lock_user(transaction, user_id).await?;
-    let active: bool =
-        sqlx::query_scalar("SELECT lifecycle_state = 'active' FROM linex.users WHERE id = $1")
-            .bind(user_id.as_uuid())
-            .fetch_optional(&mut **transaction)
-            .await
-            .map_err(|_| unavailable())?
-            .ok_or(SessionFailure::Invalid)?;
-    if !active {
+    if lock_user_state(transaction, user_id)
+        .await
+        .map_err(|_| unavailable())?
+        != Some(UserState::Active)
+    {
         return Err(SessionFailure::Invalid);
     }
     Ok(())
+}
+
+pub(crate) async fn purge_expired_sessions_in_transaction(
+    transaction: &mut Transaction<'_, Postgres>,
+    batch_size: CleanupBatchSize,
+) -> Result<u64, SessionFailure> {
+    purge_expired_sessions_with_limit(transaction, batch_size.get()).await
+}
+
+async fn purge_expired_sessions_with_limit(
+    transaction: &mut Transaction<'_, Postgres>,
+    batch_size: i32,
+) -> Result<u64, SessionFailure> {
+    let result = sqlx::query(PURGE_EXPIRED_SESSIONS_SQL)
+        .bind(batch_size)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
+    Ok(result.rows_affected())
+}
+
+#[cfg(test)]
+pub(crate) async fn purge_expired_sessions_with_raw_limit_for_test(
+    transaction: &mut Transaction<'_, Postgres>,
+    batch_size: i32,
+) -> Result<u64, SessionFailure> {
+    purge_expired_sessions_with_limit(transaction, batch_size).await
 }
 
 async fn sample_revocation_time(
@@ -159,10 +196,8 @@ impl SessionIssuer for PostgresPersistence {
                 .await
                 .map_err(|_| unavailable())?;
             require_active_user(&mut transaction, issue.user_id).await?;
-            sqlx::query_scalar::<_, i32>("SELECT linex.purge_expired_sessions(1000)")
-                .fetch_one(&mut *transaction)
-                .await
-                .map_err(|_| unavailable())?;
+            purge_expired_sessions_in_transaction(&mut transaction, CleanupBatchSize::STANDARD)
+                .await?;
             let inactivity_seconds =
                 i32::try_from(self.session_policy.inactivity_timeout.as_secs())
                     .map_err(|_| SessionFailure::Internal)?;

@@ -163,21 +163,11 @@ ALTER FUNCTION linex.context_user_id() OWNER TO ${owner};
 ALTER FUNCTION linex.context_is_valid() OWNER TO ${owner};
 ALTER FUNCTION linex.can_access_organization(uuid) OWNER TO ${owner};
 ALTER FUNCTION linex.current_user_is_member(uuid) OWNER TO ${owner};
-ALTER FUNCTION linex.purge_expired_sessions(integer) OWNER TO ${owner};
-ALTER FUNCTION linex.lock_session_user(uuid) OWNER TO ${owner};
-ALTER FUNCTION linex.purge_expired_platform_idempotency(integer) OWNER TO ${owner};
-ALTER FUNCTION linex.purge_expired_organization_idempotency(integer) OWNER TO ${owner};
-ALTER FUNCTION linex.delete_expired_platform_idempotency(uuid, bytea) OWNER TO ${owner};
-ALTER FUNCTION linex.delete_expired_organization_idempotency(uuid, uuid, bytea) OWNER TO ${owner};
-ALTER FUNCTION linex.enforce_assignable_project_membership() OWNER TO ${owner};
-ALTER FUNCTION linex.enforce_owner_has_no_project_assignments() OWNER TO ${owner};
-ALTER FUNCTION linex.delete_expired_project_role_idempotency(uuid, uuid, text, bytea) OWNER TO ${owner};
 ALTER FUNCTION linex.context_bootstrap_operation() OWNER TO ${owner};
 ALTER FUNCTION linex.current_user_is_owner(uuid) OWNER TO ${owner};
 ALTER FUNCTION linex.current_user_has_project_access(uuid, uuid) OWNER TO ${owner};
 ALTER FUNCTION linex.context_user_is_active() OWNER TO ${owner};
 ALTER FUNCTION linex.context_can_access_user(uuid) OWNER TO ${owner};
-ALTER FUNCTION linex.eligible_user_by_verified_email(text) OWNER TO ${owner};
 ALTER SCHEMA linex OWNER TO ${owner};
 `,
   );
@@ -734,6 +724,22 @@ WITH CHECK (
 );\n`,
   );
   await assertReadiness(managerPort, 200, 'restored canonical RLS policy expression');
+
+  // RLS-helper definitions are canonical readiness input, not merely a list of
+  // names and attributes. A same-signature body replacement must fail closed.
+  const contextBootstrapDefinition = psql(
+    database,
+    "SELECT pg_catalog.pg_get_functiondef('linex.context_bootstrap_operation()'::regprocedure);\n",
+  );
+  psql(
+    database,
+    `CREATE OR REPLACE FUNCTION linex.context_bootstrap_operation()
+RETURNS text LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog
+RETURN 'weakened';\n`,
+  );
+  await assertReadiness(managerPort, 503, 'same-signature RLS-helper body replacement');
+  psql(database, `${contextBootstrapDefinition}\n`);
+  await assertReadiness(managerPort, 200, 'restored canonical RLS-helper body');
 
   // The complete RLS policy set is also allowlisted. An extra permissive policy
   // is demonstrated to expose both reads and writes through the runtime role.

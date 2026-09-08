@@ -43,7 +43,7 @@ test('actual PostgreSQL routine, trigger, policy, grant, and Rust caller boundar
   checkRepository();
 });
 
-test('fixed policy and generated evidence have distinct roles and exact M2R.1 coverage', () => {
+test('fixed M2R.1 policy remains immutable while generated evidence reflects M2R.2', () => {
   assert.deepEqual(policy.rls_helper_maximum.map((helper) => helper.identity).sort(), [
     'linex.can_access_organization(uuid)/function',
     'linex.context_bootstrap_operation()/function',
@@ -72,20 +72,13 @@ test('fixed policy and generated evidence have distinct roles and exact M2R.1 co
   assert.equal(Object.keys(policy.temporary_debt.trigger_maximum_occurrences).length, 2);
   assert.equal(observations.generated, true);
   assert.equal(observations.authority, 'tooling/policies/postgres-boundary-policy.json');
-  assert.equal(observations.routine_definitions.length, 26);
-  assert.equal(observations.trigger_definitions.length, 2);
-  assert.equal(
-    observations.rust_call_sites.filter((callSite) => callSite.classification === 'production')
-      .length,
-    17,
-  );
-  assert.equal(
-    observations.rust_call_sites.filter((callSite) => callSite.classification === 'test').length,
-    6,
-  );
-  assert.equal(observations.rls_policy_references.length, 31);
-  assert.equal(observations.routine_grants.length, 40);
-  assert.equal(observations.catalog_references.length, 5);
+  assert.equal(observations.routine_definitions.length, 15);
+  assert.equal(observations.trigger_definitions.length, 0);
+  assert.equal(observations.rust_call_sites.length, 0);
+  assert.equal(observations.rls_policy_references.length, 37);
+  assert.equal(observations.final_rls_policies.length, 30);
+  assert.equal(observations.routine_grants.length, 22);
+  assert.equal(observations.catalog_references.length, 17);
   assert.equal(
     observations.routine_definitions.filter(
       (routine) => routine.disposition === 'rls_only_candidate',
@@ -95,33 +88,7 @@ test('fixed policy and generated evidence have distinct roles and exact M2R.1 co
   assert.equal(
     observations.routine_definitions.filter((routine) => routine.disposition === 'remove_in_m2r')
       .length,
-    11,
-  );
-  assert.ok(
-    observations.trigger_definitions.every((trigger) => trigger.disposition === 'remove_in_m2r'),
-  );
-  assert.ok(
-    observations.rust_call_sites.every((callSite) => callSite.disposition === 'remove_in_m2r'),
-  );
-  assert.deepEqual(
-    Object.fromEntries(
-      [
-        'production_legacy_call',
-        'readiness_direct_rls_call',
-        'test_direct_legacy_call',
-        'test_direct_rls_call',
-      ].map((detail) => [
-        detail,
-        observations.rust_call_sites.filter((callSite) => callSite.disposition_detail === detail)
-          .length,
-      ]),
-    ),
-    {
-      production_legacy_call: 16,
-      readiness_direct_rls_call: 1,
-      test_direct_legacy_call: 5,
-      test_direct_rls_call: 1,
-    },
+    0,
   );
 });
 
@@ -171,7 +138,14 @@ test('generated evidence cannot authorize equal-count routine or caller swaps', 
     /non-allowlisted routine linex\.new_helper\(uuid\)\/function/,
   );
 
-  const approved = observations.rust_call_sites[0];
+  const [classification, , path, sql_sha256] =
+    policy.temporary_debt.rust_call_site_maximum[0].split('|');
+  const approved = {
+    classification,
+    path,
+    sql_sha256,
+    calls: { lock_session_user: 1 },
+  };
   assert.doesNotThrow(() => validateRustDebtMaximum([approved], policy));
   assert.throws(
     () => validateRustDebtMaximum([{ ...approved, calls: { new_helper: 1 } }], policy),

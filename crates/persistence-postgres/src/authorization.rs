@@ -3,12 +3,12 @@
 use linex_application::{
     AddProjectRoleCommand, AdminProjectAuthorityFacts, AuthenticatedUserContext,
     AuthorizationBasis, AuthorizationGrant, BoxFuture, DeveloperProjectProjection,
-    ListProjectRoleAssignments, ManageProjectRoleAssignments, Page,
+    IdempotencyOperation, ListProjectRoleAssignments, ManageProjectRoleAssignments, Page,
     PlatformProjectAuthorizationRepository, PlatformProjectRoleRepository, ProjectAuthorityFacts,
     ProjectAuthorityFactsFactory, ProjectAuthorizationRepository, ProjectProjectionRepository,
     ProjectRoleAssignmentRecord, ProjectRoleCreation, ProjectRolePagePosition,
     ProjectRoleRepository, TenancyFailure, ViewProjectOperationalStatus, ViewProjectSourceContent,
-    ViewerProjectProjection,
+    ViewerProjectProjection, decide_project_role_assignment_target,
 };
 use linex_domain::{
     AdministrativeReason, AuditEventId, IdempotencyRecordId, MembershipId, OrganizationId,
@@ -21,7 +21,8 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use crate::{
     PersistenceError, PersistenceErrorKind, PostgresPersistence,
-    context::{begin_active_tenant, begin_platform, begin_user_self},
+    context::{begin_active_tenant, begin_platform, begin_user_self, lock_user_state},
+    tenancy::delete_expired_organization_idempotency,
 };
 
 const PAGE_EXTRA: u16 = 1;
@@ -179,12 +180,11 @@ async fn lock_user(
     transaction: &mut Transaction<'_, Postgres>,
     user_id: UserId,
 ) -> Result<(), TenancyFailure> {
-    let exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
-        .bind(user_id.as_uuid())
-        .fetch_one(&mut **transaction)
+    if lock_user_state(transaction, user_id)
         .await
-        .map_err(|_| unavailable())?;
-    if !exists {
+        .map_err(|_| unavailable())?
+        .is_none()
+    {
         return Err(TenancyFailure::NotFound);
     }
     Ok(())
@@ -665,26 +665,24 @@ impl PostgresPersistence {
             validate_reason(grant, reason.as_ref())?;
             let platform = matches!(grant.basis(), AuthorizationBasis::PlatformAdministrator);
             let operation = if platform {
-                "project_role.add.admin"
+                IdempotencyOperation::ProjectRoleAddAdministrator
             } else {
-                "project_role.add.owner"
+                IdempotencyOperation::ProjectRoleAddOwner
             };
             let mut tx = begin_for_grant(&self.pool, grant).await?;
             let (organization_id, project_id) =
                 require_current_role_admin(&mut tx, grant, true).await?;
             lock_idempotency(&mut tx, &command.idempotency.key_hash).await?;
-            sqlx::query_scalar::<_, i32>(
-                "SELECT linex.delete_expired_project_role_idempotency($1, $2, $3, $4)",
+            delete_expired_organization_idempotency(
+                &mut tx,
+                organization_id,
+                grant.actor_user_id(),
+                operation,
+                &command.idempotency.key_hash,
             )
-            .bind(organization_id.as_uuid())
-            .bind(grant.actor_user_id().as_uuid())
-            .bind(operation)
-            .bind(command.idempotency.key_hash.as_slice())
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|_| unavailable())?;
+            .await?;
             let replay = sqlx::query("SELECT request_fingerprint, response_body::text AS response_body FROM linex.organization_idempotency_records WHERE organization_id = $1 AND actor_user_id = $2 AND operation = $3 AND key_hash = $4")
-                .bind(organization_id.as_uuid()).bind(grant.actor_user_id().as_uuid()).bind(operation)
+                .bind(organization_id.as_uuid()).bind(grant.actor_user_id().as_uuid()).bind(operation.as_str())
                 .bind(command.idempotency.key_hash.as_slice()).fetch_optional(&mut *tx).await.map_err(|_| unavailable())?;
             if let Some(row) = replay {
                 let fingerprint: Vec<u8> = row
@@ -727,26 +725,24 @@ impl PostgresPersistence {
                    AND membership.user_id = $3 FOR UPDATE OF membership",
             ).bind(command.membership_id.as_uuid()).bind(organization_id.as_uuid()).bind(target_user_id.as_uuid())
                 .fetch_optional(&mut *tx).await.map_err(|_| unavailable())?.ok_or(TenancyFailure::NotFound)?;
-            let target_role: String = target
-                .try_get("role")
-                .map_err(|_| TenancyFailure::Internal)?;
-            if target_role == "owner" {
-                return Err(TenancyFailure::ProjectRoleNotAssignable);
-            }
-            if target_role != "member"
-                || target
-                    .try_get::<String, _>("lifecycle_state")
-                    .map_err(|_| TenancyFailure::Internal)?
-                    != "active"
-            {
-                return Err(TenancyFailure::NotFound);
-            }
+            decide_project_role_assignment_target(
+                organization_role(
+                    target
+                        .try_get("role")
+                        .map_err(|_| TenancyFailure::Internal)?,
+                )?,
+                user_state(
+                    target
+                        .try_get("lifecycle_state")
+                        .map_err(|_| TenancyFailure::Internal)?,
+                )?,
+            )?;
             let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linex.project_role_assignments WHERE project_id = $1 AND organization_membership_id = $2)")
                 .bind(project_id.as_uuid()).bind(command.membership_id.as_uuid()).fetch_one(&mut *tx).await.map_err(|_| unavailable())?;
             if exists {
                 return Err(TenancyFailure::ProjectRoleAssignmentExists);
             }
-            let inserted = sqlx::query("INSERT INTO linex.project_role_assignments (id, organization_id, project_id, organization_membership_id, role, revision, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, 1, transaction_timestamp(), transaction_timestamp()) RETURNING created_at, updated_at")
+            let inserted = sqlx::query("INSERT INTO linex.project_role_assignments (id, organization_id, project_id, organization_membership_id, membership_role, role, revision, created_at, updated_at) VALUES ($1, $2, $3, $4, 'member', $5, 1, transaction_timestamp(), transaction_timestamp()) RETURNING created_at, updated_at")
                 .bind(command.assignment_id.as_uuid()).bind(organization_id.as_uuid()).bind(project_id.as_uuid())
                 .bind(command.membership_id.as_uuid()).bind(command.role.as_str()).fetch_one(&mut *tx).await.map_err(|_| unavailable())?;
             let assignment = ProjectRoleAssignmentRecord {
@@ -787,7 +783,7 @@ impl PostgresPersistence {
             };
             sqlx::query("INSERT INTO linex.organization_idempotency_records (id, organization_id, actor_user_id, operation, key_hash, request_fingerprint, response_status, response_body, response_etag, response_location, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, 201, $7::jsonb, $8, $9, transaction_timestamp(), transaction_timestamp() + interval '24 hours')")
                 .bind(IdempotencyRecordId::generate().as_uuid()).bind(organization_id.as_uuid()).bind(grant.actor_user_id().as_uuid())
-                .bind(operation).bind(command.idempotency.key_hash.as_slice()).bind(command.idempotency.request_fingerprint.as_slice())
+                .bind(operation.as_str()).bind(command.idempotency.key_hash.as_slice()).bind(command.idempotency.request_fingerprint.as_slice())
                 .bind(body).bind(format!("\"rev-{}\"", assignment.revision.get())).bind(location)
                 .execute(&mut *tx).await.map_err(|_| unavailable())?;
             tx.commit().await.map_err(|_| unavailable())?;
@@ -822,12 +818,21 @@ impl PostgresPersistence {
                 return Err(TenancyFailure::InvalidTransition);
             }
             lock_user(&mut tx, before.user_id).await?;
-            let target_active: bool = sqlx::query_scalar("SELECT account.lifecycle_state = 'active' AND membership.role = 'member' FROM linex.organization_memberships membership JOIN linex.users account ON account.id = membership.user_id WHERE membership.id = $1 AND membership.organization_id = $2 AND membership.user_id = $3 FOR UPDATE OF membership")
+            let target = sqlx::query("SELECT membership.role, account.lifecycle_state FROM linex.organization_memberships membership JOIN linex.users account ON account.id = membership.user_id WHERE membership.id = $1 AND membership.organization_id = $2 AND membership.user_id = $3 FOR UPDATE OF membership")
                 .bind(before.organization_membership_id.as_uuid()).bind(organization_id.as_uuid()).bind(before.user_id.as_uuid())
                 .fetch_optional(&mut *tx).await.map_err(|_| unavailable())?.ok_or(TenancyFailure::NotFound)?;
-            if !target_active {
-                return Err(TenancyFailure::NotFound);
-            }
+            decide_project_role_assignment_target(
+                organization_role(
+                    target
+                        .try_get("role")
+                        .map_err(|_| TenancyFailure::Internal)?,
+                )?,
+                user_state(
+                    target
+                        .try_get("lifecycle_state")
+                        .map_err(|_| TenancyFailure::Internal)?,
+                )?,
+            )?;
             let changed = sqlx::query("UPDATE linex.project_role_assignments SET role = $4, revision = revision + 1, updated_at = transaction_timestamp() WHERE id = $1 AND organization_id = $2 AND project_id = $3 AND revision = $5")
                 .bind(assignment_id.as_uuid()).bind(organization_id.as_uuid()).bind(project_id.as_uuid()).bind(role.as_str()).bind(expected.get())
                 .execute(&mut *tx).await.map_err(|_| unavailable())?.rows_affected();

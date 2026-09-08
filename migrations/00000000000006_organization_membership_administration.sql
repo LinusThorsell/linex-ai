@@ -91,7 +91,8 @@ CREATE TABLE linex.organization_memberships (
     CONSTRAINT organization_memberships_revision_positive CHECK (revision >= 1),
     CONSTRAINT organization_memberships_updated_order CHECK (updated_at >= created_at),
     CONSTRAINT organization_memberships_user_unique UNIQUE (organization_id, user_id),
-    CONSTRAINT organization_memberships_id_organization_unique UNIQUE (id, organization_id)
+    CONSTRAINT organization_memberships_id_organization_role_unique
+        UNIQUE (id, organization_id, role)
 );
 
 CREATE INDEX organization_memberships_user_page
@@ -298,7 +299,7 @@ CREATE FUNCTION linex.current_user_is_member(target_organization_id uuid)
 RETURNS boolean
 LANGUAGE sql
 STABLE
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = pg_catalog
 RETURN EXISTS (
     SELECT 1
@@ -451,125 +452,38 @@ WITH CHECK (
     AND linex.can_access_organization(organization_id)
 );
 
-CREATE FUNCTION linex.purge_expired_platform_idempotency(maximum_rows integer)
-RETURNS integer
-LANGUAGE plpgsql
-VOLATILE
-SECURITY DEFINER
-SET search_path = pg_catalog
-AS $$
-DECLARE deleted_rows integer;
-BEGIN
-    IF maximum_rows < 1 OR maximum_rows > 1000 THEN
-        RAISE EXCEPTION 'invalid idempotency purge bound' USING ERRCODE = '22023';
-    END IF;
-    WITH expired AS (
-        SELECT id FROM linex.platform_idempotency_records
-        WHERE expires_at <= transaction_timestamp()
-        ORDER BY expires_at, id LIMIT maximum_rows FOR UPDATE SKIP LOCKED
-    )
-    DELETE FROM linex.platform_idempotency_records record USING expired
-    WHERE record.id = expired.id;
-    GET DIAGNOSTICS deleted_rows = ROW_COUNT;
-    RETURN deleted_rows;
-END;
-$$;
+CREATE POLICY platform_idempotency_expired_delete_policy
+ON linex.platform_idempotency_records
+AS RESTRICTIVE
+FOR DELETE
+TO linex_runtime
+USING (expires_at <= pg_catalog.transaction_timestamp());
 
-CREATE FUNCTION linex.purge_expired_organization_idempotency(maximum_rows integer)
-RETURNS integer
-LANGUAGE plpgsql
-VOLATILE
-SECURITY DEFINER
-SET search_path = pg_catalog
-AS $$
-DECLARE deleted_rows integer;
-BEGIN
-    IF maximum_rows < 1 OR maximum_rows > 1000 THEN
-        RAISE EXCEPTION 'invalid idempotency purge bound' USING ERRCODE = '22023';
-    END IF;
-    WITH expired AS (
-        SELECT id FROM linex.organization_idempotency_records
-        WHERE expires_at <= transaction_timestamp()
-        ORDER BY expires_at, id LIMIT maximum_rows FOR UPDATE SKIP LOCKED
-    )
-    DELETE FROM linex.organization_idempotency_records record USING expired
-    WHERE record.id = expired.id;
-    GET DIAGNOSTICS deleted_rows = ROW_COUNT;
-    RETURN deleted_rows;
-END;
-$$;
+-- SKIP LOCKED needs an UPDATE privilege to acquire row locks. Runtime receives
+-- UPDATE only on the immutable id column, and this restrictive policy makes
+-- every actual UPDATE fail its WITH CHECK while permitting expired-row locks.
+CREATE POLICY platform_idempotency_cleanup_lock_policy
+ON linex.platform_idempotency_records
+AS RESTRICTIVE
+FOR UPDATE
+TO linex_runtime
+USING (expires_at <= pg_catalog.transaction_timestamp())
+WITH CHECK (false);
 
-CREATE FUNCTION linex.delete_expired_platform_idempotency(
-    scoped_actor_user_id uuid,
-    scoped_key_hash bytea
-)
-RETURNS integer
-LANGUAGE plpgsql
-VOLATILE
-SECURITY DEFINER
-SET search_path = pg_catalog
-AS $$
-DECLARE deleted_rows integer;
-BEGIN
-    IF NOT linex.context_is_valid()
-        OR pg_catalog.current_setting('linex.context_mode', true) <> 'platform_global'
-        OR scoped_actor_user_id IS DISTINCT FROM linex.try_uuid_v7(
-            pg_catalog.current_setting('linex.platform_admin_id', true)
-        )
-        OR pg_catalog.octet_length(scoped_key_hash) <> 32
-    THEN
-        RAISE EXCEPTION 'invalid scoped idempotency deletion' USING ERRCODE = '42501';
-    END IF;
+CREATE POLICY organization_idempotency_expired_delete_policy
+ON linex.organization_idempotency_records
+AS RESTRICTIVE
+FOR DELETE
+TO linex_runtime
+USING (expires_at <= pg_catalog.transaction_timestamp());
 
-    DELETE FROM linex.platform_idempotency_records
-    WHERE actor_user_id = scoped_actor_user_id
-        AND operation = 'organization.create'
-        AND key_hash = scoped_key_hash
-        AND expires_at <= pg_catalog.transaction_timestamp();
-    GET DIAGNOSTICS deleted_rows = ROW_COUNT;
-    RETURN deleted_rows;
-END;
-$$;
-
-CREATE FUNCTION linex.delete_expired_organization_idempotency(
-    scoped_organization_id uuid,
-    scoped_actor_user_id uuid,
-    scoped_key_hash bytea
-)
-RETURNS integer
-LANGUAGE plpgsql
-VOLATILE
-SECURITY DEFINER
-SET search_path = pg_catalog
-AS $$
-DECLARE deleted_rows integer;
-BEGIN
-    IF NOT linex.context_is_valid()
-        OR pg_catalog.current_setting('linex.context_mode', true) NOT IN (
-            'tenant',
-            'platform_organization'
-        )
-        OR scoped_organization_id IS DISTINCT FROM linex.context_organization_id()
-        OR NOT linex.can_access_organization(scoped_organization_id)
-        OR scoped_actor_user_id IS DISTINCT FROM COALESCE(
-            linex.context_user_id(),
-            linex.try_uuid_v7(pg_catalog.current_setting('linex.platform_admin_id', true))
-        )
-        OR pg_catalog.octet_length(scoped_key_hash) <> 32
-    THEN
-        RAISE EXCEPTION 'invalid scoped idempotency deletion' USING ERRCODE = '42501';
-    END IF;
-
-    DELETE FROM linex.organization_idempotency_records
-    WHERE organization_id = scoped_organization_id
-        AND actor_user_id = scoped_actor_user_id
-        AND operation = 'membership.add'
-        AND key_hash = scoped_key_hash
-        AND expires_at <= pg_catalog.transaction_timestamp();
-    GET DIAGNOSTICS deleted_rows = ROW_COUNT;
-    RETURN deleted_rows;
-END;
-$$;
+CREATE POLICY organization_idempotency_cleanup_lock_policy
+ON linex.organization_idempotency_records
+AS RESTRICTIVE
+FOR UPDATE
+TO linex_runtime
+USING (expires_at <= pg_catalog.transaction_timestamp())
+WITH CHECK (false);
 
 REVOKE ALL ON TABLE linex.organization_memberships FROM PUBLIC;
 REVOKE ALL ON TABLE linex.audit_events FROM PUBLIC;
@@ -577,21 +491,15 @@ REVOKE ALL ON TABLE linex.platform_idempotency_records FROM PUBLIC;
 REVOKE ALL ON TABLE linex.organization_idempotency_records FROM PUBLIC;
 REVOKE ALL ON FUNCTION linex.context_user_id() FROM PUBLIC;
 REVOKE ALL ON FUNCTION linex.current_user_is_member(uuid) FROM PUBLIC;
-REVOKE ALL ON FUNCTION linex.purge_expired_platform_idempotency(integer) FROM PUBLIC;
-REVOKE ALL ON FUNCTION linex.purge_expired_organization_idempotency(integer) FROM PUBLIC;
-REVOKE ALL ON FUNCTION linex.delete_expired_platform_idempotency(uuid, bytea) FROM PUBLIC;
-REVOKE ALL ON FUNCTION linex.delete_expired_organization_idempotency(uuid, uuid, bytea) FROM PUBLIC;
 
 GRANT UPDATE (lifecycle_state, revision, updated_at, suspended_at)
 ON TABLE linex.users TO linex_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON TABLE linex.organization_memberships TO linex_runtime;
 GRANT INSERT ON TABLE linex.audit_events TO linex_runtime;
-GRANT SELECT, INSERT ON TABLE linex.platform_idempotency_records TO linex_runtime;
-GRANT SELECT, INSERT ON TABLE linex.organization_idempotency_records TO linex_runtime;
+GRANT SELECT, INSERT, DELETE ON TABLE linex.platform_idempotency_records TO linex_runtime;
+GRANT SELECT, INSERT, DELETE ON TABLE linex.organization_idempotency_records TO linex_runtime;
+GRANT UPDATE (id) ON TABLE linex.platform_idempotency_records TO linex_runtime;
+GRANT UPDATE (id) ON TABLE linex.organization_idempotency_records TO linex_runtime;
 GRANT EXECUTE ON FUNCTION linex.context_user_id() TO linex_runtime;
 GRANT EXECUTE ON FUNCTION linex.current_user_is_member(uuid) TO linex_runtime;
-GRANT EXECUTE ON FUNCTION linex.purge_expired_platform_idempotency(integer) TO linex_runtime;
-GRANT EXECUTE ON FUNCTION linex.purge_expired_organization_idempotency(integer) TO linex_runtime;
-GRANT EXECUTE ON FUNCTION linex.delete_expired_platform_idempotency(uuid, bytea) TO linex_runtime;
-GRANT EXECUTE ON FUNCTION linex.delete_expired_organization_idempotency(uuid, uuid, bytea) TO linex_runtime;

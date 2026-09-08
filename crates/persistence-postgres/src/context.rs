@@ -4,7 +4,7 @@ use linex_application::{
     AuthenticatedUserContext, OrganizationMemberContext, PlatformAdminContext, PlatformScope,
     TenantContext,
 };
-use linex_domain::{Actor, SystemActor};
+use linex_domain::{Actor, SystemActor, UserState};
 use linex_domain::{CorrelationId, UserId};
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -150,27 +150,31 @@ pub(crate) async fn begin_identity(
     begin_with_context(pool, ContextValues::identity(operation)).await
 }
 
-async fn require_active_user(
+pub(crate) async fn lock_user_state(
     transaction: &mut Transaction<'_, Postgres>,
     user_id: UserId,
-) -> Result<(), PersistenceError> {
-    let exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
-        .bind(user_id.as_uuid())
-        .fetch_one(&mut **transaction)
-        .await
-        .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
-    if !exists {
-        return Err(PersistenceError::new(PersistenceErrorKind::InvalidSession));
-    }
-    let active = sqlx::query_scalar::<_, bool>(
-        "SELECT lifecycle_state = 'active' FROM linex.users WHERE id = $1",
+) -> Result<Option<UserState>, PersistenceError> {
+    let state = sqlx::query_scalar::<_, String>(
+        "SELECT lifecycle_state FROM linex.users WHERE id = $1 FOR UPDATE",
     )
     .bind(user_id.as_uuid())
     .fetch_optional(&mut **transaction)
     .await
-    .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?
-    .unwrap_or(false);
-    if !active {
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    state
+        .map(|state| match state.as_str() {
+            "active" => Ok(UserState::Active),
+            "suspended" => Ok(UserState::Suspended),
+            _ => Err(PersistenceError::new(PersistenceErrorKind::Unavailable)),
+        })
+        .transpose()
+}
+
+async fn require_active_user(
+    transaction: &mut Transaction<'_, Postgres>,
+    user_id: UserId,
+) -> Result<(), PersistenceError> {
+    if lock_user_state(transaction, user_id).await? != Some(UserState::Active) {
         return Err(PersistenceError::new(PersistenceErrorKind::InvalidSession));
     }
     Ok(())

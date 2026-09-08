@@ -1,13 +1,14 @@
 //! RLS-bound organization, membership, audit, idempotency, and suspension operations.
 
 use linex_application::{
-    AddMembershipCommand, AuthenticatedUserContext, BoxFuture, CreateOrganizationCommand,
-    CurrentOrganizationRecord, MembershipAuthorization, MembershipCreation, MembershipPagePosition,
-    MembershipRecord, OrganizationCreation, OrganizationMemberContext, OrganizationOwnerContext,
+    AddMembershipCommand, AuthenticatedUserContext, BoxFuture, CleanupBatchSize,
+    CreateOrganizationCommand, CurrentOrganizationRecord, EligibleUserFacts, IdempotencyOperation,
+    MembershipAuthorization, MembershipCreation, MembershipPagePosition, MembershipRecord,
+    OrganizationCreation, OrganizationMemberContext, OrganizationOwnerContext,
     OrganizationPagePosition, OrganizationRecord, Page, PlatformAdminContext,
     PlatformGlobalAdministrationRepository, PlatformOrganizationAdministrationRepository,
     PlatformScope, TenancyFailure, TenantOrganizationRepository, UserRecord,
-    UserSelfTenancyRepository,
+    UserSelfTenancyRepository, decide_email_admission, decide_membership_mutation,
 };
 use linex_domain::{
     AdministrativeReason, AuditEventId, MembershipId, OrganizationId, OrganizationName,
@@ -21,7 +22,7 @@ use sqlx::{Postgres, Row, Transaction};
 use crate::{
     PostgresPersistence,
     authorization::increment_generation,
-    context::{begin_member, begin_platform, begin_user_self},
+    context::{begin_member, begin_platform, begin_user_self, lock_user_state},
     session::revoke_all_for_user_in_transaction,
 };
 
@@ -191,31 +192,116 @@ async fn delete_expired_platform_idempotency(
     actor: UserId,
     key_hash: &[u8; 32],
 ) -> Result<(), TenancyFailure> {
-    sqlx::query_scalar::<_, i32>("SELECT linex.delete_expired_platform_idempotency($1, $2)")
-        .bind(actor.as_uuid())
-        .bind(key_hash.as_slice())
-        .fetch_one(&mut **transaction)
-        .await
-        .map_err(|_| unavailable())?;
-    Ok(())
-}
-
-async fn delete_expired_organization_idempotency(
-    transaction: &mut Transaction<'_, Postgres>,
-    organization_id: OrganizationId,
-    actor: UserId,
-    key_hash: &[u8; 32],
-) -> Result<(), TenancyFailure> {
-    sqlx::query_scalar::<_, i32>(
-        "SELECT linex.delete_expired_organization_idempotency($1, $2, $3)",
+    sqlx::query(
+        "DELETE FROM linex.platform_idempotency_records \
+         WHERE actor_user_id = $1 AND operation = $2 AND key_hash = $3 \
+           AND expires_at <= transaction_timestamp()",
     )
-    .bind(organization_id.as_uuid())
     .bind(actor.as_uuid())
+    .bind(IdempotencyOperation::OrganizationCreate.as_str())
     .bind(key_hash.as_slice())
-    .fetch_one(&mut **transaction)
+    .execute(&mut **transaction)
     .await
     .map_err(|_| unavailable())?;
     Ok(())
+}
+
+pub(crate) async fn delete_expired_organization_idempotency(
+    transaction: &mut Transaction<'_, Postgres>,
+    organization_id: OrganizationId,
+    actor: UserId,
+    operation: IdempotencyOperation,
+    key_hash: &[u8; 32],
+) -> Result<(), TenancyFailure> {
+    sqlx::query(
+        "DELETE FROM linex.organization_idempotency_records \
+         WHERE organization_id = $1 AND actor_user_id = $2 \
+           AND operation = $3 AND key_hash = $4 \
+           AND expires_at <= transaction_timestamp()",
+    )
+    .bind(organization_id.as_uuid())
+    .bind(actor.as_uuid())
+    .bind(operation.as_str())
+    .bind(key_hash.as_slice())
+    .execute(&mut **transaction)
+    .await
+    .map_err(|_| unavailable())?;
+    Ok(())
+}
+
+async fn purge_expired_platform_idempotency(
+    transaction: &mut Transaction<'_, Postgres>,
+    batch_size: CleanupBatchSize,
+) -> Result<u64, TenancyFailure> {
+    let result = sqlx::query(
+        "WITH expired AS (\
+            SELECT id FROM linex.platform_idempotency_records \
+            WHERE $1::integer BETWEEN 1 AND 1000 \
+              AND expires_at <= transaction_timestamp() \
+            ORDER BY expires_at, id LIMIT $1 FOR UPDATE SKIP LOCKED\
+         ) \
+         DELETE FROM linex.platform_idempotency_records AS record \
+         USING expired WHERE record.id = expired.id",
+    )
+    .bind(batch_size.get())
+    .execute(&mut **transaction)
+    .await
+    .map_err(|_| unavailable())?;
+    Ok(result.rows_affected())
+}
+
+pub(crate) async fn purge_expired_organization_idempotency(
+    transaction: &mut Transaction<'_, Postgres>,
+    batch_size: CleanupBatchSize,
+) -> Result<u64, TenancyFailure> {
+    let result = sqlx::query(
+        "WITH expired AS (\
+            SELECT id FROM linex.organization_idempotency_records \
+            WHERE $1::integer BETWEEN 1 AND 1000 \
+              AND expires_at <= transaction_timestamp() \
+            ORDER BY expires_at, id LIMIT $1 FOR UPDATE SKIP LOCKED\
+         ) \
+         DELETE FROM linex.organization_idempotency_records AS record \
+         USING expired WHERE record.id = expired.id",
+    )
+    .bind(batch_size.get())
+    .execute(&mut **transaction)
+    .await
+    .map_err(|_| unavailable())?;
+    Ok(result.rows_affected())
+}
+
+async fn eligible_user_rows(
+    transaction: &mut Transaction<'_, Postgres>,
+    normalized_email: &str,
+) -> Result<Vec<EligibleUserFacts>, TenancyFailure> {
+    sqlx::query(
+        "SELECT account.id, account.lifecycle_state, identity.login, identity.display_name \
+         FROM linex.github_verified_emails email \
+         JOIN linex.users account ON account.id = email.user_id \
+         JOIN linex.github_identities identity ON identity.user_id = account.id \
+         WHERE email.normalized_email = $1 ORDER BY account.id LIMIT 2",
+    )
+    .bind(normalized_email)
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(|_| unavailable())?
+    .into_iter()
+    .map(|row| {
+        Ok(EligibleUserFacts {
+            id: UserId::from_uuid(row.try_get("id").map_err(|_| TenancyFailure::Internal)?)
+                .map_err(|_| TenancyFailure::Internal)?,
+            github_login: row.try_get("login").map_err(|_| TenancyFailure::Internal)?,
+            display_name: row
+                .try_get("display_name")
+                .map_err(|_| TenancyFailure::Internal)?,
+            state: user_state(
+                row.try_get("lifecycle_state")
+                    .map_err(|_| TenancyFailure::Internal)?,
+            )?,
+        })
+    })
+    .collect()
 }
 
 async fn eligible_user(
@@ -229,60 +315,17 @@ async fn eligible_user(
         .await
         .map_err(|_| unavailable())?;
     let result = async {
-        let rows = sqlx::query(
-            "SELECT id, lifecycle_state, login, display_name \
-             FROM linex.eligible_user_by_verified_email($1)",
-        )
-        .bind(normalized_email)
-        .fetch_all(&mut **transaction)
-        .await
-        .map_err(|_| unavailable())?;
-        if rows.len() != 1 {
-            return Err(TenancyFailure::EligibleAccountNotFound);
-        }
-        let candidate = UserId::from_uuid(
-            rows[0]
-                .try_get("id")
-                .map_err(|_| TenancyFailure::Internal)?,
-        )
-        .map_err(|_| TenancyFailure::Internal)?;
-        let exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
-            .bind(candidate.as_uuid())
-            .fetch_one(&mut **transaction)
+        let initial = eligible_user_rows(transaction, normalized_email).await?;
+        let candidate = initial
+            .first()
+            .ok_or(TenancyFailure::EligibleAccountNotFound)?
+            .id;
+        let locked_state = lock_user_state(transaction, candidate)
             .await
             .map_err(|_| unavailable())?;
-        if !exists {
-            return Err(TenancyFailure::EligibleAccountNotFound);
-        }
-
-        let rows = sqlx::query(
-            "SELECT id, lifecycle_state, login, display_name \
-             FROM linex.eligible_user_by_verified_email($1)",
-        )
-        .bind(normalized_email)
-        .fetch_all(&mut **transaction)
-        .await
-        .map_err(|_| unavailable())?;
-        if rows.len() != 1 {
-            return Err(TenancyFailure::EligibleAccountNotFound);
-        }
-        let row = &rows[0];
-        let user_id = UserId::from_uuid(row.try_get("id").map_err(|_| TenancyFailure::Internal)?)
-            .map_err(|_| TenancyFailure::Internal)?;
-        if user_id != candidate
-            || row
-                .try_get::<String, _>("lifecycle_state")
-                .map_err(|_| TenancyFailure::Internal)?
-                != "active"
-        {
-            return Err(TenancyFailure::EligibleAccountNotFound);
-        }
-        Ok((
-            user_id,
-            row.try_get("login").map_err(|_| TenancyFailure::Internal)?,
-            row.try_get("display_name")
-                .map_err(|_| TenancyFailure::Internal)?,
-        ))
+        let confirmed = eligible_user_rows(transaction, normalized_email).await?;
+        let admitted = decide_email_admission(&initial, locked_state, &confirmed)?;
+        Ok((admitted.id, admitted.github_login, admitted.display_name))
     }
     .await;
     let cleared = sqlx::query("SELECT pg_catalog.set_config('linex.eligible_email', '', true)")
@@ -682,24 +725,22 @@ async fn mutate_membership(
     if before.revision != expected {
         return Err(TenancyFailure::RevisionConflict);
     }
-    if before.role == OrganizationRole::Owner
-        && next_role.is_none_or(|value| value != OrganizationRole::Owner)
-    {
-        let owner_count: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM linex.organization_memberships \
+    let owner_count =
+        if before.role == OrganizationRole::Owner && next_role != Some(OrganizationRole::Owner) {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM linex.organization_memberships \
              WHERE organization_id = $1 AND role = 'owner'",
-        )
-        .bind(organization_id.as_uuid())
-        .fetch_one(&mut **transaction)
-        .await
-        .map_err(|_| unavailable())?;
-        if owner_count <= 1 {
-            return Err(TenancyFailure::FinalOwnerRequired);
-        }
-    }
-    if next_role.is_none()
-        || (before.role == OrganizationRole::Member && next_role == Some(OrganizationRole::Owner))
-    {
+            )
+            .bind(organization_id.as_uuid())
+            .fetch_one(&mut **transaction)
+            .await
+            .map_err(|_| unavailable())?;
+            u64::try_from(count).map_err(|_| TenancyFailure::Internal)?
+        } else {
+            2
+        };
+    let decision = decide_membership_mutation(before.role, next_role, owner_count)?;
+    if decision.revoke_project_assignments {
         revoke_project_assignments_for_membership(
             transaction,
             organization_id,
@@ -712,9 +753,6 @@ async fn mutate_membership(
         .await?;
     }
     let after = if let Some(next_role) = next_role {
-        if before.role == next_role {
-            return Err(TenancyFailure::InvalidTransition);
-        }
         sqlx::query(
             "UPDATE linex.organization_memberships SET role = $3, revision = revision + 1, \
                 updated_at = transaction_timestamp() \
@@ -1010,15 +1048,12 @@ impl PostgresPersistence {
                 &mut transaction,
                 owner.organization_id(),
                 owner.user_id(),
+                IdempotencyOperation::MembershipAdd,
                 &command.idempotency.key_hash,
             )
             .await?;
-            sqlx::query_scalar::<_, i32>(
-                "SELECT linex.purge_expired_organization_idempotency(1000)",
-            )
-            .fetch_one(&mut *transaction)
-            .await
-            .map_err(|_| unavailable())?;
+            purge_expired_organization_idempotency(&mut transaction, CleanupBatchSize::STANDARD)
+                .await?;
             if let Some(replay) = replay_membership(
                 &mut transaction,
                 false,
@@ -1253,10 +1288,8 @@ impl PostgresPersistence {
                 &command.idempotency.key_hash,
             )
             .await?;
-            sqlx::query_scalar::<_, i32>("SELECT linex.purge_expired_platform_idempotency(1000)")
-                .fetch_one(&mut *transaction)
-                .await
-                .map_err(|_| unavailable())?;
+            purge_expired_platform_idempotency(&mut transaction, CleanupBatchSize::STANDARD)
+                .await?;
             if let Some(row) = sqlx::query(
                 "SELECT request_fingerprint, response_body::text AS response_body \
                  FROM linex.platform_idempotency_records \
@@ -1571,15 +1604,12 @@ impl PostgresPersistence {
                 &mut transaction,
                 organization_id,
                 admin.administrator_id(),
+                IdempotencyOperation::MembershipAdd,
                 &command.idempotency.key_hash,
             )
             .await?;
-            sqlx::query_scalar::<_, i32>(
-                "SELECT linex.purge_expired_organization_idempotency(1000)",
-            )
-            .fetch_one(&mut *transaction)
-            .await
-            .map_err(|_| unavailable())?;
+            purge_expired_organization_idempotency(&mut transaction, CleanupBatchSize::STANDARD)
+                .await?;
             if let Some(replay) = replay_membership(
                 &mut transaction,
                 true,
@@ -1761,12 +1791,11 @@ impl PostgresPersistence {
                 .execute(&mut *transaction)
                 .await
                 .map_err(|_| unavailable())?;
-            let exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
-                .bind(user_id.as_uuid())
-                .fetch_one(&mut *transaction)
+            if lock_user_state(&mut transaction, user_id)
                 .await
-                .map_err(|_| unavailable())?;
-            if !exists {
+                .map_err(|_| unavailable())?
+                .is_none()
+            {
                 return Err(TenancyFailure::NotFound);
             }
             let before = get_user_inner(&mut transaction, user_id).await?;

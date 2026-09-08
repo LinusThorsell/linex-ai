@@ -4,7 +4,95 @@
   "authority": "tooling/policies/postgres-boundary-policy.json",
   "catalog_references": [
     {
-      "line": 426,
+      "line": 178,
+      "path": "crates/persistence-postgres/src/compatibility.rs",
+      "references": {
+        "linex.can_access_organization(uuid)/function": 1
+      },
+      "text_sha256": "5783f5add9dfecab0fcd9d2e206655564ac7a248a54e830d36b25741db89eb4c"
+    },
+    {
+      "line": 182,
+      "path": "crates/persistence-postgres/src/compatibility.rs",
+      "references": {
+        "linex.context_bootstrap_operation()/function": 1
+      },
+      "text_sha256": "024aa42cde93148df257ec3eb4f4e1534d401be5fcaa2f8d22976bdbce14421e"
+    },
+    {
+      "line": 186,
+      "path": "crates/persistence-postgres/src/compatibility.rs",
+      "references": {
+        "linex.context_can_access_user(uuid)/function": 1
+      },
+      "text_sha256": "f4bf15b466ab7696c0e3be1c09df4f88c5a7509f12bff1d9bf72aa5a03a8afef"
+    },
+    {
+      "line": 190,
+      "path": "crates/persistence-postgres/src/compatibility.rs",
+      "references": {
+        "linex.context_is_valid()/function": 1
+      },
+      "text_sha256": "2654b870a920a8968590446ff891d5c8df2313b2262016a5fc5b683ea80ad36e"
+    },
+    {
+      "line": 194,
+      "path": "crates/persistence-postgres/src/compatibility.rs",
+      "references": {
+        "linex.context_organization_id()/function": 1
+      },
+      "text_sha256": "237023c279d1a6c317418fe4120c0ce297cbd4a828fbd6f53cb12264e90e324c"
+    },
+    {
+      "line": 198,
+      "path": "crates/persistence-postgres/src/compatibility.rs",
+      "references": {
+        "linex.context_user_id()/function": 1
+      },
+      "text_sha256": "c84df542b82d501a194d558b4e495dd4fa883cedad1b8d517a19b2bee1acaf9a"
+    },
+    {
+      "line": 202,
+      "path": "crates/persistence-postgres/src/compatibility.rs",
+      "references": {
+        "linex.context_user_is_active()/function": 1
+      },
+      "text_sha256": "3b942ab494740989eddb71cb99f856fd74b61425e6e68c888ef0cc0bfb3df25f"
+    },
+    {
+      "line": 206,
+      "path": "crates/persistence-postgres/src/compatibility.rs",
+      "references": {
+        "linex.current_user_has_project_access(uuid,uuid)/function": 1
+      },
+      "text_sha256": "86c13e278b21ba71649a89d5365f2b19da6efe5ee0e2af71e4f3bfb8e38c43b4"
+    },
+    {
+      "line": 210,
+      "path": "crates/persistence-postgres/src/compatibility.rs",
+      "references": {
+        "linex.current_user_is_member(uuid)/function": 1
+      },
+      "text_sha256": "4934ce26256dfadf412b2aa455b2794fb4bb2e5b8d75d6dbce0fc61587860296"
+    },
+    {
+      "line": 214,
+      "path": "crates/persistence-postgres/src/compatibility.rs",
+      "references": {
+        "linex.current_user_is_owner(uuid)/function": 1
+      },
+      "text_sha256": "78143e6f53284fbe8b7c8faf1f9b332c555a4e8b44ca90067ca3551fee8a7315"
+    },
+    {
+      "line": 218,
+      "path": "crates/persistence-postgres/src/compatibility.rs",
+      "references": {
+        "linex.try_uuid_v7(text)/function": 1
+      },
+      "text_sha256": "a862fe2d2a0e468ea07d3399708036a094aa97292676a8c09eee737057e48c4c"
+    },
+    {
+      "line": 505,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -29,33 +117,15 @@
         "linex.delete_expired_project_role_idempotency(uuid,uuid,text,bytea)/function": 1,
         "linex.eligible_user_by_verified_email(text)/function": 1
       },
-      "text_sha256": "3fbe97823cc527da22a9778f14f12dc75fa3d46374bb66eb3c8d485463c4cdc9"
+      "text_sha256": "73fadaea7e08bfeeee340f713f8f1e9a7723cb7f52bfd19a58f3122c4d8141be"
     },
     {
-      "line": 627,
+      "line": 711,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
-        "linex.context_user_is_active()/function": 2,
-        "linex.purge_expired_sessions(integer)/function": 2,
-        "linex.lock_session_user(uuid)/function": 2,
-        "linex.purge_expired_platform_idempotency(integer)/function": 2,
-        "linex.purge_expired_organization_idempotency(integer)/function": 2,
-        "linex.delete_expired_platform_idempotency(uuid,bytea)/function": 2,
-        "linex.delete_expired_organization_idempotency(uuid,uuid,bytea)/function": 2,
-        "linex.enforce_assignable_project_membership()/function": 2,
-        "linex.enforce_owner_has_no_project_assignments()/function": 2,
-        "linex.delete_expired_project_role_idempotency(uuid,uuid,text,bytea)/function": 2
+        "linex.context_user_is_active()/function": 2
       },
-      "text_sha256": "70885ee6792b4667ebf81e5780fed4df2984a28c58f6b63bcaac580486791e2c"
-    },
-    {
-      "line": 1003,
-      "path": "crates/persistence-postgres/src/compatibility.rs",
-      "references": {
-        "linex.context_is_valid()/function": 1,
-        "linex.can_access_organization(uuid)/function": 2
-      },
-      "text_sha256": "385a65355a979a532abd7a5b6a66cc30c223a0064cdeb2997b08246dc2054e66"
+      "text_sha256": "887e0aef2a09129e7f2ef50e81ac51b6b54dda0a5e3c979e25acef42bb64eb5f"
     },
     {
       "line": 144,
@@ -71,22 +141,12 @@
         "linex.current_user_is_owner(uuid)/function": 1,
         "linex.current_user_has_project_access(uuid,uuid)/function": 1,
         "linex.context_user_is_active()/function": 1,
-        "linex.context_can_access_user(uuid)/function": 1,
-        "linex.purge_expired_sessions(integer)/function": 1,
-        "linex.lock_session_user(uuid)/function": 1,
-        "linex.purge_expired_platform_idempotency(integer)/function": 1,
-        "linex.purge_expired_organization_idempotency(integer)/function": 1,
-        "linex.delete_expired_platform_idempotency(uuid,bytea)/function": 1,
-        "linex.delete_expired_organization_idempotency(uuid,uuid,bytea)/function": 1,
-        "linex.enforce_assignable_project_membership()/function": 1,
-        "linex.enforce_owner_has_no_project_assignments()/function": 1,
-        "linex.delete_expired_project_role_idempotency(uuid,uuid,text,bytea)/function": 1,
-        "linex.eligible_user_by_verified_email(text)/function": 1
+        "linex.context_can_access_user(uuid)/function": 1
       },
-      "text_sha256": "89ebbaf666baec4a4b54e6900d688c051f71d2ba34a4c791c23c7393b291ff59"
+      "text_sha256": "b0d2372228ba1a1c5b045d3a0d43c45bc7e98c5a407c8a91b402673906e85fd3"
     },
     {
-      "line": 698,
+      "line": 688,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_organization_id()/function": 4,
@@ -95,6 +155,22 @@
         "linex.context_user_is_active()/function": 2
       },
       "text_sha256": "dc5e248f1ae15474a55593e3928f84202aead517ca5066df93a298e10b436e7b"
+    },
+    {
+      "line": 732,
+      "path": "tests/integration/postgres.mjs",
+      "references": {
+        "linex.context_bootstrap_operation()/function": 1
+      },
+      "text_sha256": "1e32e60860b08788bc6f4d1bdbc219cc1f5fc650ef26d8bfe45b7c6e1c831957"
+    },
+    {
+      "line": 736,
+      "path": "tests/integration/postgres.mjs",
+      "references": {
+        "linex.context_bootstrap_operation()/function": 1
+      },
+      "text_sha256": "1bc906a1b75ff674524fe6a26b4c3ab4797063680a5fbdc3b5416d2f9fdbe799"
     }
   ],
   "final_rls_policies": [
@@ -112,6 +188,38 @@
       "version": 6
     },
     {
+      "definition_sha256": "c37576ad68173f961cd4b14f3e15f2cc0f70c96adfeb38717a76d4a7cbe4a36f",
+      "helpers": [],
+      "migration": "migrations/00000000000006_organization_membership_administration.sql",
+      "name": "platform_idempotency_expired_delete_policy",
+      "table": "linex.platform_idempotency_records",
+      "version": 6
+    },
+    {
+      "definition_sha256": "01f19876eba5b1ff51ef0f23e9d0556474385f1c8438c6cdfe02d58836e00c92",
+      "helpers": [],
+      "migration": "migrations/00000000000006_organization_membership_administration.sql",
+      "name": "platform_idempotency_cleanup_lock_policy",
+      "table": "linex.platform_idempotency_records",
+      "version": 6
+    },
+    {
+      "definition_sha256": "2724f30a123bfc69fa5b9733d4e87085d12b7a17fca17edb850dc68f7fd478b1",
+      "helpers": [],
+      "migration": "migrations/00000000000006_organization_membership_administration.sql",
+      "name": "organization_idempotency_expired_delete_policy",
+      "table": "linex.organization_idempotency_records",
+      "version": 6
+    },
+    {
+      "definition_sha256": "dc8a2c25ec95ecd8a62565047983b390aedd64828a3abd9669b35b1e71debdd9",
+      "helpers": [],
+      "migration": "migrations/00000000000006_organization_membership_administration.sql",
+      "name": "organization_idempotency_cleanup_lock_policy",
+      "table": "linex.organization_idempotency_records",
+      "version": 6
+    },
+    {
       "definition_sha256": "9e12eb0da3dbaf00de0a01f901f1ef385f94a2909e16f6f9b90e670a30faeaa0",
       "helpers": ["linex.context_can_access_user"],
       "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
@@ -124,6 +232,14 @@
       "helpers": ["linex.context_bootstrap_operation", "linex.context_is_valid"],
       "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
       "name": "users_identity_insert_policy",
+      "table": "linex.users",
+      "version": 8
+    },
+    {
+      "definition_sha256": "4f51462a8281fe74a593671f1c26543243f0287318bdc60ef4b340a3032c6b0c",
+      "helpers": ["linex.context_can_access_user"],
+      "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
+      "name": "users_serialization_lock_policy",
       "table": "linex.users",
       "version": 8
     },
@@ -233,6 +349,14 @@
       "helpers": ["linex.context_bootstrap_operation", "linex.context_is_valid"],
       "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
       "name": "sessions_context_policy",
+      "table": "linex.sessions",
+      "version": 8
+    },
+    {
+      "definition_sha256": "6a6a52720bac10e551783647231ace0dfdd7702968bdb9f8b2ee64dc1f939762",
+      "helpers": ["linex.context_bootstrap_operation", "linex.context_is_valid"],
+      "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
+      "name": "sessions_expired_delete_policy",
       "table": "linex.sessions",
       "version": 8
     },
@@ -573,130 +697,6 @@
       "disposition": "rls_only_candidate"
     },
     {
-      "argument_types": ["integer"],
-      "body_characteristics": {
-        "catalog_ddl": false,
-        "dml": true,
-        "dynamic_sql": false,
-        "exception_handler": false,
-        "raises_exception": true,
-        "raise_statement": true,
-        "relation_reads": true,
-        "row_lock": true,
-        "signaling_or_session_effect": false
-      },
-      "body_extracted": true,
-      "body_style": "as_literal",
-      "calls": [
-        {
-          "schema": null,
-          "name": "as"
-        },
-        {
-          "schema": null,
-          "name": "transaction_timestamp"
-        },
-        {
-          "schema": null,
-          "name": "transaction_timestamp"
-        },
-        {
-          "schema": null,
-          "name": "least"
-        }
-      ],
-      "definition_sha256": "81c92d00556cb68ab97da568f73851038d7c91c458bb30bc0de90c12f280b1c0",
-      "kind": "function",
-      "language": "plpgsql",
-      "migration": "migrations/00000000000003_github_oauth_identity.sql",
-      "name": "purge_expired_sessions",
-      "or_replace": false,
-      "return_type": "integer",
-      "schema": "linex",
-      "search_path": "pg_catalog",
-      "security": "definer",
-      "version": 3,
-      "volatility": "volatile",
-      "disposition": "remove_in_m2r"
-    },
-    {
-      "argument_types": ["uuid"],
-      "body_characteristics": {
-        "catalog_ddl": false,
-        "dml": false,
-        "dynamic_sql": false,
-        "exception_handler": false,
-        "raises_exception": false,
-        "raise_statement": false,
-        "relation_reads": true,
-        "row_lock": true,
-        "signaling_or_session_effect": false
-      },
-      "body_extracted": true,
-      "body_style": "as_literal",
-      "calls": [],
-      "definition_sha256": "35a43150622cf63851d508760300697c27dfa289a4c6d53a645f9ee7c9b1ef45",
-      "kind": "function",
-      "language": "plpgsql",
-      "migration": "migrations/00000000000004_server_side_sessions.sql",
-      "name": "lock_session_user",
-      "or_replace": false,
-      "return_type": "boolean",
-      "schema": "linex",
-      "search_path": "pg_catalog",
-      "security": "definer",
-      "version": 4,
-      "volatility": "volatile",
-      "disposition": "remove_in_m2r"
-    },
-    {
-      "argument_types": ["integer"],
-      "body_characteristics": {
-        "catalog_ddl": false,
-        "dml": true,
-        "dynamic_sql": false,
-        "exception_handler": false,
-        "raises_exception": true,
-        "raise_statement": true,
-        "relation_reads": true,
-        "row_lock": true,
-        "signaling_or_session_effect": false
-      },
-      "body_extracted": true,
-      "body_style": "as_literal",
-      "calls": [
-        {
-          "schema": null,
-          "name": "as"
-        },
-        {
-          "schema": null,
-          "name": "transaction_timestamp"
-        },
-        {
-          "schema": null,
-          "name": "transaction_timestamp"
-        },
-        {
-          "schema": null,
-          "name": "least"
-        }
-      ],
-      "definition_sha256": "1ee2db5c8dc7ceb2ee917cd105ac54266c0198e26f38230bf30c9e4d29145944",
-      "kind": "function",
-      "language": "plpgsql",
-      "migration": "migrations/00000000000005_retain_session_rotation_lineage.sql",
-      "name": "purge_expired_sessions",
-      "or_replace": true,
-      "return_type": "integer",
-      "schema": "linex",
-      "search_path": "pg_catalog",
-      "security": "definer",
-      "version": 5,
-      "volatility": "volatile",
-      "disposition": "remove_in_m2r"
-    },
-    {
       "argument_types": [],
       "body_characteristics": {
         "catalog_ddl": false,
@@ -903,7 +903,7 @@
           "name": "context_user_id"
         }
       ],
-      "definition_sha256": "8db39c12625850ff237d077139a06d6358e2604de3d8ba2578b618b45c9cc05c",
+      "definition_sha256": "e76538b062c406e80e95e7a241db7afc65ceb3470c077af4078ccb4eceb74915",
       "kind": "function",
       "language": "sql",
       "migration": "migrations/00000000000006_organization_membership_administration.sql",
@@ -912,7 +912,7 @@
       "return_type": "boolean",
       "schema": "linex",
       "search_path": "pg_catalog",
-      "security": "definer",
+      "security": "invoker",
       "version": 6,
       "volatility": "stable",
       "disposition": "rls_only_candidate"
@@ -975,333 +975,6 @@
       "version": 6,
       "volatility": "stable",
       "disposition": "rls_only_candidate"
-    },
-    {
-      "argument_types": ["integer"],
-      "body_characteristics": {
-        "catalog_ddl": false,
-        "dml": true,
-        "dynamic_sql": false,
-        "exception_handler": false,
-        "raises_exception": true,
-        "raise_statement": true,
-        "relation_reads": true,
-        "row_lock": true,
-        "signaling_or_session_effect": false
-      },
-      "body_extracted": true,
-      "body_style": "as_literal",
-      "calls": [
-        {
-          "schema": null,
-          "name": "as"
-        },
-        {
-          "schema": null,
-          "name": "transaction_timestamp"
-        }
-      ],
-      "definition_sha256": "e28365bd5761bb059a495725346729760441fafb2645039b25b31cbde5b5e4a8",
-      "kind": "function",
-      "language": "plpgsql",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "purge_expired_platform_idempotency",
-      "or_replace": false,
-      "return_type": "integer",
-      "schema": "linex",
-      "search_path": "pg_catalog",
-      "security": "definer",
-      "version": 6,
-      "volatility": "volatile",
-      "disposition": "remove_in_m2r"
-    },
-    {
-      "argument_types": ["integer"],
-      "body_characteristics": {
-        "catalog_ddl": false,
-        "dml": true,
-        "dynamic_sql": false,
-        "exception_handler": false,
-        "raises_exception": true,
-        "raise_statement": true,
-        "relation_reads": true,
-        "row_lock": true,
-        "signaling_or_session_effect": false
-      },
-      "body_extracted": true,
-      "body_style": "as_literal",
-      "calls": [
-        {
-          "schema": null,
-          "name": "as"
-        },
-        {
-          "schema": null,
-          "name": "transaction_timestamp"
-        }
-      ],
-      "definition_sha256": "ac836b59462a28a3a83eeccdd316cd6e485faeeb540a68bdd4ff4282e311d4b1",
-      "kind": "function",
-      "language": "plpgsql",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "purge_expired_organization_idempotency",
-      "or_replace": false,
-      "return_type": "integer",
-      "schema": "linex",
-      "search_path": "pg_catalog",
-      "security": "definer",
-      "version": 6,
-      "volatility": "volatile",
-      "disposition": "remove_in_m2r"
-    },
-    {
-      "argument_types": ["uuid", "bytea"],
-      "body_characteristics": {
-        "catalog_ddl": false,
-        "dml": true,
-        "dynamic_sql": false,
-        "exception_handler": false,
-        "raises_exception": true,
-        "raise_statement": true,
-        "relation_reads": true,
-        "row_lock": false,
-        "signaling_or_session_effect": false
-      },
-      "body_extracted": true,
-      "body_style": "as_literal",
-      "calls": [
-        {
-          "schema": "linex",
-          "name": "context_is_valid"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "current_setting"
-        },
-        {
-          "schema": "linex",
-          "name": "try_uuid_v7"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "current_setting"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "octet_length"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "transaction_timestamp"
-        }
-      ],
-      "definition_sha256": "678fcf5c7ef95d84a61a69a510ad13dd3559251e312bd221dc5e044d8373dd93",
-      "kind": "function",
-      "language": "plpgsql",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "delete_expired_platform_idempotency",
-      "or_replace": false,
-      "return_type": "integer",
-      "schema": "linex",
-      "search_path": "pg_catalog",
-      "security": "definer",
-      "version": 6,
-      "volatility": "volatile",
-      "disposition": "remove_in_m2r"
-    },
-    {
-      "argument_types": ["uuid", "uuid", "bytea"],
-      "body_characteristics": {
-        "catalog_ddl": false,
-        "dml": true,
-        "dynamic_sql": false,
-        "exception_handler": false,
-        "raises_exception": true,
-        "raise_statement": true,
-        "relation_reads": true,
-        "row_lock": false,
-        "signaling_or_session_effect": false
-      },
-      "body_extracted": true,
-      "body_style": "as_literal",
-      "calls": [
-        {
-          "schema": "linex",
-          "name": "context_is_valid"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "current_setting"
-        },
-        {
-          "schema": "linex",
-          "name": "context_organization_id"
-        },
-        {
-          "schema": "linex",
-          "name": "can_access_organization"
-        },
-        {
-          "schema": "linex",
-          "name": "context_user_id"
-        },
-        {
-          "schema": "linex",
-          "name": "try_uuid_v7"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "current_setting"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "octet_length"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "transaction_timestamp"
-        }
-      ],
-      "definition_sha256": "1f367d732e9868b192ad229e3526dade51ddd578dbcb862deff111dcd7d7f3b0",
-      "kind": "function",
-      "language": "plpgsql",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "delete_expired_organization_idempotency",
-      "or_replace": false,
-      "return_type": "integer",
-      "schema": "linex",
-      "search_path": "pg_catalog",
-      "security": "definer",
-      "version": 6,
-      "volatility": "volatile",
-      "disposition": "remove_in_m2r"
-    },
-    {
-      "argument_types": [],
-      "body_characteristics": {
-        "catalog_ddl": false,
-        "dml": false,
-        "dynamic_sql": false,
-        "exception_handler": false,
-        "raises_exception": true,
-        "raise_statement": true,
-        "relation_reads": true,
-        "row_lock": true,
-        "signaling_or_session_effect": false
-      },
-      "body_extracted": true,
-      "body_style": "as_literal",
-      "calls": [],
-      "definition_sha256": "4d899a2e5ea9c8a9b698b068b0801bf3f486805827943c2dd4094d183f388509",
-      "kind": "function",
-      "language": "plpgsql",
-      "migration": "migrations/00000000000007_project_roles_authorization_kernel.sql",
-      "name": "enforce_assignable_project_membership",
-      "or_replace": false,
-      "return_type": "trigger",
-      "schema": "linex",
-      "search_path": "pg_catalog",
-      "security": "definer",
-      "version": 7,
-      "volatility": "volatile",
-      "disposition": "remove_in_m2r"
-    },
-    {
-      "argument_types": [],
-      "body_characteristics": {
-        "catalog_ddl": false,
-        "dml": false,
-        "dynamic_sql": false,
-        "exception_handler": false,
-        "raises_exception": true,
-        "raise_statement": true,
-        "relation_reads": true,
-        "row_lock": false,
-        "signaling_or_session_effect": false
-      },
-      "body_extracted": true,
-      "body_style": "as_literal",
-      "calls": [],
-      "definition_sha256": "5619607751025fd12b77bcf3a7f6dcf1d68fd72805a1caf2f070a521fffe9a5e",
-      "kind": "function",
-      "language": "plpgsql",
-      "migration": "migrations/00000000000007_project_roles_authorization_kernel.sql",
-      "name": "enforce_owner_has_no_project_assignments",
-      "or_replace": false,
-      "return_type": "trigger",
-      "schema": "linex",
-      "search_path": "pg_catalog",
-      "security": "definer",
-      "version": 7,
-      "volatility": "volatile",
-      "disposition": "remove_in_m2r"
-    },
-    {
-      "argument_types": ["uuid", "uuid", "text", "bytea"],
-      "body_characteristics": {
-        "catalog_ddl": false,
-        "dml": true,
-        "dynamic_sql": false,
-        "exception_handler": false,
-        "raises_exception": true,
-        "raise_statement": true,
-        "relation_reads": true,
-        "row_lock": false,
-        "signaling_or_session_effect": false
-      },
-      "body_extracted": true,
-      "body_style": "as_literal",
-      "calls": [
-        {
-          "schema": "linex",
-          "name": "context_is_valid"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "current_setting"
-        },
-        {
-          "schema": "linex",
-          "name": "context_organization_id"
-        },
-        {
-          "schema": "linex",
-          "name": "can_access_organization"
-        },
-        {
-          "schema": "linex",
-          "name": "context_user_id"
-        },
-        {
-          "schema": "linex",
-          "name": "try_uuid_v7"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "current_setting"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "octet_length"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "transaction_timestamp"
-        }
-      ],
-      "definition_sha256": "f6da1f4e97ae74ddfd317c905f1fb1a5bb6001273147a629c95a9fc622c7ef61",
-      "kind": "function",
-      "language": "plpgsql",
-      "migration": "migrations/00000000000007_project_roles_authorization_kernel.sql",
-      "name": "delete_expired_project_role_idempotency",
-      "or_replace": false,
-      "return_type": "integer",
-      "schema": "linex",
-      "search_path": "pg_catalog",
-      "security": "definer",
-      "version": 7,
-      "volatility": "volatile",
-      "disposition": "remove_in_m2r"
     },
     {
       "argument_types": [],
@@ -1867,73 +1540,6 @@
       "version": 8,
       "volatility": "stable",
       "disposition": "rls_only_candidate"
-    },
-    {
-      "argument_types": ["text"],
-      "body_characteristics": {
-        "catalog_ddl": false,
-        "dml": false,
-        "dynamic_sql": false,
-        "exception_handler": false,
-        "raises_exception": true,
-        "raise_statement": true,
-        "relation_reads": true,
-        "row_lock": false,
-        "signaling_or_session_effect": false
-      },
-      "body_extracted": true,
-      "body_style": "as_literal",
-      "calls": [
-        {
-          "schema": "linex",
-          "name": "context_is_valid"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "current_setting"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "current_setting"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "current_setting"
-        },
-        {
-          "schema": "linex",
-          "name": "current_user_is_member"
-        },
-        {
-          "schema": "linex",
-          "name": "context_organization_id"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "octet_length"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "btrim"
-        },
-        {
-          "schema": "pg_catalog",
-          "name": "current_setting"
-        }
-      ],
-      "definition_sha256": "3e25fdcac41afabfc4624db22cfb66ecb72a11447d1a486bf0575c0550660565",
-      "kind": "function",
-      "language": "plpgsql",
-      "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
-      "name": "eligible_user_by_verified_email",
-      "or_replace": false,
-      "return_type": "table ( id uuid, lifecycle_state text, login text, display_name text )",
-      "schema": "linex",
-      "search_path": "pg_catalog",
-      "security": "invoker",
-      "version": 8,
-      "volatility": "volatile",
-      "disposition": "remove_in_m2r"
     }
   ],
   "routine_grants": [
@@ -2019,46 +1625,6 @@
     },
     {
       "action": "revoke",
-      "argument_types": ["integer"],
-      "grantee": "public",
-      "kind": "function",
-      "migration": "migrations/00000000000003_github_oauth_identity.sql",
-      "name": "purge_expired_sessions",
-      "schema": "linex",
-      "version": 3
-    },
-    {
-      "action": "grant",
-      "argument_types": ["integer"],
-      "grantee": "linex_runtime",
-      "kind": "function",
-      "migration": "migrations/00000000000003_github_oauth_identity.sql",
-      "name": "purge_expired_sessions",
-      "schema": "linex",
-      "version": 3
-    },
-    {
-      "action": "revoke",
-      "argument_types": ["uuid"],
-      "grantee": "public",
-      "kind": "function",
-      "migration": "migrations/00000000000004_server_side_sessions.sql",
-      "name": "lock_session_user",
-      "schema": "linex",
-      "version": 4
-    },
-    {
-      "action": "grant",
-      "argument_types": ["uuid"],
-      "grantee": "linex_runtime",
-      "kind": "function",
-      "migration": "migrations/00000000000004_server_side_sessions.sql",
-      "name": "lock_session_user",
-      "schema": "linex",
-      "version": 4
-    },
-    {
-      "action": "revoke",
       "argument_types": [],
       "grantee": "public",
       "kind": "function",
@@ -2074,46 +1640,6 @@
       "kind": "function",
       "migration": "migrations/00000000000006_organization_membership_administration.sql",
       "name": "current_user_is_member",
-      "schema": "linex",
-      "version": 6
-    },
-    {
-      "action": "revoke",
-      "argument_types": ["integer"],
-      "grantee": "public",
-      "kind": "function",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "purge_expired_platform_idempotency",
-      "schema": "linex",
-      "version": 6
-    },
-    {
-      "action": "revoke",
-      "argument_types": ["integer"],
-      "grantee": "public",
-      "kind": "function",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "purge_expired_organization_idempotency",
-      "schema": "linex",
-      "version": 6
-    },
-    {
-      "action": "revoke",
-      "argument_types": ["uuid", "bytea"],
-      "grantee": "public",
-      "kind": "function",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "delete_expired_platform_idempotency",
-      "schema": "linex",
-      "version": 6
-    },
-    {
-      "action": "revoke",
-      "argument_types": ["uuid", "uuid", "bytea"],
-      "grantee": "public",
-      "kind": "function",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "delete_expired_organization_idempotency",
       "schema": "linex",
       "version": 6
     },
@@ -2136,86 +1662,6 @@
       "name": "current_user_is_member",
       "schema": "linex",
       "version": 6
-    },
-    {
-      "action": "grant",
-      "argument_types": ["integer"],
-      "grantee": "linex_runtime",
-      "kind": "function",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "purge_expired_platform_idempotency",
-      "schema": "linex",
-      "version": 6
-    },
-    {
-      "action": "grant",
-      "argument_types": ["integer"],
-      "grantee": "linex_runtime",
-      "kind": "function",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "purge_expired_organization_idempotency",
-      "schema": "linex",
-      "version": 6
-    },
-    {
-      "action": "grant",
-      "argument_types": ["uuid", "bytea"],
-      "grantee": "linex_runtime",
-      "kind": "function",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "delete_expired_platform_idempotency",
-      "schema": "linex",
-      "version": 6
-    },
-    {
-      "action": "grant",
-      "argument_types": ["uuid", "uuid", "bytea"],
-      "grantee": "linex_runtime",
-      "kind": "function",
-      "migration": "migrations/00000000000006_organization_membership_administration.sql",
-      "name": "delete_expired_organization_idempotency",
-      "schema": "linex",
-      "version": 6
-    },
-    {
-      "action": "revoke",
-      "argument_types": [],
-      "grantee": "public",
-      "kind": "function",
-      "migration": "migrations/00000000000007_project_roles_authorization_kernel.sql",
-      "name": "enforce_assignable_project_membership",
-      "schema": "linex",
-      "version": 7
-    },
-    {
-      "action": "revoke",
-      "argument_types": [],
-      "grantee": "public",
-      "kind": "function",
-      "migration": "migrations/00000000000007_project_roles_authorization_kernel.sql",
-      "name": "enforce_owner_has_no_project_assignments",
-      "schema": "linex",
-      "version": 7
-    },
-    {
-      "action": "revoke",
-      "argument_types": ["uuid", "uuid", "text", "bytea"],
-      "grantee": "public",
-      "kind": "function",
-      "migration": "migrations/00000000000007_project_roles_authorization_kernel.sql",
-      "name": "delete_expired_project_role_idempotency",
-      "schema": "linex",
-      "version": 7
-    },
-    {
-      "action": "grant",
-      "argument_types": ["uuid", "uuid", "text", "bytea"],
-      "grantee": "linex_runtime",
-      "kind": "function",
-      "migration": "migrations/00000000000007_project_roles_authorization_kernel.sql",
-      "name": "delete_expired_project_role_idempotency",
-      "schema": "linex",
-      "version": 7
     },
     {
       "action": "revoke",
@@ -2268,16 +1714,6 @@
       "version": 8
     },
     {
-      "action": "revoke",
-      "argument_types": ["text"],
-      "grantee": "public",
-      "kind": "function",
-      "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
-      "name": "eligible_user_by_verified_email",
-      "schema": "linex",
-      "version": 8
-    },
-    {
       "action": "grant",
       "argument_types": [],
       "grantee": "linex_runtime",
@@ -2324,16 +1760,6 @@
       "kind": "function",
       "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
       "name": "context_can_access_user",
-      "schema": "linex",
-      "version": 8
-    },
-    {
-      "action": "grant",
-      "argument_types": ["text"],
-      "grantee": "linex_runtime",
-      "kind": "function",
-      "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
-      "name": "eligible_user_by_verified_email",
       "schema": "linex",
       "version": 8
     }
@@ -2457,6 +1883,38 @@
       "version": 6
     },
     {
+      "definition_sha256": "c37576ad68173f961cd4b14f3e15f2cc0f70c96adfeb38717a76d4a7cbe4a36f",
+      "helpers": [],
+      "migration": "migrations/00000000000006_organization_membership_administration.sql",
+      "name": "platform_idempotency_expired_delete_policy",
+      "table": "linex.platform_idempotency_records",
+      "version": 6
+    },
+    {
+      "definition_sha256": "01f19876eba5b1ff51ef0f23e9d0556474385f1c8438c6cdfe02d58836e00c92",
+      "helpers": [],
+      "migration": "migrations/00000000000006_organization_membership_administration.sql",
+      "name": "platform_idempotency_cleanup_lock_policy",
+      "table": "linex.platform_idempotency_records",
+      "version": 6
+    },
+    {
+      "definition_sha256": "2724f30a123bfc69fa5b9733d4e87085d12b7a17fca17edb850dc68f7fd478b1",
+      "helpers": [],
+      "migration": "migrations/00000000000006_organization_membership_administration.sql",
+      "name": "organization_idempotency_expired_delete_policy",
+      "table": "linex.organization_idempotency_records",
+      "version": 6
+    },
+    {
+      "definition_sha256": "dc8a2c25ec95ecd8a62565047983b390aedd64828a3abd9669b35b1e71debdd9",
+      "helpers": [],
+      "migration": "migrations/00000000000006_organization_membership_administration.sql",
+      "name": "organization_idempotency_cleanup_lock_policy",
+      "table": "linex.organization_idempotency_records",
+      "version": 6
+    },
+    {
       "definition_sha256": "3a1ff70f22cbbb2843eb1aef9907e818e2246f3e8db590761aeffd94d29e9cd3",
       "helpers": [
         "linex.can_access_organization",
@@ -2495,6 +1953,14 @@
       "helpers": ["linex.context_bootstrap_operation", "linex.context_is_valid"],
       "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
       "name": "users_identity_insert_policy",
+      "table": "linex.users",
+      "version": 8
+    },
+    {
+      "definition_sha256": "4f51462a8281fe74a593671f1c26543243f0287318bdc60ef4b340a3032c6b0c",
+      "helpers": ["linex.context_can_access_user"],
+      "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
+      "name": "users_serialization_lock_policy",
       "table": "linex.users",
       "version": 8
     },
@@ -2608,6 +2074,14 @@
       "version": 8
     },
     {
+      "definition_sha256": "6a6a52720bac10e551783647231ace0dfdd7702968bdb9f8b2ee64dc1f939762",
+      "helpers": ["linex.context_bootstrap_operation", "linex.context_is_valid"],
+      "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
+      "name": "sessions_expired_delete_policy",
+      "table": "linex.sessions",
+      "version": 8
+    },
+    {
       "definition_sha256": "7f6ac37ec77e826bfea2ab9c001abb9cf85a7a8844748fb39fe1af0930def088",
       "helpers": [],
       "migration": "migrations/00000000000008_tenant_rls_safe_projections.sql",
@@ -2698,269 +2172,6 @@
       "version": 8
     }
   ],
-  "rust_call_sites": [
-    {
-      "calls": {
-        "lock_session_user": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/authorization.rs",
-      "sql_sha256": "dda23201a825a76298ee4695baf6b9665c6ac3a9265a1020ddb92cb614a58bbc"
-    },
-    {
-      "calls": {
-        "delete_expired_project_role_idempotency": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/authorization.rs",
-      "sql_sha256": "e9ee13ce5a6398f3b31e93eb549712ac69b57150f45a820cf19e2306f18dc491"
-    },
-    {
-      "calls": {
-        "context_is_valid": 1,
-        "can_access_organization": 2
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "readiness_direct_rls_call",
-      "path": "crates/persistence-postgres/src/compatibility.rs",
-      "sql_sha256": "385a65355a979a532abd7a5b6a66cc30c223a0064cdeb2997b08246dc2054e66"
-    },
-    {
-      "calls": {
-        "lock_session_user": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/context.rs",
-      "sql_sha256": "dda23201a825a76298ee4695baf6b9665c6ac3a9265a1020ddb92cb614a58bbc"
-    },
-    {
-      "calls": {
-        "lock_session_user": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/oauth.rs",
-      "sql_sha256": "dda23201a825a76298ee4695baf6b9665c6ac3a9265a1020ddb92cb614a58bbc"
-    },
-    {
-      "calls": {
-        "purge_expired_sessions": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/oauth.rs",
-      "sql_sha256": "3f2c9f7335690f103acdcf56e017bc03f5a067f40bb6fe1a6298ad3a711e873e"
-    },
-    {
-      "calls": {
-        "lock_session_user": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/session.rs",
-      "sql_sha256": "dda23201a825a76298ee4695baf6b9665c6ac3a9265a1020ddb92cb614a58bbc"
-    },
-    {
-      "calls": {
-        "purge_expired_sessions": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/session.rs",
-      "sql_sha256": "3f2c9f7335690f103acdcf56e017bc03f5a067f40bb6fe1a6298ad3a711e873e"
-    },
-    {
-      "calls": {
-        "delete_expired_platform_idempotency": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/tenancy.rs",
-      "sql_sha256": "7fc6f015dfa6adeb3e78bf6fe34443dd253427ef191f105c8cbd094ec5a94c36"
-    },
-    {
-      "calls": {
-        "delete_expired_organization_idempotency": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/tenancy.rs",
-      "sql_sha256": "ca9f697b2c30ed0b94a274e65568b8b0bcd073b07007ab6cdeeee363f0e925f9"
-    },
-    {
-      "calls": {
-        "eligible_user_by_verified_email": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/tenancy.rs",
-      "sql_sha256": "740a3df697b13ed866b2f29f47aa35b795072e432c2e84834ede9602c6179b7b"
-    },
-    {
-      "calls": {
-        "lock_session_user": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/tenancy.rs",
-      "sql_sha256": "dda23201a825a76298ee4695baf6b9665c6ac3a9265a1020ddb92cb614a58bbc"
-    },
-    {
-      "calls": {
-        "eligible_user_by_verified_email": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/tenancy.rs",
-      "sql_sha256": "740a3df697b13ed866b2f29f47aa35b795072e432c2e84834ede9602c6179b7b"
-    },
-    {
-      "calls": {
-        "purge_expired_organization_idempotency": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/tenancy.rs",
-      "sql_sha256": "e821469152e2e2de691d69e5d72f7609d12301b208c21acc8200e5240f4ba18f"
-    },
-    {
-      "calls": {
-        "purge_expired_platform_idempotency": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/tenancy.rs",
-      "sql_sha256": "7a177891d2f2e0b21285088f841a596d939569b9afc4a82185453e8cfaec0045"
-    },
-    {
-      "calls": {
-        "purge_expired_organization_idempotency": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/tenancy.rs",
-      "sql_sha256": "e821469152e2e2de691d69e5d72f7609d12301b208c21acc8200e5240f4ba18f"
-    },
-    {
-      "calls": {
-        "lock_session_user": 1
-      },
-      "classification": "production",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "production_legacy_call",
-      "path": "crates/persistence-postgres/src/tenancy.rs",
-      "sql_sha256": "dda23201a825a76298ee4695baf6b9665c6ac3a9265a1020ddb92cb614a58bbc"
-    },
-    {
-      "calls": {
-        "purge_expired_sessions": 1
-      },
-      "classification": "test",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "test_direct_legacy_call",
-      "path": "crates/persistence-postgres/src/tests.rs",
-      "sql_sha256": "3f2c9f7335690f103acdcf56e017bc03f5a067f40bb6fe1a6298ad3a711e873e"
-    },
-    {
-      "calls": {
-        "lock_session_user": 1
-      },
-      "classification": "test",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "test_direct_legacy_call",
-      "path": "crates/persistence-postgres/src/tests.rs",
-      "sql_sha256": "dda23201a825a76298ee4695baf6b9665c6ac3a9265a1020ddb92cb614a58bbc"
-    },
-    {
-      "calls": {
-        "purge_expired_sessions": 1
-      },
-      "classification": "test",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "test_direct_legacy_call",
-      "path": "crates/persistence-postgres/src/tests.rs",
-      "sql_sha256": "48714ff750ee41c43edbfdfa0f2c7ef9650c562264ce203c09e559b1be6d5897"
-    },
-    {
-      "calls": {
-        "delete_expired_organization_idempotency": 1
-      },
-      "classification": "test",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "test_direct_legacy_call",
-      "path": "crates/persistence-postgres/src/tests.rs",
-      "sql_sha256": "ca9f697b2c30ed0b94a274e65568b8b0bcd073b07007ab6cdeeee363f0e925f9"
-    },
-    {
-      "calls": {
-        "delete_expired_platform_idempotency": 1
-      },
-      "classification": "test",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "test_direct_legacy_call",
-      "path": "crates/persistence-postgres/src/tests.rs",
-      "sql_sha256": "7fc6f015dfa6adeb3e78bf6fe34443dd253427ef191f105c8cbd094ec5a94c36"
-    },
-    {
-      "calls": {
-        "context_is_valid": 1
-      },
-      "classification": "test",
-      "disposition": "remove_in_m2r",
-      "disposition_detail": "test_direct_rls_call",
-      "path": "crates/persistence-postgres/src/tests.rs",
-      "sql_sha256": "175071c88f8c4c767d85085af4f239f3179de10ba2d34ad69a67e5292ad09606"
-    }
-  ],
-  "trigger_definitions": [
-    {
-      "definition_sha256": "7d67be0bf4f0ab7f678e0af42e2436abeb9d341e951a0585332a6f341d75312b",
-      "function": "linex.enforce_assignable_project_membership()/function",
-      "kind": "ordinary",
-      "migration": "migrations/00000000000007_project_roles_authorization_kernel.sql",
-      "name": "project_role_assignments_assignable_membership",
-      "or_replace": false,
-      "version": 7,
-      "events": ["insert", "update"],
-      "level": "row",
-      "table": "linex.project_role_assignments",
-      "timing": "before",
-      "update_columns": [],
-      "disposition": "remove_in_m2r"
-    },
-    {
-      "definition_sha256": "5634971a002c184f47e465aab8a17a5234eca40bfe955ff7782cb49b5ee9c3d8",
-      "function": "linex.enforce_owner_has_no_project_assignments()/function",
-      "kind": "ordinary",
-      "migration": "migrations/00000000000007_project_roles_authorization_kernel.sql",
-      "name": "organization_memberships_owner_has_no_project_assignments",
-      "or_replace": false,
-      "version": 7,
-      "events": ["update"],
-      "level": "row",
-      "table": "linex.organization_memberships",
-      "timing": "before",
-      "update_columns": ["role"],
-      "disposition": "remove_in_m2r"
-    }
-  ]
+  "rust_call_sites": [],
+  "trigger_definitions": []
 }

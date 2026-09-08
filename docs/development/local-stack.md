@@ -124,12 +124,13 @@ make reset-local
 
 For non-interactive local automation, use `CONFIRM=reset-linex-dev make reset-local`. The command refuses project overrides, runs Compose `down --volumes` for exactly `linex-dev`, and removes exactly `.local/compose`; it never prunes Docker, removes images, uses a volume glob, or touches another Compose project. Do not use reset when the local PostgreSQL or object data must be preserved.
 
-During the ADR-0016 M2R migration rewrite, every database created from the
+M2R.2 now contains the ADR-0016 rewrite. Every database created from the
 pre-M2R migrations 1–8 is intentionally incompatible and must use this reset
 before the rewritten stack starts. A checksum/readiness failure is the safety
 fence; never repair `_sqlx_migrations`, copy old checksums, or create an upgrade
 shim. Confirm that the target is the disposable `linex-dev` project before
-resetting. This exception ends when M2R is accepted and migrations 1–8 freeze.
+resetting. M2R.3 owns final operator handoff and freeze evidence; this exception
+ends only when all of M2R is accepted and migrations 1–8 freeze.
 
 ## Verification
 

@@ -260,6 +260,17 @@ WITH CHECK (
     AND linex.context_bootstrap_operation() = 'identity_refresh'
 );
 
+-- SELECT FOR UPDATE evaluates the UPDATE-policy USING expression. This policy
+-- permits only context-visible users to be serialized, while a false WITH
+-- CHECK keeps non-platform contexts unable to mutate the row.
+CREATE POLICY users_serialization_lock_policy
+ON linex.users
+AS PERMISSIVE
+FOR UPDATE
+TO linex_runtime
+USING (linex.context_can_access_user(id))
+WITH CHECK (false);
+
 CREATE POLICY users_platform_update_policy
 ON linex.users
 AS PERMISSIVE
@@ -465,6 +476,27 @@ WITH CHECK (
     )
 );
 
+CREATE POLICY sessions_expired_delete_policy
+ON linex.sessions
+AS RESTRICTIVE
+FOR DELETE
+TO linex_runtime
+USING (
+    linex.context_is_valid()
+    AND pg_catalog.current_setting('linex.context_mode', true) = 'identity_bootstrap'
+    AND linex.context_bootstrap_operation() IN ('oauth_protocol', 'session_protocol')
+    AND (
+        absolute_expires_at <= pg_catalog.transaction_timestamp()
+        OR (
+            revocation_reason IS DISTINCT FROM 'rotation'
+            AND (
+                revoked_at IS NOT NULL
+                OR inactivity_expires_at <= pg_catalog.transaction_timestamp()
+            )
+        )
+    )
+);
+
 CREATE POLICY sessions_owner_maintenance_policy
 ON linex.sessions
 AS PERMISSIVE
@@ -498,53 +530,6 @@ WITH CHECK (
     AND pg_catalog.current_setting('linex.context_mode', true) = 'identity_bootstrap'
     AND linex.context_bootstrap_operation() = 'rate_limit'
 );
-
-CREATE FUNCTION linex.eligible_user_by_verified_email(scoped_normalized_email text)
-RETURNS TABLE (
-    id uuid,
-    lifecycle_state text,
-    login text,
-    display_name text
-)
-LANGUAGE plpgsql
-VOLATILE
-SECURITY INVOKER
-SET search_path = pg_catalog
-AS $$
-BEGIN
-    IF NOT linex.context_is_valid()
-       OR pg_catalog.current_setting('linex.context_mode', true) NOT IN (
-           'tenant', 'platform_organization', 'platform_global'
-       )
-       OR (
-           pg_catalog.current_setting('linex.context_mode', true) = 'tenant'
-           AND (
-               pg_catalog.current_setting('linex.system_actor', true) <> ''
-               OR NOT linex.current_user_is_member(linex.context_organization_id())
-           )
-       )
-       OR scoped_normalized_email IS NULL
-       OR pg_catalog.octet_length(scoped_normalized_email) NOT BETWEEN 3 AND 320
-       OR scoped_normalized_email <> pg_catalog.btrim(scoped_normalized_email)
-       OR scoped_normalized_email ~ '[[:cntrl:]]'
-       OR scoped_normalized_email <> pg_catalog.current_setting(
-           'linex.eligible_email', true
-       )
-    THEN
-        RAISE EXCEPTION 'invalid exact-email eligibility context'
-            USING ERRCODE = '42501';
-    END IF;
-
-    RETURN QUERY
-    SELECT account.id, account.lifecycle_state, identity.login, identity.display_name
-    FROM linex.github_verified_emails email
-    JOIN linex.users account ON account.id = email.user_id
-    JOIN linex.github_identities identity ON identity.user_id = account.id
-    WHERE email.normalized_email = scoped_normalized_email
-    ORDER BY account.id
-    LIMIT 2;
-END;
-$$;
 
 DROP POLICY organizations_context_policy ON linex.organizations;
 CREATE POLICY organizations_context_policy
@@ -792,11 +777,10 @@ REVOKE ALL ON FUNCTION linex.current_user_is_owner(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION linex.current_user_has_project_access(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION linex.context_user_is_active() FROM PUBLIC;
 REVOKE ALL ON FUNCTION linex.context_can_access_user(uuid) FROM PUBLIC;
-REVOKE ALL ON FUNCTION linex.eligible_user_by_verified_email(text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION linex.context_bootstrap_operation() TO linex_runtime;
 GRANT EXECUTE ON FUNCTION linex.current_user_is_owner(uuid) TO linex_runtime;
 GRANT EXECUTE ON FUNCTION linex.current_user_has_project_access(uuid, uuid) TO linex_runtime;
 GRANT EXECUTE ON FUNCTION linex.context_user_is_active() TO linex_runtime;
 GRANT EXECUTE ON FUNCTION linex.context_can_access_user(uuid) TO linex_runtime;
-GRANT EXECUTE ON FUNCTION linex.eligible_user_by_verified_email(text) TO linex_runtime;
+GRANT DELETE ON TABLE linex.sessions TO linex_runtime;

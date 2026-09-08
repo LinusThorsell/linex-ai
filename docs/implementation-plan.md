@@ -525,8 +525,125 @@ runtime string compositions with SQL-equivalent static constants so the checker 
 their SQLx arguments; query text, binds, transaction boundaries, lock choice, and result handling
 are unchanged. Migrations 1–8 remain the M2.5 baseline and are not frozen by this package.
 
-M2R.2 is the next permitted package. M2R.2, M2R.3, and Milestone 2R remain incomplete, so every
-Milestone 3–10 package remains blocked.
+This record is the immutable pre-migration inventory. M2R.2 consumed its delete-only debt without
+changing the fixed policy; M2R.3 and Milestone 2R remain incomplete, so every Milestone 3–10
+package remains blocked.
+
+### M2R.2 implementation record — complete
+
+M2R.2 moved the complete M2.5 business-routine and trigger boundary into typed Rust policy plus
+explicit adapter transactions. It changed persistence implementation and the unreleased schema-8
+baseline, not HTTP contracts, product roles, audit meaning, or user-visible behavior. No migration
+9, checksum compatibility path, migration-history edit, or database reset was introduced.
+
+The coordinated replacement is exact:
+
+| Removed PostgreSQL identity                                                                                                                                                        | Rust/SQL replacement and preserved invariant                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lock_session_user(uuid)`                                                                                                                                                          | The shared adapter `lock_user_state` issues `SELECT lifecycle_state FROM linex.users WHERE id = $1 FOR UPDATE` inside the caller's existing transaction. Session issuance, OAuth finalization, rotation, invalidation, active-tenant entry, user transition, membership, and project-role paths preserve their former missing/inactive/nondisclosing error mappings.                                |
+| `purge_expired_sessions(integer)`                                                                                                                                                  | `CleanupBatchSize` validates `1..=1000`; the adapter repeats the bound in a parameterized CTE, orders by effective expiry and ID, locks with `FOR UPDATE SKIP LOCKED`, uses `transaction_timestamp()`, deletes by joined ID, and returns the exact affected count. Rotation ancestors remain until their shared absolute deadline.                                                                  |
+| `purge_expired_platform_idempotency(integer)` and `purge_expired_organization_idempotency(integer)`                                                                                | Typed, bounded adapter CTE/DELETE statements use `transaction_timestamp()`, `(expires_at,id)` order, and `FOR UPDATE SKIP LOCKED`. Cleanup remains opportunistic and cannot decide exact-key replacement.                                                                                                                                                                                           |
+| `delete_expired_platform_idempotency(uuid,bytea)`, `delete_expired_organization_idempotency(uuid,uuid,bytea)`, and `delete_expired_project_role_idempotency(uuid,uuid,text,bytea)` | Ordinary DELETE binds the typed actor, organization where applicable, closed `IdempotencyOperation`, key hash, and expiry predicate after the existing per-key advisory transaction lock. A replay lookup follows before mutation, so a batch backlog can never hide an expired exact key.                                                                                                          |
+| `eligible_user_by_verified_email(text)`                                                                                                                                            | The adapter takes the normalized-email advisory lock, installs the one transaction-local eligible-email value, executes an exact bounded join returning at most two candidates, locks the sole candidate user row, repeats the query, and passes both snapshots plus locked state to `decide_email_admission`. Missing, ambiguous, changed, or suspended accounts retain one nondisclosing failure. |
+| `enforce_assignable_project_membership()` and trigger `project_role_assignments_assignable_membership`                                                                             | `decide_project_role_assignment_target` owns the Member/active-user rule. The adapter locks the target user then membership before insert/change. A literal `membership_role='member'`, a check constraint, and a composite foreign key to `(membership_id,organization_id,role)` make an Owner assignment structurally impossible.                                                                 |
+| `enforce_owner_has_no_project_assignments()` and trigger `organization_memberships_owner_has_no_project_assignments`                                                               | `decide_membership_mutation` owns final-Owner and assignment-revocation policy. Under the organization and membership locks, promotion/removal locks assignments in `(project_id,id)` order, appends one audit per implicit revoke, deletes them, mutates membership, increments authorization generation, and commits all effects atomically.                                                      |
+
+`CleanupBatchSize`, `IdempotencyOperation`, `EligibleUserFacts`, email-admission policy,
+membership-mutation policy, and project-role-target policy live in `linex-application`; the
+PostgreSQL adapter owns only SQL, transaction context, locking, time, row decoding, and atomic
+persistence. Existing domain role, state, ID, revision, reason, correlation, and fingerprint types
+remain the public vocabulary.
+
+The final source catalog has 11 logical user-defined routine identities represented by 15
+historical definitions, all with the `rls_only_candidate` disposition; zero `remove_in_m2r`
+definitions; zero triggers; and zero Rust SQLx calls to user-defined routines. All 11 maximum
+helpers remain necessary and policy-only:
+
+- `try_uuid_v7(text)` safely decodes hostile text settings for policy predicates;
+- `context_organization_id()`, `context_user_id()`, and `context_bootstrap_operation()` expose
+  typed values from transaction-local context to policies;
+- `context_is_valid()` enforces the closed, cross-field context-mode contract;
+- `can_access_organization(uuid)`, `current_user_is_member(uuid)`,
+  `current_user_is_owner(uuid)`, and `current_user_has_project_access(uuid,uuid)` centralize the
+  exact policy-only organization and project predicates;
+- `context_can_access_user(uuid)` limits global-user visibility and row serialization to the
+  closed context; and
+- `context_user_is_active()` is the sole `SECURITY DEFINER` helper. Its boolean lookup of only the
+  context user, fixed `pg_catalog` search path, migration ownership, runtime-only EXECUTE, and
+  exact canonical body are required to break recursive forced-RLS evaluation between users and
+  memberships. The other ten final helpers are `SECURITY INVOKER`.
+
+The transaction lock order is actor user first; organization second; actor membership when an
+Owner proof is needed; per-request idempotency advisory lock before replay/mutation; target user
+before target membership; assignment rows in `(project_id,id)` order; and session row last where
+the operation needs one. Exact-email work takes the email advisory lock before its candidate user
+row. Verified-email refresh separately takes the GitHub-numeric advisory lock and then normalized
+emails in sorted order. Platform user lifecycle takes its existing administrator-state advisory
+lock before the target user. Cleanup workers lock only their deterministically ordered candidate
+rows and skip contention. These orders preserve replica-safe session/suspension, admission,
+final-Owner, assignment, generation, audit, and idempotency outcomes.
+
+The in-place migration rewrite retains all eight versions and their order:
+
+1. Identity/organization foundation and default-deny RLS are unchanged.
+2. Only the foundational policy helpers and their exact EXECUTE grants remain.
+3. OAuth/identity/session tables remain, while the first session-purge definition and ACL are
+   absent.
+4. The session-format cutover, constraints, and indexes remain, while the user-lock routine and
+   ACL are absent.
+5. The occupied version is an intentional transactional no-op: its lineage-retention rule now
+   resides in the adapter query and final session DELETE policy rather than a replacement routine.
+6. Membership/audit/idempotency schema remains; idempotency routines and ACLs are absent;
+   membership gains the composite `(id,organization_id,role)` key; and narrow direct cleanup ACLs
+   plus restrictive expiry policies are installed.
+7. Projects and roles remain; both business routines/triggers and the project exact-delete routine
+   are absent; `project_role_assignments.membership_role` plus its check and composite foreign key
+   enforce Member-only structural integrity.
+8. The exact-email routine is absent; final forced RLS adds scoped session DELETE and user-row
+   serialization policies and leaves only the canonical 11-helper catalog.
+
+Direct authority is least privilege. Runtime gains DELETE only on sessions and the two
+idempotency tables. Session deletion requires a valid `session_protocol` or `oauth_protocol`
+identity context and the exact lineage-aware expiry predicate. Idempotency deletion is the
+intersection of the existing actor/organization/operation policy and a restrictive PostgreSQL-time
+expiry policy. PostgreSQL requires UPDATE privilege for `SELECT ... FOR UPDATE`, so runtime gains
+only column-level `UPDATE(id)` on the two idempotency tables; restrictive UPDATE policies expose
+only expired scoped rows for locking and use `WITH CHECK (false)` to reject any mutation. Existing
+narrow user lifecycle-column privilege is sufficient for row locking; a separate permissive
+serialization policy exposes only `context_can_access_user(id)` and cannot authorize a
+non-platform row change. No runtime ownership, broad routine execution, TRIGGER, REFERENCES,
+TRUNCATE, MAINTAIN, schema CREATE, or `BYPASSRLS` was added.
+
+Readiness now asserts the exact 11-function catalog and SHA-384 canonical definition of every
+helper, the sole definer, zero non-internal triggers, 45 relation privileges, six column
+privileges, 22 routine ACL changes, 30 final policies and their canonical expressions, 120 column
+attributes, final indexes/constraints, ownership, forced-RLS state, and the absence of all ten
+removed routine signatures. Production readiness queries `pg_catalog` and ordinary tables only;
+it invokes no helper. The integration harness additionally replaces one helper body under the
+same signature and proves readiness fails until the canonical body is restored.
+
+The regenerated M2R.1 observations contain 15 retained routine definitions, no removable
+definitions, no triggers, no Rust call sites, 37 historical policy-helper references, 30 final
+RLS policies, seven policy removals, 22 routine grant/revoke statements, and 17 exact
+compatibility/integration catalog references. The fixed policy SHA-256 remains
+`2d66ef81a88232d615ede6d19a2853d70ccc38dd441d28e96b7cc89e19fdd6c2`.
+
+Qualification covers typed policy units; missing/inactive user locks; Rust and database cleanup
+bounds; exact batch limits, PostgreSQL-time boundaries, lineage retention, plans, and
+multi-connection `SKIP LOCKED`; exact-key replacement behind more than 1,000 expired records;
+email refresh/admission and OAuth/suspension races; promotion/removal implicit revocation;
+assignment creation racing with target promotion, removal, and suspension; duplicate and
+concurrent project-role create/change/remove; concurrent final-Owner changes;
+audit/generation rollback; cross-tenant/direct-DML denials; context cleanup; clean, internal
+upgrade, repeated, concurrent, failed, and interrupted migration paths; exact live catalog and
+readiness drift. On 2026-09-08 the direct boundary checker, its 46 focused adversarial tests,
+`make fmt`, `make fmt-check`, `make lint`, `make test-unit`, `make test-integration`,
+`make compose-smoke`, `make generate-check`, the additional session-path `make test-e2e`, and
+`git diff --check` passed.
+
+M2R.2 is complete. M2R.3 parity qualification, final reset/handoff messaging, representative
+query-plan review, and migration freeze are the next permitted package. Milestone 2R and M2R.3
+remain incomplete, and Milestone 3–10 work remains blocked.
 
 ## Milestone 3 — Projects and connections
 

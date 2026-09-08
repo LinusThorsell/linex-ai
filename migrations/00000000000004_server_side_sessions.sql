@@ -90,27 +90,5 @@ CREATE INDEX sessions_replacement
 ON linex.sessions (replaced_by_session_id)
 WHERE replaced_by_session_id IS NOT NULL;
 
-CREATE FUNCTION linex.lock_session_user(target_user_id uuid)
-RETURNS boolean
-LANGUAGE plpgsql
-VOLATILE
-SECURITY DEFINER
-SET search_path = pg_catalog
-AS $$
-DECLARE
-    user_exists boolean;
-BEGIN
-    SELECT true
-    INTO user_exists
-    FROM linex.users
-    WHERE id = target_user_id
-    FOR UPDATE;
-
-    RETURN COALESCE(user_exists, false);
-END;
-$$;
-
 REVOKE ALL ON TABLE linex.sessions FROM PUBLIC;
-REVOKE ALL ON FUNCTION linex.lock_session_user(uuid) FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON TABLE linex.sessions TO linex_runtime;
-GRANT EXECUTE ON FUNCTION linex.lock_session_user(uuid) TO linex_runtime;

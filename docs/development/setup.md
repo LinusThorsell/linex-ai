@@ -68,7 +68,7 @@ make dev
 
 Use Manager directly at `http://127.0.0.1:8080` and the UI/HMR server at `http://127.0.0.1:5173`. Internal PostgreSQL, object-storage, and fake ports are not published. To add the local HTTP routing-parity edge at `http://127.0.0.1:8088`, run `PROFILES=proxy make dev`. The proxy is not a production TLS deployment.
 
-Stop without data loss using `make stop`. Read [the local stack guide](local-stack.md) before using `make reset-local`; reset removes only the fixed local project after explicit confirmation, but its PostgreSQL/object data and generated local credentials cannot be recovered through Linex. The ADR-0016 M2R rewrite requires this reset for every database created from the abandoned pre-M2R migrations 1–8; do not repair its migration history or expect an upgrade path. Normal development never requires a repository `.env`.
+Stop without data loss using `make stop`. Read [the local stack guide](local-stack.md) before using `make reset-local`; reset removes only the fixed local project after explicit confirmation, but its PostgreSQL/object data and generated local credentials cannot be recovered through Linex. The M2R.2 ADR-0016 rewrite requires this reset for every database created from the abandoned pre-M2R migrations 1–8; do not repair its migration history or expect an upgrade path. M2R.3 owns the final operator handoff and migration freeze. Normal development never requires a repository `.env`.
 
 ## Continuous integration
 
