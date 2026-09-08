@@ -679,6 +679,24 @@
           "missing"
         ],
         "type": "string"
+      },
+      "ViewerProjectResponse": {
+        "description": "Operational project data safe for a Viewer response.\n\nThis transport type deliberately has no source, repository, provider,\ncredential, prompt, log, attachment, or artifact fields.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created_at"
+        ],
+        "type": "object"
       }
     }
   },
@@ -6348,6 +6366,147 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}": {
+      "get": {
+        "operationId": "get_project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewerProjectResponse"
+                }
+              }
+            },
+            "description": "",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Authoritative UUIDv7 request correlation identifier",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "The bounded request is invalid",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Authoritative UUIDv7 request correlation identifier",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Authentication is required",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Authoritative UUIDv7 request correlation identifier",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Authoritative UUIDv7 request correlation identifier",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Authoritative UUIDv7 request correlation identifier",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Authoritative persistence is unavailable",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Authoritative UUIDv7 request correlation identifier",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Read the minimal operational project projection available to a Viewer.",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/roles": {
       "get": {
         "operationId": "list_project_roles",
@@ -7278,6 +7437,10 @@
     {
       "description": "Organization Owner project-role administration",
       "name": "project-roles"
+    },
+    {
+      "description": "Capability-scoped project projections",
+      "name": "projects"
     },
     {
       "description": "Durably audited platform administration",

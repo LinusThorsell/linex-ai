@@ -1,14 +1,18 @@
 //! Atomic GitHub numeric-identity resolution and verified-email snapshot replacement.
 
 use linex_application::{
-    AuthFailure, AuthenticatedIdentity, BoxFuture, IdentityRepository, NormalizedProviderIdentity,
+    AuthFailure, AuthenticatedIdentity, AuthenticatedIdentityRepository, AuthenticatedUserContext,
+    BoxFuture, IdentityBootstrapRepository, NormalizedProviderIdentity,
 };
 use std::collections::BTreeSet;
 
 use linex_domain::{DisplayName, GitHubLogin, UserId, VerifiedEmailStatus};
 use sqlx::Row;
 
-use crate::PostgresPersistence;
+use crate::{
+    PostgresPersistence,
+    context::{IdentityOperation, begin_identity, begin_user_self},
+};
 
 fn unavailable() -> AuthFailure {
     AuthFailure::PersistenceUnavailable
@@ -29,7 +33,7 @@ fn parse_status(value: &str) -> Result<VerifiedEmailStatus, AuthFailure> {
     }
 }
 
-impl IdentityRepository for PostgresPersistence {
+impl IdentityBootstrapRepository for PostgresPersistence {
     #[allow(
         clippy::too_many_lines,
         reason = "identity refresh and its sorted email-lock replacement must remain one transaction"
@@ -39,7 +43,9 @@ impl IdentityRepository for PostgresPersistence {
         identity: NormalizedProviderIdentity,
     ) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>> {
         Box::pin(async move {
-            let mut transaction = self.pool.begin().await.map_err(|_| unavailable())?;
+            let mut transaction = begin_identity(&self.pool, IdentityOperation::IdentityRefresh)
+                .await
+                .map_err(|_| unavailable())?;
             let lock_key = identity.github_user_id.get() ^ 0x4c49_4e45_584f_4155_i64;
             sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock($1)")
                 .bind(lock_key)
@@ -166,15 +172,24 @@ impl IdentityRepository for PostgresPersistence {
             })
         })
     }
+}
 
-    fn get(&self, user_id: UserId) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>> {
+impl AuthenticatedIdentityRepository for PostgresPersistence {
+    fn get_current(
+        &self,
+        authenticated: AuthenticatedUserContext,
+    ) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>> {
         Box::pin(async move {
+            let user_id = authenticated.user_id();
+            let mut transaction = begin_user_self(&self.pool, authenticated)
+                .await
+                .map_err(|_| unavailable())?;
             let row = sqlx::query(
                 "SELECT github_user_id, login, display_name, verified_email_status \
                  FROM linex.github_identities WHERE user_id = $1",
             )
             .bind(user_id.as_uuid())
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *transaction)
             .await
             .map_err(|_| unavailable())?
             .ok_or(AuthFailure::InvalidFlow)?;
@@ -189,7 +204,7 @@ impl IdentityRepository for PostgresPersistence {
             if let Some(name) = &display_name {
                 DisplayName::new(name).map_err(|_| AuthFailure::Internal)?;
             }
-            Ok(AuthenticatedIdentity {
+            let identity = AuthenticatedIdentity {
                 user_id,
                 github_user_id: linex_domain::GitHubUserId::new(
                     row.try_get("github_user_id")
@@ -199,7 +214,9 @@ impl IdentityRepository for PostgresPersistence {
                 login,
                 display_name,
                 verified_email_status: parse_status(&status)?,
-            })
+            };
+            transaction.commit().await.map_err(|_| unavailable())?;
+            Ok(identity)
         })
     }
 }

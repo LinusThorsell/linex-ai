@@ -349,6 +349,57 @@ denial outcomes, guessed IDs, malformed-admin-cursor no-lookup behavior, HTTP
 CSRF/extractor/body/header/cursor/reason behavior, and generated
 contract drift.
 
+### M2.5 implementation record
+
+M2.5 is represented by accepted ADR-0015 and forward-only schema version 8.
+It separates identity bootstrap, authenticated user-self, ordinary tenant,
+project, organization-scoped administration, and platform-global
+administration into distinct application repository ports. Ordinary ports no
+longer expose cross-tenant operations. Platform ports require a typed
+`PlatformAdminContext` whose global or exact-organization scope was recreated
+from normal authentication and the current numeric GitHub-ID allowlist; the
+existing M2.3/M2.4 reason and transactional audit rules remain authoritative.
+
+Schema 8 enables and forces RLS on all fourteen current product tables. It
+adds closed transaction-local identity-bootstrap operations for OAuth,
+identity refresh, session protocol, and rate limiting, plus a transient exact
+normalized-email discriminator for nondisclosing membership admission. Every
+other context rejects bootstrap settings. Human project access now requires a
+current active user and organization plus either current Owner membership or a
+current assignment to that exact project. The trusted Manager system actor is
+limited to one explicit active organization, organization-scoped platform
+administration is limited to its selected organization, and platform-global
+mode cannot read projects or assignments. Migration-owner maintenance
+policies make that role's unavoidable owner authority explicit; runtime still
+owns no object, cannot bypass RLS, and receives only verified relation and
+function ACLs. Missing, malformed, mixed, stale, committed, rolled-back,
+errored, canceled, and reused-pool context fails closed.
+
+Viewer and Developer project projections are distinct Rust and transport
+types. `GET /api/v1/projects/{project_id}` returns the minimal Viewer-safe
+projection `{id, created_at}` after a current capability check, and its query
+selects only those columns. No full DTO is filtered or populated with absent
+source fields. Opaque object and subscription authorization contracts derive
+organization/project ownership through a persistence resolver, distinguish
+Viewer operational access from Developer source access, and require a fresh
+authority reload after revocation. They deliberately provide no S3 operation,
+presigned URL, task stream, or SSE route. M4.6 and M7.5 supply the real resource
+rows/transports and repeat these contracts.
+
+The non-persisted `TenantJob` envelope can be created from sealed authority
+only and always contains a private, non-optional organization/correlation
+scope. M4.4 owns its eventual durable job schema, queue, lease, retry,
+idempotency, payload-version, and fencing policy.
+
+Verification covers clean and schema-7 upgrade migration, exact catalogs and
+ACLs, all context modes and pooled reuse, cross-tenant/project/database/API
+guesses, the complete role matrix, scoped/global administrators, suspended
+subjects, trusted Manager access, Viewer serialization/forbidden-field scans,
+object/subscription revocation, and compile failures for forged facts, grants,
+projections, resource authority, and tenant-job scope. M2.5 adds no task,
+execution, artifact, durable job, object-storage, SSE, provider, project
+lifecycle/settings, or deletion behavior.
+
 ## Milestone 3 — Projects and connections
 
 | Package                                                                   | Relevant spec            | Dependencies    | Concrete deliverables                                                                                                                                                                                                   | Required tests                                                                                                     | Completion criteria                                                                                                                  | Security implications                                                                                                    |

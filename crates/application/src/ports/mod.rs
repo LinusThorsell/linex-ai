@@ -5,11 +5,18 @@ mod clock;
 mod identity;
 mod tenancy;
 
-pub use authorization::ProjectAuthorizationRepository;
+pub use authorization::{
+    PlatformProjectAuthorizationRepository, PlatformProjectRoleRepository,
+    ProjectAuthorizationRepository, ProjectProjectionRepository, ProjectRoleRepository,
+};
 pub use clock::{Clock, SystemClock};
 pub use identity::{
-    BoxFuture, CurrentSessionInvalidator, ExternalIdentityProvider, IdentityRepository,
-    OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter,
-    SecureRandom, SessionAuthenticator, SessionIssuer, SessionRotator, UserSessionInvalidator,
+    AuthenticatedIdentityRepository, BoxFuture, CurrentSessionInvalidator,
+    ExternalIdentityProvider, IdentityBootstrapRepository, OAuthAttemptStore,
+    OAuthCallbackFinalizer, OAuthCompletionStore, PreAuthRateLimiter, SecureRandom,
+    SessionAuthenticator, SessionIssuer, SessionRotator, UserSessionInvalidator,
 };
-pub use tenancy::TenancyRepository;
+pub use tenancy::{
+    PlatformGlobalAdministrationRepository, PlatformOrganizationAdministrationRepository,
+    TenantOrganizationRepository, UserSelfTenancyRepository,
+};

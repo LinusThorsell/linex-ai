@@ -13,8 +13,9 @@ use axum::{
 };
 use linex_application::{
     AddProjectRoleCommand, AuthorizationScope, ListProjectRoleAssignments,
-    ManageProjectRoleAssignments, Page, PlatformScope, ProjectAuthorizationRepository,
-    ProjectRoleAssignmentRecord, ProjectRolePagePosition, authorize_project,
+    ManageProjectRoleAssignments, Page, PlatformProjectAuthorizationRepository,
+    PlatformProjectRoleRepository, PlatformScope, ProjectAuthorizationRepository,
+    ProjectRoleAssignmentRecord, ProjectRolePagePosition, ProjectRoleRepository, authorize_project,
     authorize_project_as_admin,
 };
 use linex_domain::{
@@ -133,12 +134,42 @@ pub struct ProjectRoleAssignmentPageResponse {
     pub next_cursor: Option<String>,
 }
 
-fn repository(
+fn authorization_repository(
     state: &AuthState,
     request_id: CorrelationId,
 ) -> Result<Arc<dyn ProjectAuthorizationRepository>, ApiError> {
     state
         .project_authorization
+        .clone()
+        .ok_or_else(|| ApiError::new(ErrorCode::ServiceUnavailable, request_id))
+}
+
+fn platform_authorization_repository(
+    state: &AuthState,
+    request_id: CorrelationId,
+) -> Result<Arc<dyn PlatformProjectAuthorizationRepository>, ApiError> {
+    state
+        .platform_project_authorization
+        .clone()
+        .ok_or_else(|| ApiError::new(ErrorCode::ServiceUnavailable, request_id))
+}
+
+fn role_repository(
+    state: &AuthState,
+    request_id: CorrelationId,
+) -> Result<Arc<dyn ProjectRoleRepository>, ApiError> {
+    state
+        .project_roles
+        .clone()
+        .ok_or_else(|| ApiError::new(ErrorCode::ServiceUnavailable, request_id))
+}
+
+fn platform_role_repository(
+    state: &AuthState,
+    request_id: CorrelationId,
+) -> Result<Arc<dyn PlatformProjectRoleRepository>, ApiError> {
+    state
+        .platform_project_roles
         .clone()
         .ok_or_else(|| ApiError::new(ErrorCode::ServiceUnavailable, request_id))
 }
@@ -269,7 +300,7 @@ pub(crate) async fn list_project_roles(
     let project_id = parse_id(&path_payload(project_id, request_id)?, request_id)?;
     let query = query_payload(query, request_id)?;
     let limit = page_size(&query, request_id)?;
-    let repository = repository(&state, request_id)?;
+    let repository = authorization_repository(&state, request_id)?;
     let grant = authorize_project::<ListProjectRoleAssignments>(
         repository.as_ref(),
         authenticated(&browser, request_id),
@@ -285,8 +316,8 @@ pub(crate) async fn list_project_roles(
         project_id,
     )
     .map_err(|error| conditional_error(error, request_id))?;
-    let page = repository
-        .list_project_roles(grant, None, after, limit)
+    let page = role_repository(&state, request_id)?
+        .list_project_roles(grant, after, limit)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
     Ok(Json(
@@ -318,7 +349,7 @@ pub(crate) async fn add_project_role(
         None,
     )
     .map_err(|error| conditional_error(error, request_id))?;
-    let repository = repository(&state, request_id)?;
+    let repository = authorization_repository(&state, request_id)?;
     let grant = authorize_project::<ManageProjectRoleAssignments>(
         repository.as_ref(),
         authenticated(&browser, request_id),
@@ -326,10 +357,9 @@ pub(crate) async fn add_project_role(
     )
     .await
     .map_err(|error| tenancy_error(error, request_id))?;
-    let result = repository
+    let result = role_repository(&state, request_id)?
         .add_project_role(
             grant,
-            None,
             AddProjectRoleCommand {
                 assignment_id: ProjectRoleAssignmentId::generate(),
                 membership_id: payload.organization_membership_id,
@@ -372,7 +402,7 @@ pub(crate) async fn change_project_role(
     let expected =
         parse_if_match(&headers).map_err(|error| conditional_error(error, request_id))?;
     let role = json_payload(payload, request_id)?.role.into();
-    let repository = repository(&state, request_id)?;
+    let repository = authorization_repository(&state, request_id)?;
     let grant = authorize_project::<ManageProjectRoleAssignments>(
         repository.as_ref(),
         authenticated(&browser, request_id),
@@ -380,8 +410,8 @@ pub(crate) async fn change_project_role(
     )
     .await
     .map_err(|error| tenancy_error(error, request_id))?;
-    let assignment = repository
-        .change_project_role(grant, None, assignment_id, expected, role)
+    let assignment = role_repository(&state, request_id)?
+        .change_project_role(grant, assignment_id, expected, role)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
     Ok(with_etag(
@@ -405,7 +435,7 @@ pub(crate) async fn remove_project_role(
     let assignment_id = parse_id(&assignment_id, request_id)?;
     let expected =
         parse_if_match(&headers).map_err(|error| conditional_error(error, request_id))?;
-    let repository = repository(&state, request_id)?;
+    let repository = authorization_repository(&state, request_id)?;
     let grant = authorize_project::<ManageProjectRoleAssignments>(
         repository.as_ref(),
         authenticated(&browser, request_id),
@@ -413,8 +443,8 @@ pub(crate) async fn remove_project_role(
     )
     .await
     .map_err(|error| tenancy_error(error, request_id))?;
-    repository
-        .remove_project_role(grant, None, assignment_id, expected)
+    role_repository(&state, request_id)?
+        .remove_project_role(grant, assignment_id, expected)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
     Ok(StatusCode::NO_CONTENT)
@@ -434,7 +464,7 @@ async fn admin_grant<C: linex_application::ProjectCapability>(
         PlatformScope::Organization(organization_id),
     )
     .await?;
-    let repository = repository(state, request_id)?;
+    let repository = platform_authorization_repository(state, request_id)?;
     authorize_project_as_admin::<C>(repository.as_ref(), admin, project_id)
         .await
         .map_err(|error| tenancy_error(error, request_id))
@@ -470,7 +500,7 @@ pub(crate) async fn list_admin_project_roles(
         project_id,
     )
     .map_err(|error| conditional_error(error, request_id))?;
-    let repository = repository(&state, request_id)?;
+    let repository = platform_authorization_repository(&state, request_id)?;
     let grant = authorize_project_as_admin::<ListProjectRoleAssignments>(
         repository.as_ref(),
         admin,
@@ -478,8 +508,8 @@ pub(crate) async fn list_admin_project_roles(
     )
     .await
     .map_err(|error| tenancy_error(error, request_id))?;
-    let page = repository
-        .list_project_roles(grant, Some(&reason), after, limit)
+    let page = platform_role_repository(&state, request_id)?
+        .list_project_roles_as_admin(grant, &reason, after, limit)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
     Ok(Json(
@@ -522,10 +552,10 @@ pub(crate) async fn add_admin_project_role(
         project_id,
     )
     .await?;
-    let result = repository(&state, request_id)?
-        .add_project_role(
+    let result = platform_role_repository(&state, request_id)?
+        .add_project_role_as_admin(
             grant,
-            Some(&reason),
+            &reason,
             AddProjectRoleCommand {
                 assignment_id: ProjectRoleAssignmentId::generate(),
                 membership_id: payload.organization_membership_id,
@@ -578,8 +608,8 @@ pub(crate) async fn change_admin_project_role(
         project_id,
     )
     .await?;
-    let assignment = repository(&state, request_id)?
-        .change_project_role(grant, Some(&reason), assignment_id, expected, role)
+    let assignment = platform_role_repository(&state, request_id)?
+        .change_project_role_as_admin(grant, &reason, assignment_id, expected, role)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
     Ok(with_etag(
@@ -613,8 +643,8 @@ pub(crate) async fn remove_admin_project_role(
         project_id,
     )
     .await?;
-    repository(&state, request_id)?
-        .remove_project_role(grant, Some(&reason), assignment_id, expected)
+    platform_role_repository(&state, request_id)?
+        .remove_project_role_as_admin(grant, &reason, assignment_id, expected)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
     Ok(StatusCode::NO_CONTENT)

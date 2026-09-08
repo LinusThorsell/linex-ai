@@ -63,14 +63,21 @@ pub trait OAuthCallbackFinalizer: Send + Sync {
     ) -> BoxFuture<'_, Result<(), AuthFailure>>;
 }
 
-/// Atomic numeric-ID resolution and mutable snapshot refresh.
-pub trait IdentityRepository: Send + Sync {
+/// Unauthenticated bootstrap boundary for atomic numeric-ID resolution and
+/// mutable provider snapshot refresh.
+pub trait IdentityBootstrapRepository: Send + Sync {
     fn resolve_and_refresh(
         &self,
         identity: NormalizedProviderIdentity,
     ) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>>;
+}
 
-    fn get(&self, user_id: UserId) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>>;
+/// Current-user identity projection. It cannot load an arbitrary user ID.
+pub trait AuthenticatedIdentityRepository: Send + Sync {
+    fn get_current(
+        &self,
+        authenticated: crate::AuthenticatedUserContext,
+    ) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>>;
 }
 
 /// Persistence boundary for the safe, non-authorizing browser outcome shuttle.

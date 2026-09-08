@@ -15,12 +15,13 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use linex_application::{
-    AuthFailure, AuthenticatedIdentity, AuthenticatedSession, BoxFuture, CurrentSessionInvalidator,
-    ExternalIdentityProvider, IdentityRepository, NormalizedProviderIdentity, OAuthAttemptClaim,
-    OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletion,
-    OAuthCompletionOutcome, OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization,
-    PreAuthRateLimiter, ProtocolSecret, RetryAfterSeconds, SecureRandom, SessionAuthenticator,
-    SessionFailure, SessionRecord, SessionVerifierHash,
+    AuthFailure, AuthenticatedIdentity, AuthenticatedIdentityRepository, AuthenticatedSession,
+    AuthenticatedUserContext, BoxFuture, CurrentSessionInvalidator, ExternalIdentityProvider,
+    IdentityBootstrapRepository, NormalizedProviderIdentity, OAuthAttemptClaim, OAuthAttemptCreate,
+    OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletion, OAuthCompletionOutcome,
+    OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization, PreAuthRateLimiter,
+    ProtocolSecret, RetryAfterSeconds, SecureRandom, SessionAuthenticator, SessionFailure,
+    SessionRecord, SessionVerifierHash,
 };
 use linex_domain::{
     CorrelationId, GitHubLogin, GitHubUserId, OAuthAttemptId, SessionId, UserId, UtcTimestamp,
@@ -82,12 +83,20 @@ impl FakeBackend {
     fn auth_state(self: &Arc<Self>) -> AuthState {
         AuthState {
             platform_admin_allowlist_fingerprint: Arc::from("test-fingerprint"),
-            tenancy: None,
+            user_self_tenancy: None,
+            tenant_organizations: None,
+            platform_global_administration: None,
+            platform_organization_administration: None,
             project_authorization: None,
+            platform_project_authorization: None,
+            project_roles: None,
+            platform_project_roles: None,
+            project_projections: None,
             attempts: self.clone(),
             callback_finalizer: self.clone(),
             completions: self.clone(),
-            identities: self.clone(),
+            identity_bootstrap: self.clone(),
+            authenticated_identities: self.clone(),
             sessions: self.clone(),
             current_session_invalidator: self.clone(),
             rate_limiter: self.clone(),
@@ -202,7 +211,7 @@ impl OAuthCompletionStore for FakeBackend {
     }
 }
 
-impl IdentityRepository for FakeBackend {
+impl IdentityBootstrapRepository for FakeBackend {
     fn resolve_and_refresh(
         &self,
         identity: NormalizedProviderIdentity,
@@ -217,8 +226,13 @@ impl IdentityRepository for FakeBackend {
             })
         })
     }
+}
 
-    fn get(&self, _user_id: UserId) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>> {
+impl AuthenticatedIdentityRepository for FakeBackend {
+    fn get_current(
+        &self,
+        _authenticated: AuthenticatedUserContext,
+    ) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>> {
         Box::pin(async { Err(AuthFailure::Internal) })
     }
 }

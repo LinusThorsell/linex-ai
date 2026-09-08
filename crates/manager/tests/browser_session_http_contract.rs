@@ -17,15 +17,19 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use linex_application::{
     AddProjectRoleCommand, AdminProjectAuthorityFacts, AuthFailure, AuthenticatedIdentity,
-    AuthenticatedSession, AuthorizationGrant, BoxFuture, CsrfToken, CurrentSessionInvalidator,
-    ExternalIdentityProvider, IdentityRepository, ListProjectRoleAssignments,
-    ManageProjectRoleAssignments, NormalizedProviderIdentity, OAuthAttemptClaim,
-    OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletion,
-    OAuthCompletionOutcome, OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization,
-    Page, PreAuthRateLimiter, ProjectAuthorityFacts, ProjectAuthorityFactsFactory,
-    ProjectAuthorizationRepository, ProjectRoleAssignmentRecord, ProjectRoleCreation,
-    ProjectRolePagePosition, ProtocolSecret, SecureRandom, SessionAuthenticator, SessionFailure,
-    SessionRecord, SessionVerifierHash, TenancyFailure,
+    AuthenticatedIdentityRepository, AuthenticatedSession, AuthenticatedUserContext,
+    AuthorizationGrant, BoxFuture, CsrfToken, CurrentSessionInvalidator,
+    DeveloperProjectProjection, ExternalIdentityProvider, IdentityBootstrapRepository,
+    ListProjectRoleAssignments, ManageProjectRoleAssignments, NormalizedProviderIdentity,
+    OAuthAttemptClaim, OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer,
+    OAuthCompletion, OAuthCompletionOutcome, OAuthCompletionStore, OAuthFailureFinalization,
+    OAuthLoginFinalization, Page, PlatformProjectAuthorizationRepository,
+    PlatformProjectRoleRepository, PreAuthRateLimiter, ProjectAuthorityFacts,
+    ProjectAuthorityFactsFactory, ProjectAuthorizationRepository, ProjectProjectionRepository,
+    ProjectRoleAssignmentRecord, ProjectRoleCreation, ProjectRolePagePosition,
+    ProjectRoleRepository, ProtocolSecret, SecureRandom, SessionAuthenticator, SessionFailure,
+    SessionRecord, SessionVerifierHash, TenancyFailure, ViewProjectOperationalStatus,
+    ViewProjectSourceContent, ViewerProjectProjection,
 };
 use linex_domain::{
     AdministrativeReason, CorrelationId, GitHubUserId, MembershipId, OrganizationId,
@@ -66,6 +70,8 @@ struct BrowserBackend {
     organization_id: OrganizationId,
     project_id: ProjectId,
     membership_id: MembershipId,
+    organization_role: Mutex<OrganizationRole>,
+    project_role: Mutex<Option<ProjectRole>>,
     assignments: Mutex<Vec<ProjectRoleAssignmentRecord>>,
 }
 
@@ -83,6 +89,8 @@ impl BrowserBackend {
             organization_id: OrganizationId::generate(),
             project_id: ProjectId::generate(),
             membership_id: MembershipId::generate(),
+            organization_role: Mutex::new(OrganizationRole::Owner),
+            project_role: Mutex::new(None),
             assignments: Mutex::new(Vec::new()),
         }
     }
@@ -94,12 +102,20 @@ impl BrowserBackend {
     fn auth_state(self: &Arc<Self>, secure: bool) -> AuthState {
         AuthState {
             platform_admin_allowlist_fingerprint: Arc::from("test-fingerprint"),
-            tenancy: None,
+            user_self_tenancy: None,
+            tenant_organizations: None,
+            platform_global_administration: None,
+            platform_organization_administration: None,
             project_authorization: Some(self.clone()),
+            platform_project_authorization: Some(self.clone()),
+            project_roles: Some(self.clone()),
+            platform_project_roles: Some(self.clone()),
+            project_projections: Some(self.clone()),
             attempts: self.clone(),
             callback_finalizer: self.clone(),
             completions: self.clone(),
-            identities: self.clone(),
+            identity_bootstrap: self.clone(),
+            authenticated_identities: self.clone(),
             sessions: self.clone(),
             current_session_invalidator: self.clone(),
             rate_limiter: self.clone(),
@@ -174,15 +190,21 @@ impl CurrentSessionInvalidator for BrowserBackend {
     }
 }
 
-impl IdentityRepository for BrowserBackend {
+impl IdentityBootstrapRepository for BrowserBackend {
     fn resolve_and_refresh(
         &self,
         _identity: NormalizedProviderIdentity,
     ) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>> {
         Box::pin(async { Err(AuthFailure::Internal) })
     }
+}
 
-    fn get(&self, user_id: UserId) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>> {
+impl AuthenticatedIdentityRepository for BrowserBackend {
+    fn get_current(
+        &self,
+        authenticated: AuthenticatedUserContext,
+    ) -> BoxFuture<'_, Result<AuthenticatedIdentity, AuthFailure>> {
+        let user_id = authenticated.user_id();
         Box::pin(async move {
             Ok(AuthenticatedIdentity {
                 user_id,
@@ -207,6 +229,8 @@ impl ProjectAuthorizationRepository for BrowserBackend {
         let result = if project_id != self.project_id || authenticated.user_id() != self.user_id {
             Err(TenancyFailure::NotFound)
         } else {
+            let organization_role = *self.organization_role.lock().unwrap();
+            let project_role = *self.project_role.lock().unwrap();
             Ok(factory.project(
                 self.user_id,
                 UserState::Active,
@@ -215,10 +239,16 @@ impl ProjectAuthorizationRepository for BrowserBackend {
                 OrganizationState::Active,
                 Revision::new(1).unwrap(),
                 self.membership_id,
-                OrganizationRole::Owner,
+                organization_role,
                 Revision::new(1).unwrap(),
                 self.project_id,
-                None,
+                project_role.map(|role| {
+                    (
+                        ProjectRoleAssignmentId::generate(),
+                        role,
+                        Revision::new(1).unwrap(),
+                    )
+                }),
                 "2026-09-07T12:00:00Z".parse().unwrap(),
             ))
         };
@@ -233,7 +263,9 @@ impl ProjectAuthorizationRepository for BrowserBackend {
     ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>> {
         self.project_authority(authenticated, project_id, factory)
     }
+}
 
+impl PlatformProjectAuthorizationRepository for BrowserBackend {
     fn admin_project_authority<'a>(
         &'a self,
         admin: linex_application::PlatformAdminContext,
@@ -271,11 +303,12 @@ impl ProjectAuthorizationRepository for BrowserBackend {
     ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>> {
         self.admin_project_authority(admin, project_id, factory)
     }
+}
 
+impl ProjectRoleRepository for BrowserBackend {
     fn list_project_roles(
         &self,
         _grant: AuthorizationGrant<ListProjectRoleAssignments>,
-        _reason: Option<&AdministrativeReason>,
         _after: Option<ProjectRolePagePosition>,
         limit: u16,
     ) -> BoxFuture<'_, Result<Page<ProjectRoleAssignmentRecord>, TenancyFailure>> {
@@ -288,7 +321,6 @@ impl ProjectAuthorizationRepository for BrowserBackend {
     fn add_project_role(
         &self,
         _grant: AuthorizationGrant<ManageProjectRoleAssignments>,
-        _reason: Option<&AdministrativeReason>,
         command: AddProjectRoleCommand,
     ) -> BoxFuture<'_, Result<ProjectRoleCreation, TenancyFailure>> {
         let timestamp = "2026-09-07T12:00:00Z".parse().unwrap();
@@ -317,7 +349,6 @@ impl ProjectAuthorizationRepository for BrowserBackend {
     fn change_project_role(
         &self,
         _grant: AuthorizationGrant<ManageProjectRoleAssignments>,
-        _reason: Option<&AdministrativeReason>,
         assignment_id: ProjectRoleAssignmentId,
         expected: Revision,
         role: ProjectRole,
@@ -343,7 +374,6 @@ impl ProjectAuthorizationRepository for BrowserBackend {
     fn remove_project_role(
         &self,
         _grant: AuthorizationGrant<ManageProjectRoleAssignments>,
-        _reason: Option<&AdministrativeReason>,
         assignment_id: ProjectRoleAssignmentId,
         expected: Revision,
     ) -> BoxFuture<'_, Result<(), TenancyFailure>> {
@@ -359,6 +389,82 @@ impl ProjectAuthorizationRepository for BrowserBackend {
                 assignments.remove(index);
                 Ok(())
             });
+        Box::pin(async move { result })
+    }
+}
+
+impl PlatformProjectRoleRepository for BrowserBackend {
+    fn list_project_roles_as_admin(
+        &self,
+        grant: AuthorizationGrant<ListProjectRoleAssignments>,
+        _reason: &AdministrativeReason,
+        after: Option<ProjectRolePagePosition>,
+        limit: u16,
+    ) -> BoxFuture<'_, Result<Page<ProjectRoleAssignmentRecord>, TenancyFailure>> {
+        ProjectRoleRepository::list_project_roles(self, grant, after, limit)
+    }
+
+    fn add_project_role_as_admin(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        _reason: &AdministrativeReason,
+        command: AddProjectRoleCommand,
+    ) -> BoxFuture<'_, Result<ProjectRoleCreation, TenancyFailure>> {
+        ProjectRoleRepository::add_project_role(self, grant, command)
+    }
+
+    fn change_project_role_as_admin(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        _reason: &AdministrativeReason,
+        assignment_id: ProjectRoleAssignmentId,
+        expected: Revision,
+        role: ProjectRole,
+    ) -> BoxFuture<'_, Result<ProjectRoleAssignmentRecord, TenancyFailure>> {
+        ProjectRoleRepository::change_project_role(self, grant, assignment_id, expected, role)
+    }
+
+    fn remove_project_role_as_admin(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        _reason: &AdministrativeReason,
+        assignment_id: ProjectRoleAssignmentId,
+        expected: Revision,
+    ) -> BoxFuture<'_, Result<(), TenancyFailure>> {
+        ProjectRoleRepository::remove_project_role(self, grant, assignment_id, expected)
+    }
+}
+
+impl ProjectProjectionRepository for BrowserBackend {
+    fn viewer_project(
+        &self,
+        grant: AuthorizationGrant<ViewProjectOperationalStatus>,
+    ) -> BoxFuture<'_, Result<ViewerProjectProjection, TenancyFailure>> {
+        let result = grant
+            .scope()
+            .project_id()
+            .filter(|id| *id == self.project_id)
+            .map(|project_id| ViewerProjectProjection {
+                project_id,
+                created_at: "2026-09-07T12:00:00Z".parse().unwrap(),
+            })
+            .ok_or(TenancyFailure::NotFound);
+        Box::pin(async move { result })
+    }
+
+    fn developer_project(
+        &self,
+        grant: AuthorizationGrant<ViewProjectSourceContent>,
+    ) -> BoxFuture<'_, Result<DeveloperProjectProjection, TenancyFailure>> {
+        let result = grant
+            .scope()
+            .project_id()
+            .filter(|id| *id == self.project_id)
+            .map(|project_id| DeveloperProjectProjection {
+                project_id,
+                created_at: "2026-09-07T12:00:00Z".parse().unwrap(),
+            })
+            .ok_or(TenancyFailure::NotFound);
         Box::pin(async move { result })
     }
 }
@@ -879,6 +985,66 @@ async fn m2_3_routes_share_csrf_and_reestablish_numeric_admin_authority() {
         .unwrap();
     assert_eq!(admin.status(), StatusCode::FORBIDDEN);
     assert_eq!(error_code(admin).await, "forbidden");
+}
+
+#[tokio::test]
+async fn m2_5_viewer_projection_is_structurally_safe_and_guesses_do_not_enumerate() {
+    let backend = Arc::new(BrowserBackend::new());
+    *backend.organization_role.lock().unwrap() = OrganizationRole::Member;
+    *backend.project_role.lock().unwrap() = Some(ProjectRole::Viewer);
+    let cookie = session_cookie_header(false);
+    let route = format!("/api/v1/projects/{}", backend.project_id);
+
+    let response = app(&backend)
+        .oneshot(request("GET", &route, &[("cookie", &cookie)], ""))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        payload
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["created_at".to_owned(), "id".to_owned()])
+    );
+    assert_eq!(payload["id"], backend.project_id.to_string());
+    let serialized = payload.to_string().to_ascii_lowercase();
+    for forbidden in [
+        "source",
+        "repository",
+        "provider",
+        "credential",
+        "secret",
+        "prompt",
+        "log",
+        "attachment",
+        "artifact",
+    ] {
+        assert!(!serialized.contains(forbidden));
+    }
+
+    for guessed in [
+        format!("/api/v1/projects/{}", ProjectId::generate()),
+        "/api/v1/projects/not-a-uuid".to_owned(),
+        "/api/v1/projects/%FF".to_owned(),
+    ] {
+        let response = app(&backend)
+            .oneshot(request("GET", &guessed, &[("cookie", &cookie)], ""))
+            .await
+            .unwrap();
+        assert_stable_api_error(response, StatusCode::NOT_FOUND, "not_found").await;
+    }
+
+    *backend.project_role.lock().unwrap() = None;
+    let unassigned = app(&backend)
+        .oneshot(request("GET", &route, &[("cookie", &cookie)], ""))
+        .await
+        .unwrap();
+    assert_stable_api_error(unassigned, StatusCode::NOT_FOUND, "not_found").await;
 }
 
 #[tokio::test]

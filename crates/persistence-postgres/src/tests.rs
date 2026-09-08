@@ -3,14 +3,14 @@ use std::{borrow::Cow, collections::BTreeSet, future::Future, sync::Arc, time::D
 use linex_application::{
     AcceptedAuthorization, AddMembershipCommand, AddProjectRoleCommand, AuthFailure,
     AuthenticatedUserContext, AuthorizationBasis, CreateOrganizationCommand, CsrfToken,
-    CurrentSessionInvalidator, IdempotencyInput, IdentityRepository, ListProjectRoleAssignments,
-    ManageProjectRoleAssignments, NormalizedProviderIdentity, OAuthAttemptCreate,
-    OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionOutcome, OAuthCompletionStore,
-    OAuthFailureFinalization, OAuthLoginFinalization, PlatformAdminContext, PlatformScope,
-    PreAuthRateLimiter, ProjectAuthorizationRepository, ProtocolSecret, RecheckedAuthorization,
-    RequestMerge, RetryAfterSeconds, SessionAuthenticator, SessionFailure, SessionIssue,
-    SessionIssuer, SessionRotation, SessionRotator, SessionVerifierHash, TenancyFailure,
-    TenancyRepository, UserSessionInvalidator, ViewProjectOperationalStatus,
+    CurrentSessionInvalidator, IdempotencyInput, IdentityBootstrapRepository,
+    ListProjectRoleAssignments, ManageProjectRoleAssignments, NormalizedProviderIdentity,
+    OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionOutcome,
+    OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization, PlatformAdminContext,
+    PlatformScope, PreAuthRateLimiter, ProjectProjectionRepository, ProtocolSecret,
+    RecheckedAuthorization, RequestMerge, RetryAfterSeconds, SessionAuthenticator, SessionFailure,
+    SessionIssue, SessionIssuer, SessionRotation, SessionRotator, SessionVerifierHash,
+    TenancyFailure, UserSessionInvalidator, ViewProjectOperationalStatus,
     authorize_organization_member, authorize_organization_owner, authorize_platform_administrator,
     authorize_project, authorize_project_as_admin, recheck_project,
 };
@@ -30,7 +30,7 @@ use crate::{
     ConnectionSecurity, MigrationDatabaseOptions, PersistenceErrorKind, PostgresMigrator,
     PostgresPersistence, ReadinessState, RuntimeDatabaseOptions, RuntimePoolConfig, SessionPolicy,
     compatibility::verify_history,
-    context::{begin_test_context, install_active_tenant_barrier},
+    context::{begin_test_context, begin_test_identity_context, install_active_tenant_barrier},
     migrations::embedded_migrator,
     session::{revoke_all_for_user_in_transaction, revoke_current_in_transaction},
 };
@@ -115,7 +115,9 @@ async fn install_platform_test_context(
             pg_catalog.set_config('linex.user_id', '', false), \
             pg_catalog.set_config('linex.system_actor', '', false), \
             pg_catalog.set_config('linex.platform_admin_id', $3, false), \
-            pg_catalog.set_config('linex.correlation_id', $4, false)",
+            pg_catalog.set_config('linex.correlation_id', $4, false), \
+            pg_catalog.set_config('linex.bootstrap_operation', '', false), \
+            pg_catalog.set_config('linex.eligible_email', '', false)",
     )
     .bind(mode)
     .bind(organization_id)
@@ -344,10 +346,23 @@ fn custom_migrator(schema: &'static str, table: &'static str, sql: &'static str)
 }
 
 async fn assert_context_cleared(persistence: &PostgresPersistence) {
-    let values = sqlx::query_as::<_, (String, String, String, String, String, String)>(
+    let values = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+        ),
+    >(
         "SELECT current_setting('linex.context_mode'), current_setting('linex.organization_id'), \
          current_setting('linex.user_id'), current_setting('linex.system_actor'), \
-         current_setting('linex.platform_admin_id'), current_setting('linex.correlation_id')",
+         current_setting('linex.platform_admin_id'), current_setting('linex.correlation_id'), \
+         current_setting('linex.bootstrap_operation'), current_setting('linex.eligible_email')",
     )
     .fetch_one(persistence.test_pool())
     .await
@@ -355,6 +370,8 @@ async fn assert_context_cleared(persistence: &PostgresPersistence) {
     assert_eq!(
         values,
         (
+            String::new(),
+            String::new(),
             String::new(),
             String::new(),
             String::new(),
@@ -614,13 +631,18 @@ async fn postgres_m2_2_contract() {
     let first = first.unwrap();
     let concurrent = concurrent.unwrap();
     assert_eq!(first.user_id, concurrent.user_id);
+    let mut identity_context =
+        begin_test_identity_context(auth_persistence.test_pool(), "identity_refresh")
+            .await
+            .unwrap();
     let identity_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM linex.github_identities WHERE github_user_id = 4242424",
     )
-    .fetch_one(auth_persistence.test_pool())
+    .fetch_one(&mut *identity_context)
     .await
     .unwrap();
     assert_eq!(identity_count, 1);
+    identity_context.commit().await.unwrap();
 
     let refreshed = auth_persistence
         .resolve_and_refresh(provider_identity(
@@ -687,15 +709,20 @@ async fn postgres_m2_2_contract() {
             .await
             .is_err()
     );
+    let mut oauth_context =
+        begin_test_identity_context(auth_persistence.test_pool(), "oauth_protocol")
+            .await
+            .unwrap();
     let secrets_cleared: bool = sqlx::query_scalar(
         "SELECT state_hash IS NULL AND browser_binding_hash IS NULL AND pkce_verifier IS NULL \
          FROM linex.oauth_authorization_attempts WHERE id = $1",
     )
     .bind(attempt_id.as_uuid())
-    .fetch_one(auth_persistence.test_pool())
+    .fetch_one(&mut *oauth_context)
     .await
     .unwrap();
     assert!(secrets_cleared);
+    oauth_context.commit().await.unwrap();
     auth_persistence
         .finalize_failure(OAuthFailureFinalization {
             attempt_id,
@@ -718,15 +745,20 @@ async fn postgres_m2_2_contract() {
     )
     .await
     .unwrap();
+    let mut oauth_context =
+        begin_test_identity_context(auth_persistence.test_pool(), "oauth_protocol")
+            .await
+            .unwrap();
     sqlx::query(
         "UPDATE linex.oauth_authorization_attempts \
          SET created_at = transaction_timestamp() - interval '11 minutes', \
              expires_at = transaction_timestamp() - interval '1 minute' WHERE id = $1",
     )
     .bind(expired_attempt_id.as_uuid())
-    .execute(auth_persistence.test_pool())
+    .execute(&mut *oauth_context)
     .await
     .unwrap();
+    oauth_context.commit().await.unwrap();
     assert!(
         auth_persistence
             .claim([0x33; 32], [0x44; 32])
@@ -745,13 +777,18 @@ async fn postgres_m2_2_contract() {
     )
     .await
     .unwrap();
+    let mut oauth_context =
+        begin_test_identity_context(auth_persistence.test_pool(), "oauth_protocol")
+            .await
+            .unwrap();
     let expired_count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM linex.oauth_authorization_attempts WHERE id = $1")
             .bind(expired_attempt_id.as_uuid())
-            .fetch_one(auth_persistence.test_pool())
+            .fetch_one(&mut *oauth_context)
             .await
             .unwrap();
     assert_eq!(expired_count, 0);
+    oauth_context.commit().await.unwrap();
 
     let completion_hash = [0x55; 32];
     OAuthCompletionStore::create(
@@ -880,15 +917,20 @@ async fn postgres_m2_2_contract() {
             .outcome,
         OAuthCompletionOutcome::Authenticated
     );
+    let mut oauth_context =
+        begin_test_identity_context(auth_persistence.test_pool(), "oauth_protocol")
+            .await
+            .unwrap();
     let successful_attempt: (String, Option<uuid::Uuid>) = sqlx::query_as(
         "SELECT status, user_id FROM linex.oauth_authorization_attempts WHERE id = $1",
     )
     .bind(successful_attempt_id.as_uuid())
-    .fetch_one(auth_persistence.test_pool())
+    .fetch_one(&mut *oauth_context)
     .await
     .unwrap();
     assert_eq!(successful_attempt.0, "succeeded");
     assert_eq!(successful_attempt.1, Some(first.user_id.as_uuid()));
+    oauth_context.commit().await.unwrap();
 
     let rollback_attempt_id = OAuthAttemptId::generate();
     OAuthAttemptStore::create(
@@ -934,13 +976,18 @@ async fn postgres_m2_2_contract() {
             .await
             .is_err()
     );
+    let mut oauth_context =
+        begin_test_identity_context(auth_persistence.test_pool(), "oauth_protocol")
+            .await
+            .unwrap();
     let rollback_status: String =
         sqlx::query_scalar("SELECT status FROM linex.oauth_authorization_attempts WHERE id = $1")
             .bind(rollback_attempt_id.as_uuid())
-            .fetch_one(auth_persistence.test_pool())
+            .fetch_one(&mut *oauth_context)
             .await
             .unwrap();
     assert_eq!(rollback_status, "processing");
+    oauth_context.commit().await.unwrap();
 
     let session_hash = [0x66; 32];
     let session = auth_persistence
@@ -1441,6 +1488,21 @@ async fn postgres_m2_2_contract() {
         let persistence = &auth_persistence;
         async move {
             let mut transaction = persistence.test_pool().begin().await.unwrap();
+            sqlx::query(
+                "SELECT \
+                    pg_catalog.set_config('linex.context_mode', 'identity_bootstrap', true), \
+                    pg_catalog.set_config('linex.organization_id', '', true), \
+                    pg_catalog.set_config('linex.user_id', '', true), \
+                    pg_catalog.set_config('linex.system_actor', '', true), \
+                    pg_catalog.set_config('linex.platform_admin_id', '', true), \
+                    pg_catalog.set_config('linex.correlation_id', $1, true), \
+                    pg_catalog.set_config('linex.bootstrap_operation', 'session_protocol', true), \
+                    pg_catalog.set_config('linex.eligible_email', '', true)",
+            )
+            .bind(CorrelationId::generate().to_string())
+            .execute(&mut *transaction)
+            .await
+            .unwrap();
             let transaction_started_at: time::OffsetDateTime =
                 sqlx::query_scalar("SELECT transaction_timestamp()")
                     .fetch_one(&mut *transaction)
@@ -1526,6 +1588,21 @@ async fn postgres_m2_2_contract() {
         let persistence = &auth_persistence;
         async move {
             let mut transaction = persistence.test_pool().begin().await.unwrap();
+            sqlx::query(
+                "SELECT \
+                    pg_catalog.set_config('linex.context_mode', 'identity_bootstrap', true), \
+                    pg_catalog.set_config('linex.organization_id', '', true), \
+                    pg_catalog.set_config('linex.user_id', '', true), \
+                    pg_catalog.set_config('linex.system_actor', '', true), \
+                    pg_catalog.set_config('linex.platform_admin_id', '', true), \
+                    pg_catalog.set_config('linex.correlation_id', $1, true), \
+                    pg_catalog.set_config('linex.bootstrap_operation', 'session_protocol', true), \
+                    pg_catalog.set_config('linex.eligible_email', '', true)",
+            )
+            .bind(CorrelationId::generate().to_string())
+            .execute(&mut *transaction)
+            .await
+            .unwrap();
             let transaction_started_at: time::OffsetDateTime =
                 sqlx::query_scalar("SELECT transaction_timestamp()")
                     .fetch_one(&mut *transaction)
@@ -2076,7 +2153,7 @@ async fn postgres_m2_2_contract() {
         "UPDATE linex._sqlx_migrations SET success = false WHERE version = 6",
         "UPDATE linex._sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
         "DELETE FROM linex._sqlx_migrations WHERE version = 1",
-        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (8, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
+        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (9, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
     ] {
         reset_schema(&migration_url).await;
         migrate(&runtime_url, &migration_url).await;
@@ -2162,7 +2239,7 @@ async fn postgres_m2_2_contract() {
             .fetch_all(&mut connection)
             .await
             .unwrap();
-    assert_eq!(applied_versions, [1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(applied_versions, [1, 2, 3, 4, 5, 6, 7, 8]);
 
     // A deliberately slow SQLx migration proves advisory-lock serialization.
     connection
@@ -4320,6 +4397,741 @@ async fn postgres_m2_4_contract() {
     assert_context_cleared(&persistence).await;
 
     replica.close().await;
+    persistence.close().await;
+    reset_schema(&migration_url).await;
+    migrate(&runtime_url, &migration_url).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one real-database scenario verifies the coupled M2.5 RLS and projection boundary"
+)]
+async fn postgres_m2_5_contract() {
+    let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
+    let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
+
+    // Migration 8 upgrades a populated schema 7 without rewriting completed
+    // history or losing identity and tenant rows.
+    reset_schema(&migration_url).await;
+    let upgrade_user = UserId::generate();
+    let mut upgrade = migration_connection(&migration_url).await;
+    embedded_migrator()
+        .run_direct(Some(7), &mut upgrade, false)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO linex.users (id, created_at, lifecycle_state, revision, updated_at) \
+         VALUES ($1, transaction_timestamp(), 'active', 1, transaction_timestamp())",
+    )
+    .bind(upgrade_user.as_uuid())
+    .execute(&mut upgrade)
+    .await
+    .unwrap();
+    let global_rls_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_catalog.pg_class class \
+         JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+         WHERE namespace.nspname = 'linex' \
+           AND class.relname IN ('users', 'github_identities', 'github_verified_emails', \
+             'oauth_authorization_attempts', 'oauth_completion_results', 'sessions', \
+             'oauth_rate_limit_buckets') \
+           AND class.relrowsecurity",
+    )
+    .fetch_one(&mut upgrade)
+    .await
+    .unwrap();
+    assert_eq!(global_rls_before, 0);
+    drop(upgrade);
+    migrate(&runtime_url, &migration_url).await;
+    let mut upgraded = migration_connection(&migration_url).await;
+    let upgrade_state: (i64, i64, i64) = sqlx::query_as(
+        "SELECT \
+           (SELECT count(*) FROM linex._sqlx_migrations WHERE version = 8 AND success), \
+           (SELECT count(*) FROM linex.users WHERE id = $1), \
+           (SELECT count(*) FROM pg_catalog.pg_class class \
+              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+              WHERE namespace.nspname = 'linex' AND class.relkind = 'r' \
+                AND class.relname <> '_sqlx_migrations' \
+                AND class.relrowsecurity AND class.relforcerowsecurity)",
+    )
+    .bind(upgrade_user.as_uuid())
+    .fetch_one(&mut upgraded)
+    .await
+    .unwrap();
+    assert_eq!(upgrade_state, (1, 1, 14));
+    drop(upgraded);
+
+    reset_schema(&migration_url).await;
+    migrate(&runtime_url, &migration_url).await;
+    let persistence = Arc::new(
+        PostgresPersistence::connect_lazy(
+            runtime_options(&runtime_url),
+            RuntimePoolConfig::new(2).unwrap(),
+        )
+        .unwrap(),
+    );
+
+    let admin_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            20_001,
+            "rls-admin",
+            Some(("rls-admin@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let owner_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            20_002,
+            "rls-owner",
+            Some(("rls-owner@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let viewer_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            20_003,
+            "rls-viewer",
+            Some(("rls-viewer@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let developer_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            20_004,
+            "rls-developer",
+            Some(("rls-developer@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let operator_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            20_005,
+            "rls-operator",
+            Some(("rls-operator@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let unassigned_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            20_006,
+            "rls-unassigned",
+            Some(("rls-unassigned@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let outsider_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            20_007,
+            "rls-outsider",
+            Some(("rls-outsider@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+    let other_owner_identity = persistence
+        .resolve_and_refresh(provider_identity(
+            20_008,
+            "rls-other-owner",
+            Some(("rls-other-owner@example.invalid", true)),
+        ))
+        .await
+        .unwrap();
+
+    let allowlist = BTreeSet::from([20_001_i64]);
+    let admin_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        admin_identity.user_id,
+        CorrelationId::generate(),
+    );
+    let global_admin = authorize_platform_administrator(
+        admin_authenticated,
+        &admin_identity,
+        &allowlist,
+        PlatformScope::Global,
+    )
+    .unwrap();
+    let organization_a = OrganizationId::generate();
+    let organization_b = OrganizationId::generate();
+    persistence
+        .create_organization(
+            global_admin,
+            CreateOrganizationCommand {
+                organization_id: organization_a,
+                display_name: OrganizationName::new("RLS organization A").unwrap(),
+                first_membership_id: MembershipId::generate(),
+                first_owner_email: NormalizedEmail::new("rls-owner@example.invalid").unwrap(),
+                idempotency: test_idempotency(0x71),
+            },
+        )
+        .await
+        .unwrap();
+    persistence
+        .create_organization(
+            global_admin,
+            CreateOrganizationCommand {
+                organization_id: organization_b,
+                display_name: OrganizationName::new("RLS organization B").unwrap(),
+                first_membership_id: MembershipId::generate(),
+                first_owner_email: NormalizedEmail::new("rls-other-owner@example.invalid").unwrap(),
+                idempotency: test_idempotency(0x72),
+            },
+        )
+        .await
+        .unwrap();
+    let owner_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        owner_identity.user_id,
+        CorrelationId::generate(),
+    );
+    let owner = authorize_organization_owner(
+        authorize_organization_member(
+            owner_authenticated,
+            organization_a,
+            persistence
+                .membership_authorization(owner_authenticated, organization_a)
+                .await
+                .unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut members = Vec::new();
+    for (identity, email, key) in [
+        (&viewer_identity, "rls-viewer@example.invalid", 0x73),
+        (&developer_identity, "rls-developer@example.invalid", 0x74),
+        (&operator_identity, "rls-operator@example.invalid", 0x75),
+        (&unassigned_identity, "rls-unassigned@example.invalid", 0x76),
+    ] {
+        let member = persistence
+            .add_membership_as_owner(
+                owner,
+                AddMembershipCommand {
+                    membership_id: MembershipId::generate(),
+                    email: NormalizedEmail::new(email).unwrap(),
+                    role: OrganizationRole::Member,
+                    idempotency: test_idempotency(key),
+                },
+            )
+            .await
+            .unwrap()
+            .membership;
+        assert_eq!(member.user_id, identity.user_id);
+        members.push(member);
+    }
+
+    let project_a = ProjectId::generate();
+    let project_a_second = ProjectId::generate();
+    let project_b = ProjectId::generate();
+    let mut fixtures = migration_connection(&migration_url).await;
+    sqlx::query("ALTER TABLE linex.projects DISABLE ROW LEVEL SECURITY")
+        .execute(&mut fixtures)
+        .await
+        .unwrap();
+    for (project_id, organization_id, creator) in [
+        (project_a, organization_a, owner_identity.user_id),
+        (project_a_second, organization_a, owner_identity.user_id),
+        (project_b, organization_b, other_owner_identity.user_id),
+    ] {
+        sqlx::query(
+            "INSERT INTO linex.projects (id, organization_id, created_by_user_id, created_at) \
+             VALUES ($1, $2, $3, transaction_timestamp())",
+        )
+        .bind(project_id.as_uuid())
+        .bind(organization_id.as_uuid())
+        .bind(creator.as_uuid())
+        .execute(&mut fixtures)
+        .await
+        .unwrap();
+    }
+    sqlx::query("ALTER TABLE linex.projects ENABLE ROW LEVEL SECURITY")
+        .execute(&mut fixtures)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE linex.projects FORCE ROW LEVEL SECURITY")
+        .execute(&mut fixtures)
+        .await
+        .unwrap();
+    drop(fixtures);
+
+    let owner_manage = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_a,
+    )
+    .await
+    .unwrap();
+    let mut assignments = Vec::new();
+    for (member, role, key) in [
+        (&members[0], ProjectRole::Viewer, 0x77),
+        (&members[1], ProjectRole::Developer, 0x78),
+        (&members[2], ProjectRole::Operator, 0x79),
+    ] {
+        assignments.push(
+            persistence
+                .add_project_role(
+                    owner_manage,
+                    None,
+                    AddProjectRoleCommand {
+                        assignment_id: ProjectRoleAssignmentId::generate(),
+                        membership_id: member.id,
+                        role,
+                        idempotency: test_idempotency(key),
+                    },
+                )
+                .await
+                .unwrap()
+                .assignment,
+        );
+    }
+
+    for (identity, expected_projects, expected_assignments) in [
+        (&owner_identity, 2_i64, 0_i64),
+        (&viewer_identity, 1, 1),
+        (&developer_identity, 1, 1),
+        (&operator_identity, 1, 1),
+        (&unassigned_identity, 0, 0),
+        (&outsider_identity, 0, 0),
+    ] {
+        let mut user_self = begin_test_context(
+            persistence.test_pool(),
+            "user_self",
+            String::new(),
+            identity.user_id.to_string(),
+            "",
+            String::new(),
+            CorrelationId::generate().to_string(),
+        )
+        .await
+        .unwrap();
+        let visible: (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM linex.projects), \
+                (SELECT count(*) FROM linex.project_role_assignments), \
+                (SELECT count(*) FROM linex.projects WHERE id = $1)",
+        )
+        .bind(project_b.as_uuid())
+        .fetch_one(&mut *user_self)
+        .await
+        .unwrap();
+        assert_eq!(visible, (expected_projects, expected_assignments, 0));
+        user_self.commit().await.unwrap();
+        assert_context_cleared(&persistence).await;
+    }
+
+    let mut plan_context = begin_test_context(
+        persistence.test_pool(),
+        "user_self",
+        String::new(),
+        viewer_identity.user_id.to_string(),
+        "",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    sqlx::query("SET LOCAL enable_seqscan = off")
+        .execute(&mut *plan_context)
+        .await
+        .unwrap();
+    let membership_plan = sqlx::query_scalar::<_, String>(
+        "EXPLAIN (FORMAT TEXT) SELECT 1 FROM linex.organization_memberships \
+         WHERE organization_id = $1 AND user_id = $2",
+    )
+    .bind(organization_a.as_uuid())
+    .bind(viewer_identity.user_id.as_uuid())
+    .fetch_all(&mut *plan_context)
+    .await
+    .unwrap()
+    .join("\n");
+    assert!(membership_plan.contains("organization_memberships_user_unique"));
+    let assignment_plan = sqlx::query_scalar::<_, String>(
+        "EXPLAIN (FORMAT TEXT) SELECT 1 FROM linex.project_role_assignments \
+         WHERE project_id = $1 AND organization_membership_id = $2",
+    )
+    .bind(project_a.as_uuid())
+    .bind(members[0].id.as_uuid())
+    .fetch_all(&mut *plan_context)
+    .await
+    .unwrap()
+    .join("\n");
+    assert!(assignment_plan.contains("project_role_assignments_membership_project_unique"));
+    plan_context.commit().await.unwrap();
+    assert_context_cleared(&persistence).await;
+
+    let viewer_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        viewer_identity.user_id,
+        CorrelationId::generate(),
+    );
+    let developer_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        developer_identity.user_id,
+        CorrelationId::generate(),
+    );
+    let operator_authenticated = AuthenticatedUserContext::from_authenticated_session(
+        operator_identity.user_id,
+        CorrelationId::generate(),
+    );
+    let viewer_grant = authorize_project::<ViewProjectOperationalStatus>(
+        persistence.as_ref(),
+        viewer_authenticated,
+        project_a,
+    )
+    .await
+    .unwrap();
+    let viewer_projection = persistence.viewer_project(viewer_grant).await.unwrap();
+    assert_eq!(viewer_projection.project_id, project_a);
+    assert_eq!(
+        authorize_project::<linex_application::ViewProjectSourceContent>(
+            persistence.as_ref(),
+            viewer_authenticated,
+            project_a,
+        )
+        .await,
+        Err(TenancyFailure::Forbidden)
+    );
+    for authenticated in [developer_authenticated, operator_authenticated] {
+        let grant = authorize_project::<linex_application::ViewProjectSourceContent>(
+            persistence.as_ref(),
+            authenticated,
+            project_a,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            persistence
+                .developer_project(grant)
+                .await
+                .unwrap()
+                .project_id,
+            project_a
+        );
+    }
+    for authenticated in [
+        AuthenticatedUserContext::from_authenticated_session(
+            unassigned_identity.user_id,
+            CorrelationId::generate(),
+        ),
+        AuthenticatedUserContext::from_authenticated_session(
+            outsider_identity.user_id,
+            CorrelationId::generate(),
+        ),
+    ] {
+        assert_eq!(
+            authorize_project::<ViewProjectOperationalStatus>(
+                persistence.as_ref(),
+                authenticated,
+                project_a,
+            )
+            .await,
+            Err(TenancyFailure::NotFound)
+        );
+    }
+    assert_eq!(
+        authorize_project::<ViewProjectOperationalStatus>(
+            persistence.as_ref(),
+            viewer_authenticated,
+            project_b,
+        )
+        .await,
+        Err(TenancyFailure::NotFound)
+    );
+
+    let mut manager = begin_test_context(
+        persistence.test_pool(),
+        "tenant",
+        organization_a.to_string(),
+        String::new(),
+        "manager",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let manager_visible: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM linex.projects), (SELECT count(*) FROM linex.users)",
+    )
+    .fetch_one(&mut *manager)
+    .await
+    .unwrap();
+    assert_eq!(manager_visible, (2, 0));
+    manager.commit().await.unwrap();
+
+    let mut scoped_admin = begin_test_context(
+        persistence.test_pool(),
+        "platform_organization",
+        organization_a.to_string(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let scoped_visible: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM linex.projects), \
+            (SELECT count(*) FROM linex.projects WHERE id = $1)",
+    )
+    .bind(project_b.as_uuid())
+    .fetch_one(&mut *scoped_admin)
+    .await
+    .unwrap();
+    assert_eq!(scoped_visible, (2, 0));
+    scoped_admin.commit().await.unwrap();
+
+    let mut global = begin_test_context(
+        persistence.test_pool(),
+        "platform_global",
+        String::new(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let global_visible: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM linex.organizations), \
+            (SELECT count(*) FROM linex.projects)",
+    )
+    .fetch_one(&mut *global)
+    .await
+    .unwrap();
+    assert_eq!(global_visible, (2, 0));
+    global.commit().await.unwrap();
+
+    let mut malformed_email_context = begin_test_context(
+        persistence.test_pool(),
+        "platform_global",
+        String::new(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "SELECT pg_catalog.set_config('linex.eligible_email', ' leading@example.invalid', true)",
+    )
+    .execute(&mut *malformed_email_context)
+    .await
+    .unwrap();
+    let malformed_email_visible: (bool, i64) =
+        sqlx::query_as("SELECT linex.context_is_valid(), (SELECT count(*) FROM linex.users)")
+            .fetch_one(&mut *malformed_email_context)
+            .await
+            .unwrap();
+    assert_eq!(malformed_email_visible, (false, 0));
+    malformed_email_context.commit().await.unwrap();
+    assert_context_cleared(&persistence).await;
+
+    let mut malformed = begin_test_context(
+        persistence.test_pool(),
+        "tenant",
+        "not-an-organization".to_owned(),
+        viewer_identity.user_id.to_string(),
+        "",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linex.projects")
+            .fetch_one(&mut *malformed)
+            .await
+            .unwrap(),
+        0
+    );
+    malformed.commit().await.unwrap();
+
+    let mut missing_operation = begin_test_context(
+        persistence.test_pool(),
+        "identity_bootstrap",
+        String::new(),
+        String::new(),
+        "",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linex.users")
+            .fetch_one(&mut *missing_operation)
+            .await
+            .unwrap(),
+        0
+    );
+    missing_operation.commit().await.unwrap();
+    let mut identity_refresh =
+        begin_test_identity_context(persistence.test_pool(), "identity_refresh")
+            .await
+            .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linex.users")
+            .fetch_one(&mut *identity_refresh)
+            .await
+            .unwrap(),
+        8
+    );
+    identity_refresh.commit().await.unwrap();
+
+    let mut stale = begin_test_context(
+        persistence.test_pool(),
+        "user_self",
+        String::new(),
+        viewer_identity.user_id.to_string(),
+        "",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    sqlx::query("SELECT pg_catalog.set_config('linex.context_mode', 'platform_global', true)")
+        .execute(&mut *stale)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linex.organizations")
+            .fetch_one(&mut *stale)
+            .await
+            .unwrap(),
+        0
+    );
+    stale.commit().await.unwrap();
+    assert_context_cleared(&persistence).await;
+
+    let owner_manage = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_a,
+    )
+    .await
+    .unwrap();
+    persistence
+        .remove_project_role(
+            owner_manage,
+            None,
+            assignments[0].id,
+            assignments[0].revision,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        authorize_project::<ViewProjectOperationalStatus>(
+            persistence.as_ref(),
+            viewer_authenticated,
+            project_a,
+        )
+        .await,
+        Err(TenancyFailure::NotFound)
+    );
+
+    let reason = AdministrativeReason::new("M2.5 RLS suspension verification").unwrap();
+    persistence
+        .transition_user(
+            global_admin,
+            &reason,
+            developer_identity.user_id,
+            Revision::new(1).unwrap(),
+            UserState::Suspended,
+            &[20_001],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        authorize_project::<ViewProjectOperationalStatus>(
+            persistence.as_ref(),
+            developer_authenticated,
+            project_a,
+        )
+        .await,
+        Err(TenancyFailure::Forbidden)
+    );
+    let mut suspended = begin_test_context(
+        persistence.test_pool(),
+        "user_self",
+        String::new(),
+        developer_identity.user_id.to_string(),
+        "",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let suspended_visible: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM linex.organizations), \
+            (SELECT count(*) FROM linex.projects), \
+            (SELECT count(*) FROM linex.project_role_assignments)",
+    )
+    .fetch_one(&mut *suspended)
+    .await
+    .unwrap();
+    assert_eq!(suspended_visible, (0, 0, 0));
+    suspended.commit().await.unwrap();
+    assert_context_cleared(&persistence).await;
+
+    let mut stale_tenant = begin_test_context(
+        persistence.test_pool(),
+        "tenant",
+        organization_a.to_string(),
+        developer_identity.user_id.to_string(),
+        "",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let stale_tenant_visible: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM linex.organizations), \
+            (SELECT count(*) FROM linex.organization_memberships), \
+            (SELECT count(*) FROM linex.projects), \
+            (SELECT count(*) FROM linex.project_role_assignments)",
+    )
+    .fetch_one(&mut *stale_tenant)
+    .await
+    .unwrap();
+    assert_eq!(stale_tenant_visible, (0, 0, 0, 0));
+    stale_tenant.commit().await.unwrap();
+    assert_context_cleared(&persistence).await;
+
+    let scoped_admin = authorize_platform_administrator(
+        admin_authenticated,
+        &admin_identity,
+        &allowlist,
+        PlatformScope::Organization(organization_a),
+    )
+    .unwrap();
+    persistence
+        .transition_organization(
+            scoped_admin,
+            &AdministrativeReason::new("M2.5 trusted Manager suspension verification").unwrap(),
+            Revision::new(1).unwrap(),
+            OrganizationState::Suspended,
+        )
+        .await
+        .unwrap();
+    let mut suspended_manager = begin_test_context(
+        persistence.test_pool(),
+        "tenant",
+        organization_a.to_string(),
+        String::new(),
+        "manager",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    let suspended_manager_visible: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM linex.organizations), \
+            (SELECT count(*) FROM linex.organization_memberships), \
+            (SELECT count(*) FROM linex.projects), \
+            (SELECT count(*) FROM linex.project_role_assignments)",
+    )
+    .fetch_one(&mut *suspended_manager)
+    .await
+    .unwrap();
+    assert_eq!(suspended_manager_visible, (0, 0, 0, 0));
+    suspended_manager.commit().await.unwrap();
+    assert_context_cleared(&persistence).await;
+
     persistence.close().await;
     reset_schema(&migration_url).await;
     migrate(&runtime_url, &migration_url).await;

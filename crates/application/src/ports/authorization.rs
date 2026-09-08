@@ -6,9 +6,11 @@ use linex_domain::{
 
 use crate::{
     AddProjectRoleCommand, AdminProjectAuthorityFacts, AuthenticatedUserContext,
-    AuthorizationGrant, BoxFuture, ListProjectRoleAssignments, ManageProjectRoleAssignments, Page,
-    PlatformAdminContext, ProjectAuthorityFacts, ProjectAuthorityFactsFactory,
-    ProjectRoleAssignmentRecord, ProjectRoleCreation, ProjectRolePagePosition, TenancyFailure,
+    AuthorizationGrant, BoxFuture, DeveloperProjectProjection, ListProjectRoleAssignments,
+    ManageProjectRoleAssignments, Page, PlatformAdminContext, ProjectAuthorityFacts,
+    ProjectAuthorityFactsFactory, ProjectRoleAssignmentRecord, ProjectRoleCreation,
+    ProjectRolePagePosition, TenancyFailure, ViewProjectOperationalStatus,
+    ViewProjectSourceContent, ViewerProjectProjection,
 };
 
 pub trait ProjectAuthorizationRepository: Send + Sync {
@@ -30,7 +32,9 @@ pub trait ProjectAuthorizationRepository: Send + Sync {
         project_id: ProjectId,
         factory: &'a ProjectAuthorityFactsFactory,
     ) -> BoxFuture<'a, Result<ProjectAuthorityFacts, TenancyFailure>>;
+}
 
+pub trait PlatformProjectAuthorizationRepository: Send + Sync {
     fn admin_project_authority<'a>(
         &'a self,
         admin: PlatformAdminContext,
@@ -46,11 +50,12 @@ pub trait ProjectAuthorizationRepository: Send + Sync {
         project_id: ProjectId,
         factory: &'a ProjectAuthorityFactsFactory,
     ) -> BoxFuture<'a, Result<AdminProjectAuthorityFacts, TenancyFailure>>;
+}
 
+pub trait ProjectRoleRepository: Send + Sync {
     fn list_project_roles(
         &self,
         grant: AuthorizationGrant<ListProjectRoleAssignments>,
-        reason: Option<&AdministrativeReason>,
         after: Option<ProjectRolePagePosition>,
         limit: u16,
     ) -> BoxFuture<'_, Result<Page<ProjectRoleAssignmentRecord>, TenancyFailure>>;
@@ -58,14 +63,12 @@ pub trait ProjectAuthorizationRepository: Send + Sync {
     fn add_project_role(
         &self,
         grant: AuthorizationGrant<ManageProjectRoleAssignments>,
-        reason: Option<&AdministrativeReason>,
         command: AddProjectRoleCommand,
     ) -> BoxFuture<'_, Result<ProjectRoleCreation, TenancyFailure>>;
 
     fn change_project_role(
         &self,
         grant: AuthorizationGrant<ManageProjectRoleAssignments>,
-        reason: Option<&AdministrativeReason>,
         assignment_id: ProjectRoleAssignmentId,
         expected: Revision,
         role: ProjectRole,
@@ -74,8 +77,53 @@ pub trait ProjectAuthorizationRepository: Send + Sync {
     fn remove_project_role(
         &self,
         grant: AuthorizationGrant<ManageProjectRoleAssignments>,
-        reason: Option<&AdministrativeReason>,
         assignment_id: ProjectRoleAssignmentId,
         expected: Revision,
     ) -> BoxFuture<'_, Result<(), TenancyFailure>>;
+}
+
+pub trait PlatformProjectRoleRepository: Send + Sync {
+    fn list_project_roles_as_admin(
+        &self,
+        grant: AuthorizationGrant<ListProjectRoleAssignments>,
+        reason: &AdministrativeReason,
+        after: Option<ProjectRolePagePosition>,
+        limit: u16,
+    ) -> BoxFuture<'_, Result<Page<ProjectRoleAssignmentRecord>, TenancyFailure>>;
+
+    fn add_project_role_as_admin(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        reason: &AdministrativeReason,
+        command: AddProjectRoleCommand,
+    ) -> BoxFuture<'_, Result<ProjectRoleCreation, TenancyFailure>>;
+
+    fn change_project_role_as_admin(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        reason: &AdministrativeReason,
+        assignment_id: ProjectRoleAssignmentId,
+        expected: Revision,
+        role: ProjectRole,
+    ) -> BoxFuture<'_, Result<ProjectRoleAssignmentRecord, TenancyFailure>>;
+
+    fn remove_project_role_as_admin(
+        &self,
+        grant: AuthorizationGrant<ManageProjectRoleAssignments>,
+        reason: &AdministrativeReason,
+        assignment_id: ProjectRoleAssignmentId,
+        expected: Revision,
+    ) -> BoxFuture<'_, Result<(), TenancyFailure>>;
+}
+
+pub trait ProjectProjectionRepository: Send + Sync {
+    fn viewer_project(
+        &self,
+        grant: AuthorizationGrant<ViewProjectOperationalStatus>,
+    ) -> BoxFuture<'_, Result<ViewerProjectProjection, TenancyFailure>>;
+
+    fn developer_project(
+        &self,
+        grant: AuthorizationGrant<ViewProjectSourceContent>,
+    ) -> BoxFuture<'_, Result<DeveloperProjectProjection, TenancyFailure>>;
 }

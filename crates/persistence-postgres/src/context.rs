@@ -4,8 +4,8 @@ use linex_application::{
     AuthenticatedUserContext, OrganizationMemberContext, PlatformAdminContext, PlatformScope,
     TenantContext,
 };
-use linex_domain::UserId;
 use linex_domain::{Actor, SystemActor};
+use linex_domain::{CorrelationId, UserId};
 use sqlx::{PgPool, Postgres, Transaction};
 
 #[cfg(test)]
@@ -22,7 +22,28 @@ const INSTALL_CONTEXT: &str = "SELECT \
     pg_catalog.set_config('linex.user_id', $3, true), \
     pg_catalog.set_config('linex.system_actor', $4, true), \
     pg_catalog.set_config('linex.platform_admin_id', $5, true), \
-    pg_catalog.set_config('linex.correlation_id', $6, true)";
+    pg_catalog.set_config('linex.correlation_id', $6, true), \
+    pg_catalog.set_config('linex.bootstrap_operation', $7, true), \
+    pg_catalog.set_config('linex.eligible_email', $8, true)";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum IdentityOperation {
+    OauthProtocol,
+    IdentityRefresh,
+    SessionProtocol,
+    RateLimit,
+}
+
+impl IdentityOperation {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::OauthProtocol => "oauth_protocol",
+            Self::IdentityRefresh => "identity_refresh",
+            Self::SessionProtocol => "session_protocol",
+            Self::RateLimit => "rate_limit",
+        }
+    }
+}
 
 struct ContextValues {
     mode: &'static str,
@@ -31,6 +52,8 @@ struct ContextValues {
     system_actor: &'static str,
     platform_admin_id: String,
     correlation_id: String,
+    bootstrap_operation: &'static str,
+    eligible_email: &'static str,
 }
 
 impl ContextValues {
@@ -42,6 +65,8 @@ impl ContextValues {
             system_actor: "",
             platform_admin_id: String::new(),
             correlation_id: context.correlation_id().to_string(),
+            bootstrap_operation: "",
+            eligible_email: "",
         }
     }
 
@@ -57,6 +82,8 @@ impl ContextValues {
             system_actor,
             platform_admin_id: String::new(),
             correlation_id: context.correlation_id().to_string(),
+            bootstrap_operation: "",
+            eligible_email: "",
         }
     }
 
@@ -74,6 +101,21 @@ impl ContextValues {
             system_actor: "",
             platform_admin_id: context.administrator_id().to_string(),
             correlation_id: context.correlation_id().to_string(),
+            bootstrap_operation: "",
+            eligible_email: "",
+        }
+    }
+
+    fn identity(operation: IdentityOperation) -> Self {
+        Self {
+            mode: "identity_bootstrap",
+            organization_id: String::new(),
+            user_id: String::new(),
+            system_actor: "",
+            platform_admin_id: String::new(),
+            correlation_id: CorrelationId::generate().to_string(),
+            bootstrap_operation: operation.as_str(),
+            eligible_email: "",
         }
     }
 }
@@ -93,10 +135,19 @@ async fn begin_with_context(
         .bind(context.system_actor)
         .bind(context.platform_admin_id)
         .bind(context.correlation_id)
+        .bind(context.bootstrap_operation)
+        .bind(context.eligible_email)
         .execute(&mut *transaction)
         .await
         .map_err(|_| PersistenceError::new(PersistenceErrorKind::InvalidSession))?;
     Ok(transaction)
+}
+
+pub(crate) async fn begin_identity(
+    pool: &PgPool,
+    operation: IdentityOperation,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    begin_with_context(pool, ContextValues::identity(operation)).await
 }
 
 async fn require_active_user(
@@ -167,14 +218,31 @@ async fn pause_after_active_user_lock(actor: UserId) {
     }
 }
 
-/// Adapter-internal tenant transaction entry point. Repository modules may use
-/// the returned transaction only after this function has installed context.
-#[allow(dead_code, reason = "M2.5 repository methods will consume this seam")]
+/// Adapter-internal trusted-Manager tenant transaction entry point.
+///
+/// Human operations must use the narrower member/active-user entry points.
+/// The organization is rechecked active while the transaction is current.
+#[allow(dead_code, reason = "future tenant-job repositories consume this seam")]
 pub(crate) async fn begin_tenant(
     pool: &PgPool,
     context: TenantContext,
 ) -> Result<Transaction<'_, Postgres>, PersistenceError> {
-    begin_with_context(pool, ContextValues::tenant(context)).await
+    if context.actor() != Actor::System(SystemActor::Manager) {
+        return Err(PersistenceError::new(PersistenceErrorKind::InvalidSession));
+    }
+    let mut transaction = begin_with_context(pool, ContextValues::tenant(context)).await?;
+    let active = sqlx::query_scalar::<_, bool>(
+        "SELECT lifecycle_state = 'active' FROM linex.organizations WHERE id = $1 FOR SHARE",
+    )
+    .bind(context.organization_id().as_uuid())
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?
+    .unwrap_or(false);
+    if !active {
+        return Err(PersistenceError::new(PersistenceErrorKind::InvalidSession));
+    }
+    Ok(transaction)
 }
 
 /// Starts an ordinary user transaction by locking and rechecking the actor
@@ -245,6 +313,29 @@ pub(crate) async fn begin_test_context<'a>(
             system_actor,
             platform_admin_id,
             correlation_id,
+            bootstrap_operation: "",
+            eligible_email: "",
+        },
+    )
+    .await
+}
+
+#[cfg(test)]
+pub(crate) async fn begin_test_identity_context<'a>(
+    pool: &'a PgPool,
+    operation: &'static str,
+) -> Result<Transaction<'a, Postgres>, PersistenceError> {
+    begin_with_context(
+        pool,
+        ContextValues {
+            mode: "identity_bootstrap",
+            organization_id: String::new(),
+            user_id: String::new(),
+            system_actor: "",
+            platform_admin_id: String::new(),
+            correlation_id: CorrelationId::generate().to_string(),
+            bootstrap_operation: operation,
+            eligible_email: "",
         },
     )
     .await

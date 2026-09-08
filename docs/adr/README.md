@@ -20,5 +20,6 @@ ADRs capture technical choices that affect security boundaries, persisted compat
 | [ADR-0012](0012-m2-3-organization-membership-administration.md)        | Accepted | Tenant membership, minimum final-format audit/RLS, and immutable numeric platform administration            | M2.3–M2.6                          |
 | [ADR-0013](0013-manager-ui-shadcn-svelte-design-system.md)             | Accepted | Repository-wide Manager UI composition with shadcn-svelte, semantic tokens, and local assets                | M2.1–M10.5                         |
 | [ADR-0014](0014-project-roles-and-authorization-kernel.md)             | Accepted | Membership-bound project roles with sealed, current, capability-specific authorization                      | M2.4–M8                            |
+| [ADR-0015](0015-tenant-rls-safe-projections.md)                        | Accepted | Forced tenant RLS, separated repositories, safe projections, and future resource/job authorization seams    | M2.5, M4.4, M4.6, M7.5             |
 
 Use [the template](template.md) for new decisions. Create an ADR before implementation when the gate in `AGENTS.md` or `docs/implementation-plan.md` applies. Accepted ADRs are append-only decisions: supersede them with a new ADR rather than rewriting their historical rationale. Minor typo or link fixes that do not change meaning are allowed.

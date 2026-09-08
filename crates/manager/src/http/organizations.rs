@@ -15,7 +15,9 @@ use linex_application::{
     AddMembershipCommand, AuthFailure, AuthenticatedUserContext, CreateOrganizationCommand,
     CurrentOrganizationRecord, MembershipRecord, OrganizationMemberContext,
     OrganizationOwnerContext, OrganizationPagePosition, OrganizationRecord, Page,
-    PlatformAdminContext, PlatformScope, TenancyFailure, TenancyRepository, UserRecord,
+    PlatformAdminContext, PlatformGlobalAdministrationRepository,
+    PlatformOrganizationAdministrationRepository, PlatformScope, TenancyFailure,
+    TenantOrganizationRepository, UserRecord, UserSelfTenancyRepository,
     authorize_organization_member, authorize_organization_owner, authorize_platform_administrator,
 };
 use linex_domain::{
@@ -312,12 +314,42 @@ pub struct AdminConfigurationResponse {
     pub platform_admin_count: usize,
 }
 
-fn tenancy(
+fn user_self_tenancy(
     state: &AuthState,
     request_id: CorrelationId,
-) -> Result<Arc<dyn TenancyRepository>, ApiError> {
+) -> Result<Arc<dyn UserSelfTenancyRepository>, ApiError> {
     state
-        .tenancy
+        .user_self_tenancy
+        .clone()
+        .ok_or_else(|| ApiError::new(ErrorCode::ServiceUnavailable, request_id))
+}
+
+fn tenant_organizations(
+    state: &AuthState,
+    request_id: CorrelationId,
+) -> Result<Arc<dyn TenantOrganizationRepository>, ApiError> {
+    state
+        .tenant_organizations
+        .clone()
+        .ok_or_else(|| ApiError::new(ErrorCode::ServiceUnavailable, request_id))
+}
+
+fn platform_global(
+    state: &AuthState,
+    request_id: CorrelationId,
+) -> Result<Arc<dyn PlatformGlobalAdministrationRepository>, ApiError> {
+    state
+        .platform_global_administration
+        .clone()
+        .ok_or_else(|| ApiError::new(ErrorCode::ServiceUnavailable, request_id))
+}
+
+fn platform_organization(
+    state: &AuthState,
+    request_id: CorrelationId,
+) -> Result<Arc<dyn PlatformOrganizationAdministrationRepository>, ApiError> {
+    state
+        .platform_organization_administration
         .clone()
         .ok_or_else(|| ApiError::new(ErrorCode::ServiceUnavailable, request_id))
 }
@@ -399,7 +431,7 @@ async fn member_context(
     organization_id: OrganizationId,
 ) -> Result<OrganizationMemberContext, ApiError> {
     let authenticated = authenticated(browser, request_id);
-    let authorization = tenancy(state, request_id)?
+    let authorization = user_self_tenancy(state, request_id)?
         .membership_authorization(authenticated, organization_id)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -425,8 +457,8 @@ pub(crate) async fn admin_context(
 ) -> Result<PlatformAdminContext, ApiError> {
     let authenticated = authenticated(browser, request_id);
     let identity = state
-        .identities
-        .get(authenticated.user_id())
+        .authenticated_identities
+        .get_current(authenticated)
         .await
         .map_err(|error| identity_error(error, request_id))?;
     authorize_platform_administrator(
@@ -517,7 +549,7 @@ pub(crate) async fn list_current_organizations(
     let limit = page_size(&query, request_id)?;
     let after = decode_organization_cursor(query.cursor.as_deref(), "me")
         .map_err(|error| conditional_error(error, request_id))?;
-    let page = tenancy(&state, request_id)?
+    let page = user_self_tenancy(&state, request_id)?
         .list_current_organizations(authenticated(&browser, request_id), after, limit)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -547,7 +579,7 @@ pub(crate) async fn get_organization(
     let organization_id = id_path_payload(organization_id, request_id)?;
     let organization_id = parse_organization(&organization_id, request_id)?;
     let member = member_context(&state, &browser, request_id, organization_id).await?;
-    let result = tenancy(&state, request_id)?
+    let result = tenant_organizations(&state, request_id)?
         .get_organization(member)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -577,7 +609,7 @@ pub(crate) async fn rename_organization(
     let display_name = OrganizationName::new(&payload.display_name)
         .map_err(|_| ApiError::new(ErrorCode::ValidationFailed, request_id))?;
     let owner = owner_context(&state, &browser, request_id, organization_id).await?;
-    let result = tenancy(&state, request_id)?
+    let result = tenant_organizations(&state, request_id)?
         .rename_organization_as_owner(owner, expected, display_name)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -605,7 +637,7 @@ pub(crate) async fn list_members(
     let after = decode_membership_cursor(query.cursor.as_deref(), organization_id)
         .map_err(|error| conditional_error(error, request_id))?;
     let member = member_context(&state, &browser, request_id, organization_id).await?;
-    let page = tenancy(&state, request_id)?
+    let page = tenant_organizations(&state, request_id)?
         .list_members(member, after, limit)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -656,7 +688,7 @@ pub(crate) async fn add_member(
     )
     .map_err(|error| conditional_error(error, request_id))?;
     let owner = owner_context(&state, &browser, request_id, organization_id).await?;
-    let result = tenancy(&state, request_id)?
+    let result = tenant_organizations(&state, request_id)?
         .add_membership_as_owner(
             owner,
             AddMembershipCommand {
@@ -702,7 +734,7 @@ pub(crate) async fn change_member(
         parse_if_match(&headers).map_err(|error| conditional_error(error, request_id))?;
     let role = json_payload(payload, request_id)?.role.into();
     let owner = owner_context(&state, &browser, request_id, organization_id).await?;
-    let result = tenancy(&state, request_id)?
+    let result = tenant_organizations(&state, request_id)?
         .change_membership_as_owner(owner, membership_id, expected, role)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -729,7 +761,7 @@ pub(crate) async fn remove_member(
     let expected =
         parse_if_match(&headers).map_err(|error| conditional_error(error, request_id))?;
     let owner = owner_context(&state, &browser, request_id, organization_id).await?;
-    tenancy(&state, request_id)?
+    tenant_organizations(&state, request_id)?
         .remove_membership_as_owner(owner, membership_id, expected)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -744,7 +776,7 @@ pub(crate) async fn admin_configuration(
     Extension(browser): Extension<AuthenticatedBrowser>,
 ) -> Result<Json<AdminConfigurationResponse>, ApiError> {
     let admin = admin_context(&state, &browser, request_id, PlatformScope::Global).await?;
-    tenancy(&state, request_id)?
+    platform_global(&state, request_id)?
         .audit_configuration_read(admin)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -769,7 +801,7 @@ pub(crate) async fn list_admin_organizations(
     let after = decode_organization_cursor(query.cursor.as_deref(), "admin")
         .map_err(|error| conditional_error(error, request_id))?;
     let admin = admin_context(&state, &browser, request_id, PlatformScope::Global).await?;
-    let page = tenancy(&state, request_id)?
+    let page = platform_global(&state, request_id)?
         .list_admin_organizations(admin, after, limit)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -806,7 +838,7 @@ pub(crate) async fn create_organization(
     let idempotency = idempotency(&headers, b"organization.create", canonical.as_bytes())
         .map_err(|error| conditional_error(error, request_id))?;
     let admin = admin_context(&state, &browser, request_id, PlatformScope::Global).await?;
-    let result = tenancy(&state, request_id)?
+    let result = platform_global(&state, request_id)?
         .create_organization(
             admin,
             CreateOrganizationCommand {
@@ -864,7 +896,7 @@ pub(crate) async fn get_admin_organization(
     let organization_id = parse_organization(&organization_id, request_id)?;
     let (admin, reason) =
         scoped_admin_and_reason(&state, &browser, request_id, organization_id, &headers).await?;
-    let result = tenancy(&state, request_id)?
+    let result = platform_organization(&state, request_id)?
         .get_admin_organization(admin, &reason)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -894,7 +926,7 @@ pub(crate) async fn rename_admin_organization(
         .map_err(|_| ApiError::new(ErrorCode::ValidationFailed, request_id))?;
     let (admin, reason) =
         scoped_admin_and_reason(&state, &browser, request_id, organization_id, &headers).await?;
-    let result = tenancy(&state, request_id)?
+    let result = platform_organization(&state, request_id)?
         .rename_organization_as_admin(admin, &reason, expected, display_name)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -921,7 +953,7 @@ async fn transition_organization(
         parse_if_match(&headers).map_err(|error| conditional_error(error, request_id))?;
     let (admin, reason) =
         scoped_admin_and_reason(&state, &browser, request_id, organization_id, &headers).await?;
-    let result = tenancy(&state, request_id)?
+    let result = platform_organization(&state, request_id)?
         .transition_organization(admin, &reason, expected, target)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -997,7 +1029,7 @@ pub(crate) async fn list_admin_members(
         .map_err(|error| conditional_error(error, request_id))?;
     let (admin, reason) =
         scoped_admin_and_reason(&state, &browser, request_id, organization_id, &headers).await?;
-    let page = tenancy(&state, request_id)?
+    let page = platform_organization(&state, request_id)?
         .list_admin_members(admin, &reason, after, limit)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -1050,7 +1082,7 @@ pub(crate) async fn add_admin_member(
         PlatformScope::Organization(organization_id),
     )
     .await?;
-    let result = tenancy(&state, request_id)?
+    let result = platform_organization(&state, request_id)?
         .add_membership_as_admin(
             admin,
             &reason,
@@ -1098,7 +1130,7 @@ pub(crate) async fn change_admin_member(
     let role = json_payload(payload, request_id)?.role.into();
     let (admin, reason) =
         scoped_admin_and_reason(&state, &browser, request_id, organization_id, &headers).await?;
-    let result = tenancy(&state, request_id)?
+    let result = platform_organization(&state, request_id)?
         .change_membership_as_admin(admin, &reason, membership_id, expected, role)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -1126,7 +1158,7 @@ pub(crate) async fn remove_admin_member(
         parse_if_match(&headers).map_err(|error| conditional_error(error, request_id))?;
     let (admin, reason) =
         scoped_admin_and_reason(&state, &browser, request_id, organization_id, &headers).await?;
-    tenancy(&state, request_id)?
+    platform_organization(&state, request_id)?
         .remove_membership_as_admin(admin, &reason, membership_id, expected)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -1146,7 +1178,7 @@ pub(crate) async fn get_admin_user(
     let user_id = parse_user(&user_id, request_id)?;
     let reason = parse_reason(&headers).map_err(|error| conditional_error(error, request_id))?;
     let admin = admin_context(&state, &browser, request_id, PlatformScope::Global).await?;
-    let result = tenancy(&state, request_id)?
+    let result = platform_global(&state, request_id)?
         .get_admin_user(admin, &reason, user_id)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
@@ -1178,7 +1210,7 @@ async fn transition_user(
         .iter()
         .copied()
         .collect::<Vec<_>>();
-    let result = tenancy(&state, request_id)?
+    let result = platform_global(&state, request_id)?
         .transition_user(admin, &reason, user_id, expected, target, &configured)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;

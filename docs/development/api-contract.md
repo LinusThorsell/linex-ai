@@ -1,6 +1,6 @@
 # Manager API contract shell
 
-ADR-0004 defines the public compatibility and generation policy. M1.3 established `/api/v1` and the operational health endpoints. M2.1 adds GitHub OAuth initiation/completion and a read-only authenticated identity projection. M2.2 adds CSRF-token acquisition and committed current-session logout under ADR-0010. M2.3 adds organization, membership, suspension, and audited platform-administration contracts under ADR-0012. M2.4 adds project-role administration and capability-specific current-authority checks under ADR-0014.
+ADR-0004 defines the public compatibility and generation policy. M1.3 established `/api/v1` and the operational health endpoints. M2.1 adds GitHub OAuth initiation/completion and a read-only authenticated identity projection. M2.2 adds CSRF-token acquisition and committed current-session logout under ADR-0010. M2.3 adds organization, membership, suspension, and audited platform-administration contracts under ADR-0012. M2.4 adds project-role administration and capability-specific current-authority checks under ADR-0014. M2.5 adds the structurally Viewer-safe project projection under ADR-0015.
 
 ## Health endpoints
 
@@ -110,6 +110,7 @@ cannot opt out per route.
 | `POST /api/v1/admin/users/{user_id}/reactivate`                                                          | reason-bearing global platform administrator              | 200 user + `ETag`                                  |
 | `GET/POST /api/v1/projects/{project_id}/roles`                                                           | current Organization Owner                                | 200 assignment page / 201 assignment               |
 | `PATCH/DELETE /api/v1/projects/{project_id}/roles/{assignment_id}`                                       | current Organization Owner                                | 200 assignment + `ETag` / 204                      |
+| `GET /api/v1/projects/{project_id}`                                                                      | current Owner or assigned Viewer+                         | 200 Viewer-safe project projection                 |
 | `GET/POST /api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles`                     | reason-bearing organization-scoped platform administrator | 200 assignment page / 201 assignment               |
 | `PATCH/DELETE /api/v1/admin/organizations/{organization_id}/projects/{project_id}/roles/{assignment_id}` | reason-bearing organization-scoped platform administrator | 200 assignment + `ETag` / 204                      |
 
@@ -130,6 +131,16 @@ implicit project authority and therefore never appear as explicit assignment
 rows. A Member without an assignment has no project access. Operator includes
 Developer and Viewer; Developer includes Viewer. Role administration itself is
 Owner/platform-administrator-only, so an Operator cannot list or mutate it.
+
+The M2.5 project read returns exactly `{id, created_at}`. Its application,
+transport, and repository projection types physically omit source,
+repository/provider configuration, credentials, prompts, logs, attachments,
+artifacts, and presigned URLs. The PostgreSQL query selects only the two
+allowed columns. Current Owners and assigned Viewer/Developer/Operator members
+may read it; unassigned members, outsiders, wrong-tenant project IDs, and
+guessed or malformed UUIDs receive the same non-enumerating 404. This endpoint
+does not imply a project list, source projection, task stream, object download,
+or SSE contract.
 
 Organization creation accepts `{display_name, first_owner_email}` and creates
 the organization and first Owner atomically. Membership creation accepts one
@@ -214,7 +225,7 @@ Public HTTP errors contain exactly one nested object:
 
 The request ID in the body matches `X-Request-ID`. Caller-supplied request IDs are removed and never become authoritative. Internal diagnostic sources, stack traces, secret values, raw input, and provider payloads cannot be mapped into this DTO.
 
-Compatible v1 changes may add operations, error codes, or optional response fields. Renames, removals, semantic/type changes, newly required response fields, and repurposed error codes require a new API version and a superseding ADR. M2.3 cursors are opaque, versioned, canonical, and scope-bound; M4.6 owns the stronger signed/server-validated cursor design for broader business collections and SSE. M2.3 introduces no SSE.
+Compatible v1 changes may add operations, error codes, or optional response fields. Renames, removals, semantic/type changes, newly required response fields, and repurposed error codes require a new API version and a superseding ADR. M2.3 cursors are opaque, versioned, canonical, and scope-bound; M4.6 owns the stronger signed/server-validated cursor design for broader business collections and SSE. M2.5 introduces authorization seams but no SSE endpoint.
 
 ## Structured request tracing
 

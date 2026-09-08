@@ -164,7 +164,8 @@ pub fn authorize_organization_owner(
 /// Context for one already-authorized tenant operation.
 ///
 /// Fields and construction are crate-private so transports cannot manufacture an
-/// authorization result. M2.4 will create this value after its authorization check.
+/// authorization result. Application operations create it only from accepted
+/// human authority or trusted Manager scope.
 ///
 /// Tenant operations cannot omit the context:
 ///
@@ -206,7 +207,10 @@ pub struct TenantContext {
 }
 
 impl TenantContext {
-    #[allow(dead_code, reason = "M2.4 will call this only after authorization")]
+    #[allow(
+        dead_code,
+        reason = "tenant-job operations call this after authorization"
+    )]
     pub(crate) const fn new(
         organization_id: OrganizationId,
         actor: Actor,

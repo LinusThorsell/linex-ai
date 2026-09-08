@@ -73,7 +73,7 @@ The initial forward-only versions are:
 6. `organization_membership_administration`: extends global users with active/suspended lifecycle, completes organization attributes, and adds memberships, append-only audit, scoped idempotency, exact contexts/RLS/grants, and bounded cleanup functions.
 7. `project_roles_authorization_kernel`: adds the minimal project authorization root, membership-bound project roles, organization authorization generations, project-attributed audit, and exact project/assignment RLS and grants.
 
-Versions 1–6 are migratable upgrade boundaries but are not serve-compatible with the M2.4 binary, which supports exactly version 7. SQLx embeds the files, records SHA-384 checksums in `linex._sqlx_migrations`, wraps each file in a transaction, rejects dirty/missing/checksum-drifted history, and uses a PostgreSQL advisory lock. A second migration invocation waits and then validates the converged history. Version 6 requires the unreleased organization scaffold to be empty and fails transactionally otherwise; operators must inspect and safely reconcile such pre-release rows before a forward retry.
+Versions 1–7 are migratable upgrade boundaries but are not serve-compatible with the M2.5 binary, which supports exactly version 8. SQLx embeds the files, records SHA-384 checksums in `linex._sqlx_migrations`, wraps each file in a transaction, rejects dirty/missing/checksum-drifted history, and uses a PostgreSQL advisory lock. A second migration invocation waits and then validates the converged history. Version 6 requires the unreleased organization scaffold to be empty and fails transactionally otherwise; operators must inspect and safely reconcile such pre-release rows before a forward retry.
 
 Version 4 intentionally revokes every schema-v3 session with reason
 `schema_upgrade`. Linex was not publicly launched, so there is no lazy CSRF
@@ -94,11 +94,11 @@ Normal startup never invokes the migrator and never repairs, rewrites, skips, or
 
 ## Local Compose sequence
 
-The local stack reuses the exact PostgreSQL 18.6 tag/digest from ADR-0006 and applies schema version 7. The local-only sequence is:
+The local stack reuses the exact PostgreSQL 18.6 tag/digest from ADR-0006 and applies schema version 8. The local-only sequence is:
 
 1. the official image initializes `linex_local` with a generated operator password on the internal `database` network, and its health check requires final loopback-TCP readiness rather than the temporary initialization server's Unix socket;
 2. `postgres-bootstrap` waits for database health, bounds and retries only unavailable/lost database connections, idempotently creates/rotates only `linex_local_migrator` and `linex_local_manager`, establishes the fixed `linex_runtime` role and exact membership/grants, and exits successfully;
-3. `manager-migrate` mounts separate runtime and migration URL secrets, waits for bootstrap success, runs the normal embedded migrator, and exits only after schema version 7 and the complete role/schema contract verify;
+3. `manager-migrate` mounts separate runtime and migration URL secrets, waits for bootstrap success, runs the normal embedded migrator, and exits only after schema version 8 and the complete role/schema contract verify;
 4. every Manager instance waits for migration success, mounts only the runtime URL, starts through the ordinary `serve` path, and must pass readiness before the stack is ready.
 
 The bootstrap never models production provisioning: production owners, databases, login roles, passwords, and TLS roots remain operator-owned. Local PostgreSQL traffic is plaintext only inside the Compose-internal network and no database port is published. The M1.4 disposable integration suite remains the decisive runtime/migration `verify-full`, certificate-chain, and hostname test.
@@ -116,9 +116,9 @@ row_security=on
 all linex.* authorization settings empty
 ```
 
-Adapter repository code begins a transaction and installs one complete typed context with transaction-local `set_config(..., true)` before tenant SQL. Valid M2.3 modes are `user_self`, `tenant`, `platform_organization`, and `platform_global`. A user-self transaction can discover only that active user's own membership rows and corresponding organizations. The application first performs this narrow lookup and constructs an `OrganizationMemberContext` or `OrganizationOwnerContext` only after authoritative membership/role/organization-state authorization; only then can the adapter install tenant context. Platform authority is independently reconstructed from the authenticated user's current numeric GitHub identity and startup allowlist before either explicit platform scope is installed. Missing, malformed, mixed, wrong-tenant, or stale settings reveal no tenant rows and reject writes. Context returns to the empty session baseline on commit, rollback, statement failure, cancellation, and pooled reuse.
+Adapter repository code begins a transaction and installs one complete typed context with transaction-local `set_config(..., true)` before protected SQL. Valid schema-8 modes are `identity_bootstrap`, `user_self`, `tenant`, `platform_organization`, and `platform_global`. Identity bootstrap additionally requires exactly one closed operation (`oauth_protocol`, `identity_refresh`, `session_protocol`, or `rate_limit`) and forbids every tenant/admin setting. A user-self transaction can discover only that active user's own membership rows and corresponding organizations. The application first performs this narrow lookup and constructs an `OrganizationMemberContext` or `OrganizationOwnerContext` only after authoritative membership/role/organization-state authorization; only then can the adapter install tenant context. Platform authority is independently reconstructed from the authenticated user's current numeric GitHub identity and startup allowlist before either explicit platform scope is installed. Exact-email admission temporarily installs only the already-normalized complete email for the one bounded lookup and clears it before later statements. Missing, malformed, mixed, wrong-tenant, or stale settings reveal no protected rows and reject writes. Context returns to the empty session baseline on commit, rollback, statement failure, cancellation, and pooled reuse.
 
-RLS is defense in depth. Application RBAC and audited creation of `TenantContext`/`PlatformAdminContext` remain mandatory in M2.4. OAuth/identity/session/rate-limit tables are intentionally global because login precedes organization selection and a user can later belong to multiple organizations; they have exact runtime grants and are reachable only through narrow adapter methods. Runtime has no direct `DELETE` on `linex.sessions`; it can execute only `linex.purge_expired_sessions(integer)`, a migration-owned, fixed-search-path, `SECURITY DEFINER` function that rejects bounds outside 1–1000. It removes absolutely expired rows and non-rotation inactive or revoked rows, but retains rotation ancestors until their shared absolute deadline so a delayed logout can still follow replacement lineage. Session issuance invokes it with the fixed maximum bound.
+RLS is defense in depth. Application RBAC and audited creation of `TenantContext`/`PlatformAdminContext` remain mandatory. OAuth/identity/session/rate-limit tables are global in ownership semantics because login precedes organization selection and a user can later belong to multiple organizations, but schema 8 now forces RLS on them and admits only their closed bootstrap or explicit global-administration operation. Runtime has no direct `DELETE` on `linex.sessions`; it can execute only `linex.purge_expired_sessions(integer)`, a migration-owned, fixed-search-path, `SECURITY DEFINER` function that rejects bounds outside 1–1000. It removes absolutely expired rows and non-rotation inactive or revoked rows, but retains rotation ancestors until their shared absolute deadline so a delayed logout can still follow replacement lineage. Session issuance invokes it with the fixed maximum bound.
 
 M2.2 also grants runtime execute on `linex.lock_session_user(uuid)`. This
 migration-owned, fixed-search-path `SECURITY DEFINER` function locks exactly one
@@ -158,11 +158,48 @@ non-recursive; the fixed-search-path membership predicate is security-definer
 only so forced RLS can safely establish organization visibility, while PUBLIC
 still has no table or function execution grant. Audit has an insert-only policy
 whose actor and effective scope must equal context. Idempotency is restricted
-to the exact actor/operation platform or organization scope. Global users,
-GitHub identities, verified-email snapshots, OAuth state, rate limits, and
-sessions do not use tenant RLS because authentication precedes organization
-selection and a user can belong to many organizations; exact grants and narrow
-adapter methods protect them.
+to the exact actor/operation platform or organization scope. At schema 6,
+global users, GitHub identities, verified-email snapshots, OAuth state, rate
+limits, and sessions still relied on exact grants and narrow adapter methods.
+Schema 8 supersedes that transitional posture.
+
+### Schema 8 complete product-table RLS
+
+Schema 8 enables and forces RLS on all fourteen product tables; only SQLx
+migration history is excluded. Existing least-privilege table ACLs remain
+unchanged and runtime additionally receives execute only on the six new
+context/access functions. Public receives no relation or function privilege.
+Policies target `PUBLIC` solely so forced RLS remains effective for
+migration-owned trigger/function SQL invoked by runtime; ACLs still decide who
+may access a relation or call a function. Explicit maintenance policies are
+true only for the migration owner, which already has unavoidable DDL authority,
+and false for runtime.
+
+Human project selection requires an active user and active organization plus
+either current Owner membership or the caller's current assignment to that
+exact project. Owners can manage all project assignments; assigned Members can
+read only their own assignment. The trusted Manager system actor can see
+project/membership data only for one explicit active organization and cannot
+read identity/bootstrap tables. Organization-scoped administrators are limited
+to their exact selected organization, while platform-global mode cannot read
+projects or project assignments. Suspended user-self/tenant contexts fail
+closed; scoped administrators retain recovery access to a suspended
+organization under the existing audited application path.
+
+Verified-email admission is not a directory. The invoker-security
+`eligible_user_by_verified_email` function requires the exact same normalized
+email in its argument and transient transaction context, validates the active
+access plane, selects at most two exact matches, and never permits prefix or
+partial discovery. Readiness verifies the exact set of tables, columns, views,
+policies, policy commands/roles/expressions, owners, relation ACLs, function
+definitions/ACLs, indexes, constraints, and all forced-RLS bits.
+
+The migration-owned `context_user_is_active()` helper is the only new
+`SECURITY DEFINER` function in schema 8. It has a fixed `pg_catalog` search
+path, accepts no caller identifier, and returns one boolean for the exact
+transaction-context user. Runtime-only execute and a runtime-targeted `users`
+context policy let membership RLS reject a suspended/stale tenant actor without
+creating recursive user/membership policy evaluation.
 
 ### Transaction ordering and invariants
 
@@ -215,4 +252,4 @@ Any future destructive migration requires a separate ADR, a verified recovery po
 
 `make test-integration` requires Docker and OpenSSL from the Nix shell. It first performs a bounded locked Manager build, then uses the digest-pinned official PostgreSQL 18.6 image, creates unique synthetic roles/database/container/network/temp files, runs a blank-database `serve` check, invokes `make migrate`, and executes the Rust migration/role/RLS/history/TLS contract. Building before the service-start deadline keeps the liveness assertion independent of cold CI compilation time. A Manager that exits or misses that deadline reports only bounded, credential-canary-checked startup output. The suite fails if Docker/PostgreSQL is unavailable or if exactly one aggregate contract entry point does not run. Its cleanup removes only that run's exact container, network, and temporary directory; it performs no prune or broad deletion.
 
-`make compose-smoke` separately verifies the local bootstrap identities, exact ownership/grants/RLS catalog, schema version 7, migration-service gating, runtime-only Manager environment, readiness, zero-exit graceful PostgreSQL stop, restart without crash recovery, persistence, and exact isolated cleanup. It never substitutes for the TLS integration suite.
+`make compose-smoke` separately verifies the local bootstrap identities, exact ownership/grants/RLS catalog, schema version 8, migration-service gating, runtime-only Manager environment, readiness, zero-exit graceful PostgreSQL stop, restart without crash recovery, persistence, and exact isolated cleanup. It never substitutes for the TLS integration suite.

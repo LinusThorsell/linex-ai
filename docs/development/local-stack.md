@@ -1,6 +1,6 @@
 # Local Compose stack
 
-M1.5 provides the one-command development stack, M2.1 adds a behavioral GitHub OAuth identity flow, M2.2 adds the complete browser-session/logout/CSRF path, M2.3 adds organization administration, and M2.4 adds the project-role schema and API against the same database and browser boundary. From the repository root inside `nix-shell`, run:
+M1.5 provides the one-command development stack, M2.1 adds a behavioral GitHub OAuth identity flow, M2.2 adds the complete browser-session/logout/CSRF path, M2.3 adds organization administration, M2.4 adds the project-role schema and API, and M2.5 completes current-table forced RLS and the Viewer-safe project projection against the same database and browser boundary. From the repository root inside `nix-shell`, run:
 
 ```console
 make dev
@@ -58,7 +58,7 @@ The stack reuses the ADR-0006 PostgreSQL 18.6 tag and digest. Its local-only boo
 - `linex_runtime`: fixed `NOLOGIN INHERIT` capability role;
 - `linex_local_manager`: constrained `LOGIN INHERIT`, with only non-settable/non-admin membership in `linex_runtime`.
 
-`postgres-bootstrap` proves the role attributes and grants before `manager-migrate` starts. The PostgreSQL health check uses loopback TCP so the image's socket-only temporary initialization server cannot release dependent services. Bootstrap also bounds and retries only PostgreSQL's unavailable/lost-connection status after that gate; credential-file, SQL, and role-contract failures remain immediate and fail closed. The migrator alone mounts both `database_runtime_url` and `database_migration_url`; it applies and verifies schema version 7. The Manager mounts only `database_runtime_url`, performs the normal readiness contract, and never owns, creates, migrates, repairs, or bypasses RLS. Plain PostgreSQL traffic is accepted only on the Compose-internal development network. Production still requires `sslmode=verify-full`, operator-owned role provisioning, and the rollout in [PostgreSQL operations](../operations/postgresql.md); the disposable integration suite continues to prove both runtime and migration TLS contracts.
+`postgres-bootstrap` proves the role attributes and grants before `manager-migrate` starts. The PostgreSQL health check uses loopback TCP so the image's socket-only temporary initialization server cannot release dependent services. Bootstrap also bounds and retries only PostgreSQL's unavailable/lost-connection status after that gate; credential-file, SQL, and role-contract failures remain immediate and fail closed. The migrator alone mounts both `database_runtime_url` and `database_migration_url`; it applies and verifies schema version 8. The Manager mounts only `database_runtime_url`, performs the normal readiness contract, and never owns, creates, migrates, repairs, or bypasses RLS. Plain PostgreSQL traffic is accepted only on the Compose-internal development network. Production still requires `sslmode=verify-full`, operator-owned role provisioning, and the rollout in [PostgreSQL operations](../operations/postgresql.md); the disposable integration suite continues to prove both runtime and migration TLS contracts.
 
 The behavioral fake returns GitHub numeric ID `4242424242`, which is the only
 local configured platform administrator, and the verified email

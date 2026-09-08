@@ -172,6 +172,12 @@ ALTER FUNCTION linex.delete_expired_organization_idempotency(uuid, uuid, bytea) 
 ALTER FUNCTION linex.enforce_assignable_project_membership() OWNER TO ${owner};
 ALTER FUNCTION linex.enforce_owner_has_no_project_assignments() OWNER TO ${owner};
 ALTER FUNCTION linex.delete_expired_project_role_idempotency(uuid, uuid, text, bytea) OWNER TO ${owner};
+ALTER FUNCTION linex.context_bootstrap_operation() OWNER TO ${owner};
+ALTER FUNCTION linex.current_user_is_owner(uuid) OWNER TO ${owner};
+ALTER FUNCTION linex.current_user_has_project_access(uuid, uuid) OWNER TO ${owner};
+ALTER FUNCTION linex.context_user_is_active() OWNER TO ${owner};
+ALTER FUNCTION linex.context_can_access_user(uuid) OWNER TO ${owner};
+ALTER FUNCTION linex.eligible_user_by_verified_email(text) OWNER TO ${owner};
 ALTER SCHEMA linex OWNER TO ${owner};
 `,
   );
@@ -714,8 +720,8 @@ GRANT SELECT(id) ON linex.users TO linex_runtime;\n`,
     runtimePassword,
     `SELECT id FROM linex.users WHERE id = '${globalUserId}';\n`,
   );
-  if (!exposedColumn.endsWith(globalUserId)) {
-    fail('column grant did not establish the runtime global-data precondition');
+  if (exposedColumn !== '') {
+    fail('forced user RLS did not contain an unexpected column grant');
   }
   await assertReadiness(managerPort, 503, 'runtime column grant');
   psql(database, 'REVOKE SELECT(id) ON linex.users FROM linex_runtime;\n');
@@ -733,8 +739,8 @@ GRANT SELECT ON linex.review_user_ids TO linex_runtime;\n`,
     runtimePassword,
     `SELECT id FROM linex.review_user_ids WHERE id = '${globalUserId}';\n`,
   );
-  if (!exposedView.endsWith(globalUserId)) {
-    fail('unexpected view did not establish the runtime global-data precondition');
+  if (exposedView !== '') {
+    fail('forced user RLS did not contain an unexpected view grant');
   }
   await assertReadiness(managerPort, 503, 'unexpected runtime-readable view');
   psql(database, 'DROP VIEW linex.review_user_ids;\n');
@@ -794,8 +800,8 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
   const cases = inventory
     .split('\n')
     .filter((line) => line.includes('postgres_m2_') && line.includes(': test'));
-  if (cases.length !== 3)
-    fail(`expected exactly three PostgreSQL contract entry points, found ${cases.length}`);
+  if (cases.length !== 4)
+    fail(`expected exactly four PostgreSQL contract entry points, found ${cases.length}`);
 
   const testOutput = run(
     'cargo',
@@ -811,8 +817,8 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
     ],
     { env: testEnvironment, timeout: 300_000 },
   );
-  if (!testOutput.includes('3 passed'))
-    fail('PostgreSQL suite did not execute all three contract entry points');
+  if (!testOutput.includes('4 passed'))
+    fail('PostgreSQL suite did not execute all four contract entry points');
   assertNoCanary(testOutput, 'PostgreSQL test output');
 
   for (const generated of [

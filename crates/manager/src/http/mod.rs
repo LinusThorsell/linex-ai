@@ -8,6 +8,7 @@ pub mod error;
 pub mod health;
 pub mod organizations;
 pub mod project_roles;
+pub mod projects;
 pub mod request_context;
 
 use std::sync::Arc;
@@ -213,6 +214,10 @@ pub fn router_with_auth_and_security(
             )
             .layer(DefaultBodyLimit::max(4 * 1024));
         let project_role_router = Router::new()
+            .route(
+                "/projects/{project_id}",
+                get(projects::get_project).fallback(method_not_allowed),
+            )
             .route(
                 "/projects/{project_id}/roles",
                 get(project_roles::list_project_roles)

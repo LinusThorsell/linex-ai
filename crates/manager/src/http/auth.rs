@@ -405,7 +405,7 @@ async fn discover_and_resolve(
         )
         .await?;
     state
-        .identities
+        .identity_bootstrap
         .resolve_and_refresh(provider_identity)
         .await
 }
@@ -622,12 +622,15 @@ pub async fn me(
     Extension(browser): Extension<AuthenticatedBrowser>,
 ) -> Result<Response, ApiError> {
     let identity = state
-        .identities
-        .get(browser.0.user_id)
+        .authenticated_identities
+        .get_current(AuthenticatedUserContext::from_authenticated_session(
+            browser.0.user_id,
+            request_id,
+        ))
         .await
         .map_err(|failure| api_error(failure, request_id))?;
     let invitation_eligible = identity.verified_email_status == VerifiedEmailStatus::Available;
-    let organization_access = if let Some(tenancy) = &state.tenancy {
+    let organization_access = if let Some(tenancy) = &state.user_self_tenancy {
         let page = tenancy
             .list_current_organizations(
                 AuthenticatedUserContext::from_authenticated_session(identity.user_id, request_id),

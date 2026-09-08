@@ -44,6 +44,7 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "/api/v1/organizations/{organization_id}".to_owned(),
             "/api/v1/organizations/{organization_id}/members".to_owned(),
             "/api/v1/organizations/{organization_id}/members/{membership_id}".to_owned(),
+            "/api/v1/projects/{project_id}".to_owned(),
             "/api/v1/projects/{project_id}/roles".to_owned(),
             "/api/v1/projects/{project_id}/roles/{assignment_id}".to_owned(),
             "/health/live".to_owned(),
@@ -159,6 +160,20 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "platform_admin_allowlist_fingerprint",
             "platform_admin_count"
         ])
+    );
+    let viewer_project = &document["components"]["schemas"]["ViewerProjectResponse"];
+    assert_eq!(
+        viewer_project["required"],
+        serde_json::json!(["id", "created_at"])
+    );
+    assert_eq!(
+        viewer_project["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["created_at".to_owned(), "id".to_owned()])
     );
 
     let mut operation_ids = BTreeSet::new();
