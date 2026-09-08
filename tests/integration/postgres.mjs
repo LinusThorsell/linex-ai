@@ -670,8 +670,8 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   setLinexOwner(migrationRole);
   await assertReadiness(managerPort, 200, 'restored migration ownership');
 
-  // The complete RLS policy set is allowlisted. An extra permissive policy is
-  // demonstrated to expose both reads and writes through the real runtime role.
+  // Readiness compares complete canonical policy expressions, so weakening an
+  // existing allowlisted policy in place cannot retain a healthy schema.
   const policyReadId = '01991e31-6b31-7000-8000-000000000091';
   const policyWriteId = '01991e31-6b31-7000-8000-000000000092';
   const policyActorId = '01991e31-6b31-7000-8000-000000000090';
@@ -681,7 +681,65 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
 VALUES ('${policyActorId}', now(), 'active', 1, now());
 INSERT INTO linex.organizations(id, created_at, display_name, lifecycle_state, revision, updated_at, created_by_user_id, authorization_generation)
 VALUES ('${policyReadId}', now(), 'Policy read', 'active', 1, now(), '${policyActorId}', 1);
-CREATE POLICY review_backdoor ON linex.organizations AS PERMISSIVE FOR ALL TO linex_runtime USING (true) WITH CHECK (true);\n`,
+ALTER POLICY organizations_context_policy ON linex.organizations USING (true) WITH CHECK (true);\n`,
+  );
+  const alteredPolicyExposure = psqlAs(
+    database,
+    runtimeRole,
+    runtimePassword,
+    `SELECT id FROM linex.organizations WHERE id = '${policyReadId}';\n`,
+  );
+  if (!alteredPolicyExposure.includes(policyReadId)) {
+    fail('altered RLS expression did not establish the runtime read precondition');
+  }
+  await assertReadiness(managerPort, 503, 'altered allowlisted RLS policy expression');
+  psql(
+    database,
+    `ALTER POLICY organizations_context_policy ON linex.organizations
+USING (
+  linex.context_is_valid()
+  AND CASE pg_catalog.current_setting('linex.context_mode', true)
+    WHEN 'user_self' THEN
+      linex.context_user_is_active()
+      AND linex.current_user_is_member(id)
+    WHEN 'tenant' THEN
+      id = linex.context_organization_id()
+      AND lifecycle_state = 'active'
+      AND (
+        pg_catalog.current_setting('linex.system_actor', true) = 'manager'
+        OR (
+          linex.context_user_is_active()
+          AND linex.current_user_is_member(id)
+        )
+      )
+    WHEN 'platform_organization' THEN id = linex.context_organization_id()
+    WHEN 'platform_global' THEN true
+    ELSE false
+  END
+)
+WITH CHECK (
+  linex.context_is_valid()
+  AND CASE pg_catalog.current_setting('linex.context_mode', true)
+    WHEN 'tenant' THEN
+      id = linex.context_organization_id()
+      AND lifecycle_state = 'active'
+      AND (
+        pg_catalog.current_setting('linex.system_actor', true) = 'manager'
+        OR linex.current_user_is_member(id)
+      )
+    WHEN 'platform_organization' THEN id = linex.context_organization_id()
+    WHEN 'platform_global' THEN true
+    ELSE false
+  END
+);\n`,
+  );
+  await assertReadiness(managerPort, 200, 'restored canonical RLS policy expression');
+
+  // The complete RLS policy set is also allowlisted. An extra permissive policy
+  // is demonstrated to expose both reads and writes through the runtime role.
+  psql(
+    database,
+    'CREATE POLICY review_backdoor ON linex.organizations AS PERMISSIVE FOR ALL TO linex_runtime USING (true) WITH CHECK (true);\n',
   );
   const exposedOrganizations = psqlAs(
     database,

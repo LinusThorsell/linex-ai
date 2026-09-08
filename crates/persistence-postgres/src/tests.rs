@@ -4617,6 +4617,85 @@ async fn postgres_m2_5_contract() {
         members.push(member);
     }
 
+    // Seeing another member's identity projection must never authorize tenant
+    // code to mutate that member's global identity or lifecycle state.
+    let mut tenant_identity_write = begin_test_context(
+        persistence.test_pool(),
+        "tenant",
+        organization_a.to_string(),
+        viewer_identity.user_id.to_string(),
+        "",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "SELECT pg_catalog.set_config(\
+            'linex.eligible_email', 'rls-developer@example.invalid', true\
+        )",
+    )
+    .execute(&mut *tenant_identity_write)
+    .await
+    .unwrap();
+    let lifecycle_update = sqlx::query(
+        "UPDATE linex.users SET lifecycle_state = 'suspended', revision = revision + 1, \
+            updated_at = transaction_timestamp(), suspended_at = transaction_timestamp() \
+         WHERE id = $1",
+    )
+    .bind(developer_identity.user_id.as_uuid())
+    .execute(&mut *tenant_identity_write)
+    .await
+    .unwrap();
+    let identity_update =
+        sqlx::query("UPDATE linex.github_identities SET login = 'tenant-write' WHERE user_id = $1")
+            .bind(developer_identity.user_id.as_uuid())
+            .execute(&mut *tenant_identity_write)
+            .await
+            .unwrap();
+    let email_delete = sqlx::query(
+        "DELETE FROM linex.github_verified_emails \
+         WHERE user_id = $1 AND normalized_email = 'rls-developer@example.invalid'",
+    )
+    .bind(developer_identity.user_id.as_uuid())
+    .execute(&mut *tenant_identity_write)
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            lifecycle_update.rows_affected(),
+            identity_update.rows_affected(),
+            email_delete.rows_affected(),
+        ),
+        (0, 0, 0)
+    );
+    tenant_identity_write.commit().await.unwrap();
+    assert_context_cleared(&persistence).await;
+
+    let mut identity_verification =
+        begin_test_identity_context(persistence.test_pool(), "identity_refresh")
+            .await
+            .unwrap();
+    let unchanged_identity: (String, i64, String, i64) = sqlx::query_as(
+        "SELECT users.lifecycle_state, users.revision, identity.login, \
+            (SELECT count(*) FROM linex.github_verified_emails email \
+             WHERE email.user_id = users.id \
+               AND email.normalized_email = 'rls-developer@example.invalid') \
+         FROM linex.users users \
+         JOIN linex.github_identities identity ON identity.user_id = users.id \
+         WHERE users.id = $1",
+    )
+    .bind(developer_identity.user_id.as_uuid())
+    .fetch_one(&mut *identity_verification)
+    .await
+    .unwrap();
+    assert_eq!(
+        unchanged_identity,
+        ("active".to_owned(), 1, "rls-developer".to_owned(), 1)
+    );
+    identity_verification.commit().await.unwrap();
+    assert_context_cleared(&persistence).await;
+
     let project_a = ProjectId::generate();
     let project_a_second = ProjectId::generate();
     let project_b = ProjectId::generate();

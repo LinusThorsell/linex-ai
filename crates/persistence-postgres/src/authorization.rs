@@ -145,6 +145,21 @@ async fn begin_for_grant<C: linex_application::Capability>(
     }
 }
 
+async fn lock_user(
+    transaction: &mut Transaction<'_, Postgres>,
+    user_id: UserId,
+) -> Result<(), TenancyFailure> {
+    let exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
+        .bind(user_id.as_uuid())
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
+    if !exists {
+        return Err(TenancyFailure::NotFound);
+    }
+    Ok(())
+}
+
 fn project_scope<C: linex_application::Capability>(
     grant: AuthorizationGrant<C>,
 ) -> Result<(OrganizationId, ProjectId), TenancyFailure> {
@@ -678,13 +693,27 @@ impl PostgresPersistence {
                     replayed: true,
                 });
             }
+            let target_user_id = sqlx::query_scalar::<_, uuid::Uuid>(
+                "SELECT user_id FROM linex.organization_memberships \
+                 WHERE id = $1 AND organization_id = $2",
+            )
+            .bind(command.membership_id.as_uuid())
+            .bind(organization_id.as_uuid())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or(TenancyFailure::NotFound)?;
+            let target_user_id =
+                UserId::from_uuid(target_user_id).map_err(|_| TenancyFailure::Internal)?;
+            lock_user(&mut tx, target_user_id).await?;
             let target = sqlx::query(
                 "SELECT membership.user_id, membership.role, account.lifecycle_state, identity.login, identity.display_name \
                  FROM linex.organization_memberships membership \
                  JOIN linex.users account ON account.id = membership.user_id \
                  JOIN linex.github_identities identity ON identity.user_id = membership.user_id \
-                 WHERE membership.id = $1 AND membership.organization_id = $2 FOR UPDATE OF membership, account",
-            ).bind(command.membership_id.as_uuid()).bind(organization_id.as_uuid())
+                 WHERE membership.id = $1 AND membership.organization_id = $2 \
+                   AND membership.user_id = $3 FOR UPDATE OF membership",
+            ).bind(command.membership_id.as_uuid()).bind(organization_id.as_uuid()).bind(target_user_id.as_uuid())
                 .fetch_optional(&mut *tx).await.map_err(|_| unavailable())?.ok_or(TenancyFailure::NotFound)?;
             let target_role: String = target
                 .try_get("role")
@@ -780,8 +809,9 @@ impl PostgresPersistence {
             if before.role == role {
                 return Err(TenancyFailure::InvalidTransition);
             }
-            let target_active: bool = sqlx::query_scalar("SELECT account.lifecycle_state = 'active' AND membership.role = 'member' FROM linex.organization_memberships membership JOIN linex.users account ON account.id = membership.user_id WHERE membership.id = $1 AND membership.organization_id = $2 FOR UPDATE OF membership, account")
-                .bind(before.organization_membership_id.as_uuid()).bind(organization_id.as_uuid())
+            lock_user(&mut tx, before.user_id).await?;
+            let target_active: bool = sqlx::query_scalar("SELECT account.lifecycle_state = 'active' AND membership.role = 'member' FROM linex.organization_memberships membership JOIN linex.users account ON account.id = membership.user_id WHERE membership.id = $1 AND membership.organization_id = $2 AND membership.user_id = $3 FOR UPDATE OF membership")
+                .bind(before.organization_membership_id.as_uuid()).bind(organization_id.as_uuid()).bind(before.user_id.as_uuid())
                 .fetch_optional(&mut *tx).await.map_err(|_| unavailable())?.ok_or(TenancyFailure::NotFound)?;
             if !target_active {
                 return Err(TenancyFailure::NotFound);

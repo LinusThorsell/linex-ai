@@ -154,8 +154,16 @@ async fn require_active_user(
     transaction: &mut Transaction<'_, Postgres>,
     user_id: UserId,
 ) -> Result<(), PersistenceError> {
+    let exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
+        .bind(user_id.as_uuid())
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    if !exists {
+        return Err(PersistenceError::new(PersistenceErrorKind::InvalidSession));
+    }
     let active = sqlx::query_scalar::<_, bool>(
-        "SELECT lifecycle_state = 'active' FROM linex.users WHERE id = $1 FOR SHARE",
+        "SELECT lifecycle_state = 'active' FROM linex.users WHERE id = $1",
     )
     .bind(user_id.as_uuid())
     .fetch_optional(&mut **transaction)

@@ -224,7 +224,7 @@
       "defaultFeatures": false,
       "features": [],
       "kind": "normal",
-      "crates": ["linex-manager"]
+      "crates": ["linex-manager", "linex-persistence-postgres"]
     },
     "subtle": {
       "version": "2.6.1",

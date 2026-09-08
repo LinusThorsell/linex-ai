@@ -236,10 +236,10 @@ ALTER TABLE linex.sessions FORCE ROW LEVEL SECURITY;
 ALTER TABLE linex.oauth_rate_limit_buckets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE linex.oauth_rate_limit_buckets FORCE ROW LEVEL SECURITY;
 
-CREATE POLICY users_context_policy
+CREATE POLICY users_select_policy
 ON linex.users
 AS PERMISSIVE
-FOR ALL
+FOR SELECT
 TO linex_runtime
 USING (
     linex.context_can_access_user(id)
@@ -247,8 +247,32 @@ USING (
         WHEN 'user_self' THEN lifecycle_state = 'active'
         ELSE true
     END
+);
+
+CREATE POLICY users_identity_insert_policy
+ON linex.users
+AS PERMISSIVE
+FOR INSERT
+TO linex_runtime
+WITH CHECK (
+    linex.context_is_valid()
+    AND pg_catalog.current_setting('linex.context_mode', true) = 'identity_bootstrap'
+    AND linex.context_bootstrap_operation() = 'identity_refresh'
+);
+
+CREATE POLICY users_platform_update_policy
+ON linex.users
+AS PERMISSIVE
+FOR UPDATE
+TO linex_runtime
+USING (
+    linex.context_is_valid()
+    AND pg_catalog.current_setting('linex.context_mode', true) = 'platform_global'
 )
-WITH CHECK (linex.context_can_access_user(id));
+WITH CHECK (
+    linex.context_is_valid()
+    AND pg_catalog.current_setting('linex.context_mode', true) = 'platform_global'
+);
 
 CREATE POLICY users_owner_maintenance_policy
 ON linex.users
@@ -268,10 +292,10 @@ WITH CHECK (
     )
 );
 
-CREATE POLICY github_identities_context_policy
+CREATE POLICY github_identities_select_policy
 ON linex.github_identities
 AS PERMISSIVE
-FOR ALL
+FOR SELECT
 TO PUBLIC
 USING (
     linex.context_can_access_user(user_id)
@@ -279,8 +303,34 @@ USING (
         pg_catalog.current_setting('linex.context_mode', true) <> 'user_self'
         OR linex.context_user_is_active()
     )
+);
+
+CREATE POLICY github_identities_insert_policy
+ON linex.github_identities
+AS PERMISSIVE
+FOR INSERT
+TO PUBLIC
+WITH CHECK (
+    linex.context_is_valid()
+    AND pg_catalog.current_setting('linex.context_mode', true) = 'identity_bootstrap'
+    AND linex.context_bootstrap_operation() = 'identity_refresh'
+);
+
+CREATE POLICY github_identities_update_policy
+ON linex.github_identities
+AS PERMISSIVE
+FOR UPDATE
+TO PUBLIC
+USING (
+    linex.context_is_valid()
+    AND pg_catalog.current_setting('linex.context_mode', true) = 'identity_bootstrap'
+    AND linex.context_bootstrap_operation() = 'identity_refresh'
 )
-WITH CHECK (linex.context_can_access_user(user_id));
+WITH CHECK (
+    linex.context_is_valid()
+    AND pg_catalog.current_setting('linex.context_mode', true) = 'identity_bootstrap'
+    AND linex.context_bootstrap_operation() = 'identity_refresh'
+);
 
 CREATE POLICY github_identities_owner_maintenance_policy
 ON linex.github_identities
@@ -294,10 +344,10 @@ USING (
     )
 );
 
-CREATE POLICY github_verified_emails_context_policy
+CREATE POLICY github_verified_emails_select_policy
 ON linex.github_verified_emails
 AS PERMISSIVE
-FOR ALL
+FOR SELECT
 TO PUBLIC
 USING (
     linex.context_is_valid()
@@ -321,8 +371,25 @@ USING (
             AND pg_catalog.current_setting('linex.eligible_email', true) <> ''
         )
     )
-)
+);
+
+CREATE POLICY github_verified_emails_insert_policy
+ON linex.github_verified_emails
+AS PERMISSIVE
+FOR INSERT
+TO PUBLIC
 WITH CHECK (
+    linex.context_is_valid()
+    AND pg_catalog.current_setting('linex.context_mode', true) = 'identity_bootstrap'
+    AND linex.context_bootstrap_operation() = 'identity_refresh'
+);
+
+CREATE POLICY github_verified_emails_delete_policy
+ON linex.github_verified_emails
+AS PERMISSIVE
+FOR DELETE
+TO PUBLIC
+USING (
     linex.context_is_valid()
     AND pg_catalog.current_setting('linex.context_mode', true) = 'identity_bootstrap'
     AND linex.context_bootstrap_operation() = 'identity_refresh'
@@ -475,8 +542,7 @@ BEGIN
     JOIN linex.github_identities identity ON identity.user_id = account.id
     WHERE email.normalized_email = scoped_normalized_email
     ORDER BY account.id
-    LIMIT 2
-    FOR SHARE OF account;
+    LIMIT 2;
 END;
 $$;
 

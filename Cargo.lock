@@ -1015,6 +1015,7 @@ dependencies = [
  "linex-domain",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "sqlx",
  "thiserror",
  "time",

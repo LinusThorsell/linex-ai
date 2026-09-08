@@ -228,36 +228,69 @@ async fn eligible_user(
         .execute(&mut **transaction)
         .await
         .map_err(|_| unavailable())?;
-    let rows = sqlx::query(
-        "SELECT id, lifecycle_state, login, display_name \
-         FROM linex.eligible_user_by_verified_email($1)",
-    )
-    .bind(normalized_email)
-    .fetch_all(&mut **transaction)
+    let result = async {
+        let rows = sqlx::query(
+            "SELECT id, lifecycle_state, login, display_name \
+             FROM linex.eligible_user_by_verified_email($1)",
+        )
+        .bind(normalized_email)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
+        if rows.len() != 1 {
+            return Err(TenancyFailure::EligibleAccountNotFound);
+        }
+        let candidate = UserId::from_uuid(
+            rows[0]
+                .try_get("id")
+                .map_err(|_| TenancyFailure::Internal)?,
+        )
+        .map_err(|_| TenancyFailure::Internal)?;
+        let exists: bool = sqlx::query_scalar("SELECT linex.lock_session_user($1)")
+            .bind(candidate.as_uuid())
+            .fetch_one(&mut **transaction)
+            .await
+            .map_err(|_| unavailable())?;
+        if !exists {
+            return Err(TenancyFailure::EligibleAccountNotFound);
+        }
+
+        let rows = sqlx::query(
+            "SELECT id, lifecycle_state, login, display_name \
+             FROM linex.eligible_user_by_verified_email($1)",
+        )
+        .bind(normalized_email)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
+        if rows.len() != 1 {
+            return Err(TenancyFailure::EligibleAccountNotFound);
+        }
+        let row = &rows[0];
+        let user_id = UserId::from_uuid(row.try_get("id").map_err(|_| TenancyFailure::Internal)?)
+            .map_err(|_| TenancyFailure::Internal)?;
+        if user_id != candidate
+            || row
+                .try_get::<String, _>("lifecycle_state")
+                .map_err(|_| TenancyFailure::Internal)?
+                != "active"
+        {
+            return Err(TenancyFailure::EligibleAccountNotFound);
+        }
+        Ok((
+            user_id,
+            row.try_get("login").map_err(|_| TenancyFailure::Internal)?,
+            row.try_get("display_name")
+                .map_err(|_| TenancyFailure::Internal)?,
+        ))
+    }
     .await;
     let cleared = sqlx::query("SELECT pg_catalog.set_config('linex.eligible_email', '', true)")
         .execute(&mut **transaction)
         .await;
-    let rows = rows.map_err(|_| unavailable())?;
+    let result = result?;
     cleared.map_err(|_| unavailable())?;
-    if rows.len() != 1 {
-        return Err(TenancyFailure::EligibleAccountNotFound);
-    }
-    let row = &rows[0];
-    if row
-        .try_get::<String, _>("lifecycle_state")
-        .map_err(|_| TenancyFailure::Internal)?
-        != "active"
-    {
-        return Err(TenancyFailure::EligibleAccountNotFound);
-    }
-    Ok((
-        UserId::from_uuid(row.try_get("id").map_err(|_| TenancyFailure::Internal)?)
-            .map_err(|_| TenancyFailure::Internal)?,
-        row.try_get("login").map_err(|_| TenancyFailure::Internal)?,
-        row.try_get("display_name")
-            .map_err(|_| TenancyFailure::Internal)?,
-    ))
+    Ok(result)
 }
 
 async fn require_member(
