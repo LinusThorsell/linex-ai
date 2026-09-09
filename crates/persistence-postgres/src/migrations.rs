@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use sqlx::{
     Connection, SqlSafeStr,
-    migrate::{Migration, MigrationType, Migrator},
+    migrate::{Migrate, Migration, MigrationType, Migrator},
     postgres::PgConnection,
 };
 
@@ -32,6 +32,28 @@ const MIGRATION_7: &str =
     include_str!("../../../migrations/00000000000007_project_roles_authorization_kernel.sql");
 const MIGRATION_8: &str =
     include_str!("../../../migrations/00000000000008_tenant_rls_safe_projections.sql");
+
+// Independently pinned from Git commit 83647b5. These are deliberately not
+// derived from Git, the current migration files, or SQLx's embedded migrator.
+// Versions 1 and 2 did not change during M2R, so an old history is actionable
+// only after a later checksum proves that it is the abandoned baseline.
+const ABANDONED_MIGRATION_CHECKSUMS: [&str; 8] = [
+    "127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb",
+    "9d86200c98bae16e33737c87d1fbace0c10202b31ef9fdb9259cd482a69edef356b96e0f91b13dbd1b1f3937141ca924",
+    "77231ea9ae3160a549ca31b93b8696fa727522b1b0611ad23fc4e96cf42156e270c57e267a07a0d3285206f8e0193ca4",
+    "0914ead198accb5c7cf51cfd0aaf34e359bf81ce2a3a06673967ce7a3af45fad33f047b3a12842d69e8cddc3c17b32b9",
+    "19cbb9c6c017f62c8c9c44a02529eb7cbec46c014f0e6944564967968631c615904b9fae6bb070641975d628a108c18b",
+    "944a58ba4f35e91db61477bc1a9b98789156df061710bc274b7fd7528737b9028d010a3fc7a096558d4704f49e439ea7",
+    "b99c0515fb4242c2013d8cfeb43e613bb7ec234afe758bc8b2a86e88d858f996ca5e49f1b320084838b4f7262d3ffa46",
+    "7eb9a672d65ef6d239ffd69365e7c911e4dbaa36b7a23315e3b1adbcbd0584013f7e80a3fdc81d995f88b3d2361b3cc5",
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MigrationHistoryPreflight {
+    CurrentOrEmpty,
+    Abandoned,
+    Other,
+}
 
 pub(crate) fn embedded_migrator() -> Migrator {
     let mut migrator = Migrator::with_migrations(vec![
@@ -99,6 +121,112 @@ pub(crate) fn embedded_migrator() -> Migrator {
     migrator
 }
 
+fn classify_migration_history(
+    migrator: &Migrator,
+    rows: &[(i64, bool, String)],
+) -> MigrationHistoryPreflight {
+    if rows.is_empty() {
+        return MigrationHistoryPreflight::CurrentOrEmpty;
+    }
+    if rows.len() > ABANDONED_MIGRATION_CHECKSUMS.len()
+        || rows
+            .iter()
+            .enumerate()
+            .any(|(index, (version, success, _))| {
+                *version
+                    != i64::try_from(index + 1)
+                        .expect("migration history is bounded to eight entries")
+                    || !success
+            })
+    {
+        return MigrationHistoryPreflight::Other;
+    }
+
+    let current = migrator.iter().collect::<Vec<_>>();
+    let is_current = rows.iter().zip(&current).all(|(row, migration)| {
+        row.0 == migration.version && row.2 == checksum_hex(migration.checksum.as_ref())
+    });
+    if is_current {
+        return MigrationHistoryPreflight::CurrentOrEmpty;
+    }
+
+    let is_abandoned = rows
+        .iter()
+        .zip(ABANDONED_MIGRATION_CHECKSUMS)
+        .all(|((_, _, checksum), expected)| checksum == expected);
+    if is_abandoned {
+        MigrationHistoryPreflight::Abandoned
+    } else {
+        MigrationHistoryPreflight::Other
+    }
+}
+
+fn checksum_hex(checksum: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut encoded = String::with_capacity(checksum.len() * 2);
+    for byte in checksum {
+        write!(&mut encoded, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    encoded
+}
+
+async fn preflight_migration_history(
+    connection: &mut PgConnection,
+    migrator: &Migrator,
+) -> Result<MigrationHistoryPreflight, PersistenceError> {
+    let history_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (\
+            SELECT 1 FROM pg_catalog.pg_class class \
+            JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
+            WHERE namespace.nspname = 'linex' \
+              AND class.relname = '_sqlx_migrations' \
+              AND class.relkind IN ('r', 'p')\
+        )",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::MigrationFailed))?;
+    if !history_exists {
+        return Ok(MigrationHistoryPreflight::CurrentOrEmpty);
+    }
+
+    let rows = sqlx::query_as::<_, (i64, bool, String)>(
+        "SELECT version, success, pg_catalog.encode(checksum, 'hex') \
+         FROM linex._sqlx_migrations ORDER BY installed_on, version",
+    )
+    .fetch_all(connection)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::MigrationFailed))?;
+    Ok(classify_migration_history(migrator, &rows))
+}
+
+async fn run_locked_migrations(connection: &mut PgConnection) -> Result<(), PersistenceError> {
+    Migrate::lock(&mut *connection)
+        .await
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::MigrationFailed))?;
+
+    let mut migrator = embedded_migrator();
+    migrator.set_locking(false);
+    match preflight_migration_history(connection, &migrator).await? {
+        MigrationHistoryPreflight::Abandoned => {
+            let _ = Migrate::unlock(&mut *connection).await;
+            return Err(PersistenceError::new(
+                PersistenceErrorKind::AbandonedMigrationHistory,
+            ));
+        }
+        MigrationHistoryPreflight::CurrentOrEmpty | MigrationHistoryPreflight::Other => {}
+    }
+
+    migrator
+        .run_direct(None, &mut *connection, false)
+        .await
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::MigrationFailed))?;
+    Migrate::unlock(connection)
+        .await
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::MigrationFailed))
+}
+
 /// Explicit migration workflow requiring both offline and runtime identities.
 pub struct PostgresMigrator {
     migration: MigrationDatabaseOptions,
@@ -142,10 +270,7 @@ impl PostgresMigrator {
             return Err(PersistenceError::new(PersistenceErrorKind::InsecureRole));
         }
 
-        embedded_migrator()
-            .run(&mut migration_connection)
-            .await
-            .map_err(|_| PersistenceError::new(PersistenceErrorKind::MigrationFailed))?;
+        run_locked_migrations(&mut migration_connection).await?;
 
         compatibility::verify_owned_schema(
             &mut migration_connection,
@@ -155,5 +280,95 @@ impl PostgresMigrator {
         compatibility::verify_runtime_installation(&mut runtime_connection).await?;
         compatibility::verify_history(&mut runtime_connection).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    fn current_rows(through: usize) -> Vec<(i64, bool, String)> {
+        embedded_migrator()
+            .iter()
+            .take(through)
+            .map(|migration| {
+                (
+                    migration.version,
+                    true,
+                    checksum_hex(migration.checksum.as_ref()),
+                )
+            })
+            .collect()
+    }
+
+    fn abandoned_rows(through: usize) -> Vec<(i64, bool, String)> {
+        ABANDONED_MIGRATION_CHECKSUMS
+            .iter()
+            .take(through)
+            .enumerate()
+            .map(|(index, checksum)| {
+                (
+                    i64::try_from(index + 1).expect("test history is bounded to eight entries"),
+                    true,
+                    (*checksum).to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn preflight_accepts_empty_and_every_current_prefix() {
+        let migrator = embedded_migrator();
+        assert_eq!(
+            classify_migration_history(&migrator, &[]),
+            MigrationHistoryPreflight::CurrentOrEmpty
+        );
+        for through in 1..=8 {
+            assert_eq!(
+                classify_migration_history(&migrator, &current_rows(through)),
+                MigrationHistoryPreflight::CurrentOrEmpty
+            );
+        }
+    }
+
+    #[test]
+    fn preflight_classifies_only_divergent_exact_abandoned_prefixes() {
+        let migrator = embedded_migrator();
+        for through in 1..=2 {
+            assert_eq!(
+                classify_migration_history(&migrator, &abandoned_rows(through)),
+                MigrationHistoryPreflight::CurrentOrEmpty
+            );
+        }
+        for through in 3..=8 {
+            assert_eq!(
+                classify_migration_history(&migrator, &abandoned_rows(through)),
+                MigrationHistoryPreflight::Abandoned
+            );
+        }
+    }
+
+    #[test]
+    fn preflight_keeps_every_nonexact_history_generic() {
+        let migrator = embedded_migrator();
+        let mut gap = abandoned_rows(5);
+        gap.remove(2);
+        let mut reordered = abandoned_rows(5);
+        reordered.swap(2, 3);
+        let mut failed = abandoned_rows(5);
+        failed[3].1 = false;
+        let mut mixed = abandoned_rows(5);
+        mixed[4] = current_rows(5).remove(4);
+        let mut corrupt = abandoned_rows(5);
+        corrupt[3].2 = "00".repeat(48);
+        let mut newer = abandoned_rows(8);
+        newer.push((9, true, "00".repeat(48)));
+
+        for rows in [gap, reordered, failed, mixed, corrupt, newer] {
+            assert_eq!(
+                classify_migration_history(&migrator, &rows),
+                MigrationHistoryPreflight::Other
+            );
+        }
     }
 }

@@ -36,6 +36,13 @@ impl fmt::Display for StartupError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Configuration(error) => fmt::Display::fmt(error, formatter),
+            Self::Persistence(error)
+                if error.kind() == linex_persistence_postgres::PersistenceErrorKind::AbandonedMigrationHistory =>
+            {
+                formatter.write_str(
+                    "PostgreSQL operation failed: abandoned_migration_history. This database has the disposable pre-M2R migration history and cannot be upgraded in place. Do not edit linex._sqlx_migrations. If this is the fixed local linex-dev stack and its data is disposable, resolve the exact reset target and follow docs/development/local-stack.md before running the explicitly confirmed make reset-local workflow",
+                )
+            }
             Self::Persistence(error) => fmt::Display::fmt(error, formatter),
             Self::Telemetry(error) => fmt::Display::fmt(error, formatter),
             Self::Bind => formatter.write_str("HTTP listener could not bind"),

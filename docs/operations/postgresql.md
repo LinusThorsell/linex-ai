@@ -19,20 +19,27 @@ remains binding.
 ADR-0016 authorizes migrations 1–8 to be rewritten in place because Linex has
 not been deployed and every current database is disposable. During M2R, a
 checksum mismatch with a database created from the old files is expected and
-is not an upgrade case. No legacy-specific runtime classifier is needed because
-Linex has no deployed legacy database: ordinary SQLx checksum/readiness failure
-is the fail-closed signal. Do not edit `_sqlx_migrations`, preserve old
-checksums, or build a compatibility shim. Stop the local stack and use the
-explicitly confirmed, project-scoped `make reset-local` workflow, then recreate
-it from the rewritten migrations. This destroys the local Linex PostgreSQL and
-object data and cannot be recovered through Linex.
+is not an upgrade case. The migration command acquires SQLx's database advisory
+lock before inspecting history or applying a migration. It emits scoped reset
+guidance only for a contiguous successful prefix of independently pinned
+83647b5 checksums that diverges from the current baseline. Current/empty
+histories continue normally; corrupt, failed, mixed, gapped, reordered, and
+newer histories remain generic failures. Readiness never exposes this
+classification and retains its exact public 503 body. Do not edit
+`_sqlx_migrations`, preserve old checksums, or build a compatibility shim. For
+the exact abandoned case, stop the local stack and use the explicitly
+confirmed, project-scoped `make reset-local` workflow, then recreate it from
+the rewritten migrations. This destroys the local Linex PostgreSQL and object
+data and cannot be recovered through Linex.
 
-M2R.3 now enforces exact filenames and raw SHA-384 bytes for rewritten
+M2R.3 now enforces exact filenames, regular-file types, raw SHA-384 bytes, and
+the filename-to-version-to-embedded-Rust-source mapping for rewritten
 migrations 1–8 through `tooling/checks/migration-freeze.mjs` and `make lint`.
-Mutation, rename, removal, duplication/malformed aliasing, or version
-substitution fails with an instruction to add migration 9 or later. The final
-local reset/bootstrap is accepted, so the ordinary forward-only recovery rules
-in this document now apply without exception.
+Mutation, rename, removal, symlink/duplication/malformed aliasing, version
+substitution, or swapped/alternate/inline executable binding fails with an
+instruction to add migration 9 or later. The final local reset/bootstrap is
+accepted, so the ordinary forward-only recovery rules in this document now
+apply without exception.
 
 ## Ownership model
 

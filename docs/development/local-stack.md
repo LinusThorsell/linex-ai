@@ -1,11 +1,6 @@
 # Local Compose stack
 
-M1.5 provides the one-command development stack, M2.1 adds a behavioral GitHub OAuth identity flow, M2.2 adds the complete browser-session/logout/CSRF path, M2.3 adds organization administration, M2.4 adds the project-role schema and API, and M2.5 completes current-table forced RLS and the Viewer-safe project projection against the same database and browser boundary. From the repository root inside `nix-shell`, run:
-
-The active development trajectory is now the ADR-0016 Milestone 2R bridge.
-Treat the current M2.5 schema as a characterization baseline only: do not begin
-Milestone 3 work until the Rust-owned persistence migration and clean-database
-qualification are complete.
+M1.5 provides the one-command development stack, M2.1 adds a behavioral GitHub OAuth identity flow, M2.2 adds the complete browser-session/logout/CSRF path, M2.3 adds organization administration, M2.4 adds the project-role schema and API, and M2.5 completes current-table forced RLS and the Viewer-safe project projection against the same database and browser boundary. ADR-0016/M2R.3 completed the Rust-owned persistence migration, clean-database qualification, actionable abandoned-history rejection, and immutable migration freeze. Milestone 3 is unblocked under the implementation-plan package order and the permanent downstream database-boundary rules. From the repository root inside `nix-shell`, run:
 
 ```console
 make dev
@@ -125,16 +120,20 @@ make reset-local
 For non-interactive local automation, use `CONFIRM=reset-linex-dev make reset-local`. The command refuses project overrides, runs Compose `down --volumes` for exactly `linex-dev`, and removes exactly `.local/compose`; it never prunes Docker, removes images, uses a volume glob, or touches another Compose project. Do not use reset when the local PostgreSQL or object data must be preserved.
 
 The ADR-0016 rewrite makes every database created from pre-M2R migrations 1–8
-intentionally incompatible. Ordinary SQLx checksum/readiness failure is the
-safety fence; no legacy-specific runtime classifier or in-place path exists
-because Linex has not been deployed. Never repair `_sqlx_migrations`, copy old
+intentionally incompatible. Before applying anything, the migration command
+holds SQLx's database advisory lock and compares the installed history with an
+independently pinned set of 83647b5 checksums. Only an exact successful prefix
+that diverges from the current baseline emits the disposable pre-M2R reset
+guidance. Corrupt, failed, mixed, gapped, reordered, and newer histories keep a
+generic `migration_failed` result; readiness always keeps the same public 503
+`{"status":"not_ready"}` response. Never repair `_sqlx_migrations`, copy old
 checksums, or create an upgrade shim. Confirm that the target is the disposable
-`linex-dev` project before resetting. M2R.3 fixes the rewritten filenames and
-raw bytes with an enforced SHA-384 manifest; every later schema change is a new
-forward migration numbered 9 or later. The one-time explicitly confirmed
-`linex-dev` reset and clean schema-8 bootstrap passed on 2026-09-09; it is
-acceptance evidence for the unreleased rewrite, not a production upgrade
-strategy.
+`linex-dev` project before resetting. M2R.3 fixes the rewritten filenames, raw
+bytes, and exact executable Rust bindings with an enforced manifest; every
+later schema change is a new forward migration numbered 9 or later. The
+one-time explicitly confirmed `linex-dev` reset and clean schema-8 bootstrap
+passed on 2026-09-09; it is acceptance evidence for the unreleased rewrite,
+not a production upgrade strategy.
 
 ## Verification
 

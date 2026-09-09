@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   FROZEN_MIGRATIONS,
   checkRepositoryMigrations,
+  validateExecutableMigrator,
   validateFrozenMigrations,
 } from '../../tooling/checks/migration-freeze.mjs';
 
@@ -63,6 +65,39 @@ test('freeze rejects malformed aliases and duplicate manifest entries', () => {
   const duplicated = canonicalEntries();
   duplicated.push({ ...duplicated[2] });
   assert.throws(() => validateFrozenMigrations(duplicated), actionable);
+});
+
+test('repository freeze rejects a real filesystem symlink alias', (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'linex-migration-freeze-'));
+  context.after(() => rmSync(directory, { force: true, recursive: true }));
+  for (const name of Object.keys(FROZEN_MIGRATIONS)) {
+    copyFileSync(join(root, 'migrations', name), join(directory, name));
+  }
+  symlinkSync(
+    '00000000000003_github_oauth_identity.sql',
+    join(directory, '00000000000003_duplicate.sql'),
+  );
+  assert.throws(() => checkRepositoryMigrations({ directory }), actionable);
+});
+
+test('freeze binds each version to its exact embedded migration source', () => {
+  const source = readFileSync(join(root, 'crates/persistence-postgres/src/migrations.rs'), 'utf8');
+  assert.doesNotThrow(() => validateExecutableMigrator(source));
+
+  const swapped = source
+    .replace('MIGRATION_3.into_sql_str()', 'MIGRATION_SWAP.into_sql_str()')
+    .replace('MIGRATION_4.into_sql_str()', 'MIGRATION_3.into_sql_str()')
+    .replace('MIGRATION_SWAP.into_sql_str()', 'MIGRATION_4.into_sql_str()');
+  assert.throws(() => validateExecutableMigrator(swapped), actionable);
+
+  const alternate = source.replace(
+    '../../../migrations/00000000000003_github_oauth_identity.sql',
+    '../../../migrations/00000000000009_forward_only.sql',
+  );
+  assert.throws(() => validateExecutableMigrator(alternate), actionable);
+
+  const inline = source.replace('MIGRATION_3.into_sql_str()', '"SELECT 1;".into_sql_str()');
+  assert.throws(() => validateExecutableMigrator(inline), actionable);
 });
 
 test('freeze permits a new forward migration numbered 9 or later', () => {

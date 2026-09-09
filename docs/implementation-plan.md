@@ -722,15 +722,33 @@ The final rewritten baseline is frozen by exact filename plus raw SHA-384:
 
 `tooling/checks/migration-freeze.mjs` runs in `make lint`; unit regressions cover a one-byte
 mutation, rename, version substitution, removal, duplicate version/name entries (including a
-malformed filename alias), and permitted migration 9 addition. Its failure message directs
-authors to a new forward migration numbered 9 or later. No subsequent correction may rewrite
-versions 1–8.
+real filesystem symlink and malformed filename alias), swapped/alternate/inline executable Rust
+bindings, and permitted migration 9 addition. Its failure message directs authors to a new
+forward migration numbered 9 or later. No subsequent correction may rewrite versions 1–8 or
+change which bytes the binary executes for those versions.
 
-The product owner confirmed that no legacy Linex database is deployed and chose ordinary SQLx
-checksum/readiness failure plus the scoped disposable development reset over a special abandoned-
-history runtime classifier. There is no in-place upgrade or history-repair path and
-`_sqlx_migrations` must never be edited. This does not alter production compatibility because the
-ADR-0016 rewrite is explicitly pre-deployment; all post-acceptance changes are forward-only.
+The initial 2026-09-09 handoff recorded the product-owner confirmation that no legacy Linex
+database was deployed and chose ordinary SQLx checksum/readiness failure over a special
+abandoned-history classifier. Independent review correctly found that this did not satisfy the
+package's already-approved actionable-reset criterion: it made an exact disposable 83647b5
+history indistinguishable from corruption. The remediation does not add an upgrade or repair
+path. Instead, `PostgresMigrator` now acquires SQLx's database advisory lock, reads migration
+history before any application, and compares it with an independently pinned 83647b5 SHA-384
+manifest. Only a contiguous successful prefix that diverges from the current baseline receives
+the internal `abandoned_migration_history` classification and CLI guidance to the scoped reset
+documentation. Empty/current prefixes proceed. Gaps, reordered or failed rows, mixed/current-old
+checksums, corruption, and newer histories continue into SQLx's generic `migration_failed` path.
+Readiness retains the exact public 503 `{"status":"not_ready"}` response for every incompatible
+history, and `_sqlx_migrations` must never be edited by an operator.
+
+The four review findings remain recorded with explicit closure evidence:
+
+| Finding                                           | Requirement                                                                                   | Implementation change                                                                                                                    | Lowest-useful regression test                                                                                                                 | Verification target                                             | Result                                          |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------- |
+| Actionable abandoned-history handling was missing | M2R.3 completion criterion at line 425; ADR-0016 reset-only rewrite; generic public readiness | Lock-protected preflight with independently pinned 83647b5 checksums; scoped CLI reset guidance only for an exact divergent valid prefix | Rust classifier matrix plus PostgreSQL exact-prefix, post-lock observation, concurrent rejection, unchanged-history, CLI, and readiness cases | `make test-unit`, `make test-integration`, `make compose-smoke` | Pass: all three targets completed on 2026-09-09 |
+| Freeze did not bind the executable migrator       | AGENTS.md immutable baseline; PostgreSQL boundary checklist                                   | Freeze checker now validates each frozen filename, version, constant include, migration type, and executable source expression           | Repository fixtures swap sources, redirect an include, and inline SQL                                                                         | `make lint`, `make test-unit`, `make test-integration`          | Pass: all three targets completed on 2026-09-09 |
+| Symlink aliases were invisible                    | Documented duplicate/malformed-alias guarantee                                                | Migration-like non-regular directory entries now fail before hashing                                                                     | Real temporary-filesystem symlink alias fixture                                                                                               | `make lint`, `make test-unit`                                   | Pass: both targets completed on 2026-09-09      |
+| Active local-stack M2R gate text remained stale   | M2R.3 documentation handoff and truthful M3 gate status                                       | Active guide introduction updated; repository documentation checker excludes only explicit historical records                            | Positive repository scan plus stale-active and historical-record fixtures                                                                     | `make lint`, `make test-unit`                                   | Pass: both targets completed on 2026-09-09      |
 
 The final 2026-09-09 verification after the clean bootstrap passed the direct boundary and
 migration-freeze checkers, their repository regressions, `make fmt`, `make fmt-check`,
@@ -738,6 +756,14 @@ migration-freeze checkers, their repository regressions, `make fmt`, `make fmt-c
 `git diff --check`. `make generate-check` was not repeated because no OpenAPI or generated-client
 input changed; no Svelte file changed, so the Svelte autofixer and `make test-e2e` were not
 triggered.
+
+The 2026-09-09 review remediation reran the same required command set. The combined unit and
+integration targets exercised exact abandoned/current prefixes, gaps, reordered classifier
+input, failed rows, old/current mixtures, newer history, advisory-lock observation, concurrent
+migrators, unchanged history after rejection, scoped CLI advice, and the exact public readiness
+response. The freeze and handoff repository regressions ran through both `make lint` and
+`make test-unit`; Compose proved the clean migration/startup path. No OpenAPI/generated-client or
+Svelte input changed, so generation and browser/Svelte-only workflows were not triggered.
 
 Residual database-boundary risk remains deliberately narrow: the sole recursion-breaking definer
 helper and the trusted migration owner still require review, and PostgreSQL plan selection can
@@ -776,9 +802,11 @@ and 120 user-column attributes. `linex_runtime` owned no object and retained no 
 database/role creation, replication, or RLS-bypass attribute. `make stop` then stopped the clean
 stack while preserving its new volumes and generated credentials.
 
-M2R.3 and Milestone 2R are complete. Milestone 3 is unblocked and may proceed only in the package
-order and boundaries below. Migrations 1–8 are permanently frozen; every later SQL correction is
-a new forward migration numbered 9 or later.
+The original M2R.3 qualification evidence and the independent review finding both remain in this
+record. With every closure-table target and the full required command set passing again, M2R.3
+and Milestone 2R are complete and Milestone 3 is unblocked under the package order below.
+Migrations 1–8 remain permanently frozen; every later SQL correction is a new forward migration
+numbered 9 or later.
 
 ## Milestone 3 — Projects and connections
 

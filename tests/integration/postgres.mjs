@@ -20,6 +20,16 @@ const migrationPassword = `migration_${randomBytes(18).toString('hex')}`;
 const runtimePassword = `runtime_${randomBytes(18).toString('hex')}`;
 const attackerPassword = `attacker_${randomBytes(18).toString('hex')}`;
 const canaries = [adminPassword, migrationPassword, runtimePassword, attackerPassword];
+const abandoned83647b5Checksums = [
+  '127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb',
+  '9d86200c98bae16e33737c87d1fbace0c10202b31ef9fdb9259cd482a69edef356b96e0f91b13dbd1b1f3937141ca924',
+  '77231ea9ae3160a549ca31b93b8696fa727522b1b0611ad23fc4e96cf42156e270c57e267a07a0d3285206f8e0193ca4',
+  '0914ead198accb5c7cf51cfd0aaf34e359bf81ce2a3a06673967ce7a3af45fad33f047b3a12842d69e8cddc3c17b32b9',
+  '19cbb9c6c017f62c8c9c44a02529eb7cbec46c014f0e6944564967968631c615904b9fae6bb070641975d628a108c18b',
+  '944a58ba4f35e91db61477bc1a9b98789156df061710bc274b7fd7528737b9028d010a3fc7a096558d4704f49e439ea7',
+  'b99c0515fb4242c2013d8cfeb43e613bb7ec234afe758bc8b2a86e88d858f996ca5e49f1b320084838b4f7262d3ffa46',
+  '7eb9a672d65ef6d239ffd69365e7c911e4dbaa36b7a23315e3b1adbcbd0584013f7e80a3fdc81d995f88b3d2361b3cc5',
+];
 const temporary = mkdtempSync(join(tmpdir(), 'linex-m14-postgres-'));
 let containerCreated = false;
 let networkCreated = false;
@@ -511,6 +521,12 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   const migrationBadCaUrl = `postgresql://${migrationRole}:${migrationPassword}@localhost:${port}/${database}?${query(certificates.badRoot)}`;
   const runtimeBadHostUrl = `postgresql://${runtimeRole}:${runtimePassword}@127.0.0.1:${port}/${database}?${query(certificates.rootCertificate)}`;
   const migrationBadHostUrl = `postgresql://${migrationRole}:${migrationPassword}@127.0.0.1:${port}/${database}?${query(certificates.rootCertificate)}`;
+  const migrationCommandEnvironment = {
+    ...process.env,
+    LINEX_ENVIRONMENT: 'production',
+    LINEX_DATABASE_URL: runtimeUrl,
+    LINEX_DATABASE_MIGRATION_URL: migrationUrl,
+  };
 
   // A normal service process proves liveness while an empty database is not ready,
   // and must leave both the schema and migration history absent.
@@ -540,12 +556,7 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
 
   // Exercise the public Make target itself before the adapter's destructive test cases.
   const migrationOutput = run('make', ['--no-print-directory', 'migrate'], {
-    env: {
-      ...process.env,
-      LINEX_ENVIRONMENT: 'production',
-      LINEX_DATABASE_URL: runtimeUrl,
-      LINEX_DATABASE_MIGRATION_URL: migrationUrl,
-    },
+    env: migrationCommandEnvironment,
     timeout: 120_000,
   });
   assertNoCanary(migrationOutput, 'make migrate output');
@@ -558,10 +569,60 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
     fail('compatible database did not make the running Manager ready');
   }
 
-  const checksum = psql(
+  const currentHistory = psql(
     database,
-    "SELECT encode(checksum, 'hex') FROM linex._sqlx_migrations WHERE version = 1;\n",
+    "SELECT version || ':' || encode(checksum, 'hex') FROM linex._sqlx_migrations ORDER BY version;\n",
   );
+  const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
+  if (
+    currentHistoryRows.length !== 8 ||
+    currentHistoryRows.some(
+      ([version, checksum], index) =>
+        version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
+    )
+  ) {
+    fail('current migration history did not contain eight SHA-384 checksums');
+  }
+  const abandonedUpdates = abandoned83647b5Checksums
+    .map(
+      (checksum, index) =>
+        `UPDATE linex._sqlx_migrations SET checksum = decode('${checksum}', 'hex') WHERE version = ${index + 1};`,
+    )
+    .join('\n');
+  psql(database, `${abandonedUpdates}\n`);
+  const abandonedHistory = psql(
+    database,
+    "SELECT version || ':' || encode(checksum, 'hex') FROM linex._sqlx_migrations ORDER BY version;\n",
+  );
+  const abandonedOutput = runExpectFailure('make', ['--no-print-directory', 'migrate'], {
+    env: migrationCommandEnvironment,
+  });
+  for (const expected of [
+    'abandoned_migration_history',
+    'docs/development/local-stack.md',
+    'make reset-local',
+  ]) {
+    if (!abandonedOutput.includes(expected)) {
+      fail(`exact abandoned migration history did not emit ${expected}`);
+    }
+  }
+  await assertReadiness(managerPort, 503, 'exact abandoned migration history');
+  const rejectedHistory = psql(
+    database,
+    "SELECT version || ':' || encode(checksum, 'hex') FROM linex._sqlx_migrations ORDER BY version;\n",
+  );
+  if (rejectedHistory !== abandonedHistory) {
+    fail('abandoned-history rejection changed migration history');
+  }
+  const currentUpdates = currentHistoryRows
+    .map(
+      ([version, checksum]) =>
+        `UPDATE linex._sqlx_migrations SET checksum = decode('${checksum}', 'hex') WHERE version = ${version};`,
+    )
+    .join('\n');
+  psql(database, `${currentUpdates}\n`);
+
+  const checksum = currentHistoryRows[0][1];
   if (!/^[0-9a-f]{96}$/.test(checksum)) fail('migration checksum was not SHA-384');
   psql(
     database,
@@ -572,6 +633,17 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   assertNoCanary(corruptBody, 'readiness response');
   if (corruptReady.status !== 503 || corruptBody !== '{"status":"not_ready"}') {
     fail('incompatible schema did not return the exact public 503 response');
+  }
+  const corruptMigrationOutput = runExpectFailure('make', ['--no-print-directory', 'migrate'], {
+    env: migrationCommandEnvironment,
+  });
+  if (!corruptMigrationOutput.includes('migration_failed')) {
+    fail('corrupt migration history did not retain the generic migration failure');
+  }
+  for (const forbidden of ['abandoned_migration_history', 'make reset-local']) {
+    if (corruptMigrationOutput.includes(forbidden)) {
+      fail('corrupt migration history received abandoned-history reset advice');
+    }
   }
   for (const forbidden of [
     runtimeRole,
@@ -607,12 +679,7 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   const extraRole = `linex_migration_extra_${suffix}`;
   psql('postgres', `CREATE ROLE ${extraRole} NOLOGIN; GRANT ${extraRole} TO ${migrationRole};\n`);
   const rejectedMigrationOutput = runExpectFailure('make', ['--no-print-directory', 'migrate'], {
-    env: {
-      ...process.env,
-      LINEX_ENVIRONMENT: 'production',
-      LINEX_DATABASE_URL: runtimeUrl,
-      LINEX_DATABASE_MIGRATION_URL: migrationUrl,
-    },
+    env: migrationCommandEnvironment,
   });
   if (!rejectedMigrationOutput.includes('insecure_role')) {
     fail('unsafe migration role did not return its bounded failure category');

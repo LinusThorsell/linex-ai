@@ -100,11 +100,13 @@ Migrations 1–8 have a separate raw-byte SHA-384 freeze:
 node tooling/checks/migration-freeze.mjs
 ```
 
-That manifest fixes every filename and byte. Mutation, removal, rename, duplicate entries,
-malformed aliases occupying a frozen version, or version substitution fails with the instruction
-to add migration 9 or later; an actual version-9 file is accepted. This check also runs in
-`make lint` and has mutation/rename/duplication/substitution/removal/forward-addition regressions
-in `make test-unit`.
+That manifest fixes every filename, regular-file type, byte, and exact
+filename-to-version-to-embedded-Rust-source mapping. Mutation, removal, rename,
+symlink or duplicate entries, malformed aliases occupying a frozen version,
+version substitution, and swapped/alternate/inline executable bindings fail
+with the instruction to add migration 9 or later; an actual version-9 file is
+accepted. This check also runs in `make lint` and has filesystem and source
+binding regressions in `make test-unit`.
 
 ## Downstream Rust/SQL review checklist
 

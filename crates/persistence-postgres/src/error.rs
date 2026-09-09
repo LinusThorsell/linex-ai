@@ -16,6 +16,7 @@ pub enum PersistenceErrorKind {
     InsecurePrivileges,
     InsecureStructure,
     InsecureRls,
+    AbandonedMigrationHistory,
     MigrationFailed,
     SchemaIncompatible,
 }
@@ -33,6 +34,7 @@ impl PersistenceErrorKind {
             Self::InsecurePrivileges => "insecure_privileges",
             Self::InsecureStructure => "insecure_structure",
             Self::InsecureRls => "insecure_rls",
+            Self::AbandonedMigrationHistory => "abandoned_migration_history",
             Self::MigrationFailed => "migration_failed",
             Self::SchemaIncompatible => "schema_incompatible",
         }

@@ -25,7 +25,7 @@ use linex_domain::{
 };
 use sqlx::{
     Connection, Executor, PgConnection, SqlSafeStr,
-    migrate::{Migration, MigrationType, Migrator},
+    migrate::{Migrate, Migration, MigrationType, Migrator},
 };
 
 use crate::{
@@ -153,6 +153,47 @@ async fn migrate(runtime_url: &str, migration_url: &str) {
     .migrate()
     .await
     .expect("migration must succeed");
+}
+
+const ABANDONED_83647B5_CHECKSUMS: [&str; 8] = [
+    "127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb",
+    "9d86200c98bae16e33737c87d1fbace0c10202b31ef9fdb9259cd482a69edef356b96e0f91b13dbd1b1f3937141ca924",
+    "77231ea9ae3160a549ca31b93b8696fa727522b1b0611ad23fc4e96cf42156e270c57e267a07a0d3285206f8e0193ca4",
+    "0914ead198accb5c7cf51cfd0aaf34e359bf81ce2a3a06673967ce7a3af45fad33f047b3a12842d69e8cddc3c17b32b9",
+    "19cbb9c6c017f62c8c9c44a02529eb7cbec46c014f0e6944564967968631c615904b9fae6bb070641975d628a108c18b",
+    "944a58ba4f35e91db61477bc1a9b98789156df061710bc274b7fd7528737b9028d010a3fc7a096558d4704f49e439ea7",
+    "b99c0515fb4242c2013d8cfeb43e613bb7ec234afe758bc8b2a86e88d858f996ca5e49f1b320084838b4f7262d3ffa46",
+    "7eb9a672d65ef6d239ffd69365e7c911e4dbaa36b7a23315e3b1adbcbd0584013f7e80a3fdc81d995f88b3d2361b3cc5",
+];
+
+async fn install_abandoned_history_prefix(connection: &mut PgConnection, through: usize) {
+    sqlx::query("DELETE FROM linex._sqlx_migrations WHERE version > $1")
+        .bind(i64::try_from(through).expect("test prefix is bounded to eight migrations"))
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    for (index, checksum) in ABANDONED_83647B5_CHECKSUMS.iter().take(through).enumerate() {
+        let affected = sqlx::query(
+            "UPDATE linex._sqlx_migrations \
+             SET checksum = pg_catalog.decode($1, 'hex') WHERE version = $2",
+        )
+        .bind(checksum)
+        .bind(i64::try_from(index + 1).expect("test history is bounded to eight entries"))
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+        assert_eq!(affected.rows_affected(), 1);
+    }
+}
+
+async fn migration_history(connection: &mut PgConnection) -> Vec<(i64, bool, String)> {
+    sqlx::query_as(
+        "SELECT version, success, pg_catalog.encode(checksum, 'hex') \
+         FROM linex._sqlx_migrations ORDER BY version",
+    )
+    .fetch_all(connection)
+    .await
+    .unwrap()
 }
 
 fn provider_identity(
@@ -597,6 +638,123 @@ async fn postgres_m2_2_contract() {
                 .unwrap();
         assert_eq!(upgraded_versions, [1, 2, 3, 4, 5, 6, 7, 8]);
     }
+
+    // Every distinguishable valid prefix from the abandoned 83647b5 history
+    // receives the one scoped reset classification before SQLx can apply a
+    // migration. The two unchanged prefixes remain valid current prefixes.
+    for through in 3..=8 {
+        reset_schema(&migration_url).await;
+        migrate(&runtime_url, &migration_url).await;
+        let mut connection = migration_connection(&migration_url).await;
+        install_abandoned_history_prefix(&mut connection, through).await;
+        let before = migration_history(&mut connection).await;
+        drop(connection);
+
+        let error = PostgresMigrator::new(
+            migration_options(&migration_url),
+            runtime_options(&runtime_url),
+        )
+        .migrate()
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.kind(),
+            PersistenceErrorKind::AbandonedMigrationHistory
+        );
+
+        let mut connection = migration_connection(&migration_url).await;
+        assert_eq!(migration_history(&mut connection).await, before);
+    }
+
+    // The preflight waits on SQLx's database advisory lock and observes the
+    // history only after it owns that lock. This prevents two cooperating
+    // migrators from classifying or applying against different snapshots.
+    reset_schema(&migration_url).await;
+    migrate(&runtime_url, &migration_url).await;
+    let mut lock_holder = migration_connection(&migration_url).await;
+    install_abandoned_history_prefix(&mut lock_holder, 2).await;
+    Migrate::lock(&mut lock_holder).await.unwrap();
+    let locked_runtime_url = runtime_url.clone();
+    let locked_migration_url = migration_url.clone();
+    let waiting_migrator = tokio::spawn(async move {
+        PostgresMigrator::new(
+            migration_options(&locked_migration_url),
+            runtime_options(&locked_runtime_url),
+        )
+        .migrate()
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!waiting_migrator.is_finished());
+    sqlx::query(
+        "INSERT INTO linex._sqlx_migrations \
+         (version, description, success, checksum, execution_time) \
+         VALUES (3, 'github oauth identity', true, pg_catalog.decode($1, 'hex'), 0)",
+    )
+    .bind(ABANDONED_83647B5_CHECKSUMS[2])
+    .execute(&mut lock_holder)
+    .await
+    .unwrap();
+    Migrate::unlock(&mut lock_holder).await.unwrap();
+    let error = waiting_migrator.await.unwrap().unwrap_err();
+    assert_eq!(
+        error.kind(),
+        PersistenceErrorKind::AbandonedMigrationHistory
+    );
+    let locked_history = migration_history(&mut lock_holder).await;
+    assert_eq!(locked_history.len(), 3);
+
+    // Concurrent migrators serialize and independently reject the exact old
+    // history without changing it.
+    reset_schema(&migration_url).await;
+    migrate(&runtime_url, &migration_url).await;
+    let mut connection = migration_connection(&migration_url).await;
+    install_abandoned_history_prefix(&mut connection, 8).await;
+    let before = migration_history(&mut connection).await;
+    drop(connection);
+    let first = PostgresMigrator::new(
+        migration_options(&migration_url),
+        runtime_options(&runtime_url),
+    );
+    let second = PostgresMigrator::new(
+        migration_options(&migration_url),
+        runtime_options(&runtime_url),
+    );
+    let (first, second) = tokio::join!(first.migrate(), second.migrate());
+    assert_eq!(
+        first.unwrap_err().kind(),
+        PersistenceErrorKind::AbandonedMigrationHistory
+    );
+    assert_eq!(
+        second.unwrap_err().kind(),
+        PersistenceErrorKind::AbandonedMigrationHistory
+    );
+    let mut connection = migration_connection(&migration_url).await;
+    assert_eq!(migration_history(&mut connection).await, before);
+
+    // Reordering an otherwise exact abandoned history makes it nonexact and
+    // therefore generic. The preflight observes installation order rather
+    // than normalizing rows back into version order.
+    reset_schema(&migration_url).await;
+    migrate(&runtime_url, &migration_url).await;
+    let mut connection = migration_connection(&migration_url).await;
+    install_abandoned_history_prefix(&mut connection, 8).await;
+    sqlx::query(
+        "UPDATE linex._sqlx_migrations \
+         SET installed_on = clock_timestamp() + interval '1 day' WHERE version = 3",
+    )
+    .execute(&mut connection)
+    .await
+    .unwrap();
+    drop(connection);
+    let error = PostgresMigrator::new(
+        migration_options(&migration_url),
+        runtime_options(&runtime_url),
+    )
+    .migrate()
+    .await
+    .unwrap_err();
+    assert_eq!(error.kind(), PersistenceErrorKind::MigrationFailed);
 
     reset_schema(&migration_url).await;
     let mut migration = migration_connection(&migration_url).await;
@@ -2582,12 +2740,15 @@ async fn postgres_m2_2_contract() {
     assert_context_cleared(&persistence).await;
     persistence.close().await;
 
-    // Exact history failures all remain not-ready and are never repaired.
+    // Corrupt, failed, gapped, mixed, and newer histories retain the generic
+    // migration failure and public not-ready behavior. Reset advice is never
+    // attached to these nonexact histories.
     for mutation in [
         "DELETE FROM linex._sqlx_migrations WHERE version = 6",
         "UPDATE linex._sqlx_migrations SET success = false WHERE version = 6",
         "UPDATE linex._sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
         "DELETE FROM linex._sqlx_migrations WHERE version = 1",
+        "UPDATE linex._sqlx_migrations SET checksum = decode('77231ea9ae3160a549ca31b93b8696fa727522b1b0611ad23fc4e96cf42156e270c57e267a07a0d3285206f8e0193ca4', 'hex') WHERE version = 3",
         "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (9, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
     ] {
         reset_schema(&migration_url).await;
@@ -2600,6 +2761,17 @@ async fn postgres_m2_2_contract() {
             PersistenceErrorKind::MigrationFailed | PersistenceErrorKind::SchemaIncompatible
         ));
         drop(connection);
+        let migration_error = PostgresMigrator::new(
+            migration_options(&migration_url),
+            runtime_options(&runtime_url),
+        )
+        .migrate()
+        .await
+        .unwrap_err();
+        assert_eq!(
+            migration_error.kind(),
+            PersistenceErrorKind::MigrationFailed
+        );
         let not_ready = PostgresPersistence::connect_lazy(
             runtime_options(&runtime_url),
             RuntimePoolConfig::new(1).unwrap(),

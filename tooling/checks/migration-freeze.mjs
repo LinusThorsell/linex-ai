@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const migrationsDirectory = join(root, 'migrations');
+const executableMigratorPath = join(root, 'crates/persistence-postgres/src/migrations.rs');
 
 export const FROZEN_MIGRATIONS = Object.freeze({
   '00000000000001_identity_tenant_foundation.sql':
@@ -24,6 +25,22 @@ export const FROZEN_MIGRATIONS = Object.freeze({
   '00000000000008_tenant_rls_safe_projections.sql':
     '7b908264e2d2c2992e8e33f17af216506236dd566c67248a63ab54197a8ca70192266397d2eea1c78b5381743be225dc',
 });
+
+export const FROZEN_EXECUTABLE_BINDINGS = Object.freeze(
+  Object.fromEntries(
+    Object.keys(FROZEN_MIGRATIONS).map((name, index) => {
+      const version = index + 1;
+      return [
+        version,
+        Object.freeze({
+          constant: `MIGRATION_${version}`,
+          include: `../../../migrations/${name}`,
+          name,
+        }),
+      ];
+    }),
+  ),
+);
 
 function fail(detail) {
   throw new Error(
@@ -57,20 +74,82 @@ export function validateFrozenMigrations(entries) {
   }
 }
 
-export function checkRepositoryMigrations() {
-  const entries = readdirSync(migrationsDirectory, { withFileTypes: true })
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+export function validateExecutableMigrator(source) {
+  const functionStart = source.indexOf('pub(crate) fn embedded_migrator()');
+  const functionEnd = source.indexOf('\n}\n\n/// Explicit migration workflow', functionStart);
+  if (functionStart < 0 || functionEnd < 0) {
+    fail('the executable embedded_migrator definition is missing or has an unreviewed shape');
+  }
+  const executable = source.slice(functionStart, functionEnd + 2);
+  const rawCalls = executable.match(/\bMigration::new\s*\(/gu) ?? [];
+  const parsedCalls = [
+    ...executable.matchAll(
+      /Migration::new\(\s*(\d+)\s*,[\s\S]*?MigrationType::(\w+)\s*,\s*([^,\n]+?)\s*,\s*(true|false)\s*,?\s*\)/gu,
+    ),
+  ];
+  if (rawCalls.length !== parsedCalls.length) {
+    fail('an executable migration binding uses an unreviewed inline or alternate shape');
+  }
+
+  const bindings = new Map();
+  for (const match of parsedCalls) {
+    const version = Number.parseInt(match[1], 10);
+    if (bindings.has(version)) fail(`executable migrator binds version ${version} more than once`);
+    bindings.set(version, {
+      source: match[3].trim(),
+      type: match[2],
+    });
+  }
+
+  for (const [versionText, expected] of Object.entries(FROZEN_EXECUTABLE_BINDINGS)) {
+    const version = Number.parseInt(versionText, 10);
+    const declaration = new RegExp(
+      `const\\s+${escapeRegExp(expected.constant)}\\s*:\\s*&str\\s*=\\s*include_str!\\(\\s*"${escapeRegExp(expected.include)}"\\s*\\)\\s*;`,
+      'gu',
+    );
+    if ([...source.matchAll(declaration)].length !== 1) {
+      fail(
+        `frozen version ${version} must embed exactly ${expected.include} as ${expected.constant}`,
+      );
+    }
+    const binding = bindings.get(version);
+    if (binding?.type !== 'Simple' || binding.source !== `${expected.constant}.into_sql_str()`) {
+      fail(
+        `executable version ${version} must bind ${expected.constant} from ${expected.name} as a simple migration`,
+      );
+    }
+  }
+}
+
+export function checkRepositoryMigrations({
+  directory = migrationsDirectory,
+  migratorPath = executableMigratorPath,
+} = {}) {
+  const directoryEntries = readdirSync(directory, { withFileTypes: true });
+  for (const entry of directoryEntries) {
+    const migrationLike = entry.name.endsWith('.sql') || /^\d{14}/u.test(entry.name);
+    if (migrationLike && (!entry.isFile() || !lstatSync(join(directory, entry.name)).isFile())) {
+      fail(`migration-like entry ${entry.name} is not a regular file`);
+    }
+  }
+  const entries = directoryEntries
     .filter((entry) => entry.isFile() && entry.name.endsWith('.sql'))
     .map((entry) => ({
-      bytes: readFileSync(join(migrationsDirectory, entry.name)),
+      bytes: readFileSync(join(directory, entry.name)),
       name: entry.name,
     }));
   validateFrozenMigrations(entries);
+  validateExecutableMigrator(readFileSync(migratorPath, 'utf8'));
 }
 
 const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (invokedDirectly) {
   checkRepositoryMigrations();
   console.log(
-    `${relative(root, migrationsDirectory)}/ migrations 1-8 match the frozen SHA-384 manifest.`,
+    `${relative(root, migrationsDirectory)}/ migrations 1-8 and their executable Rust bindings match the frozen manifest.`,
   );
 }
