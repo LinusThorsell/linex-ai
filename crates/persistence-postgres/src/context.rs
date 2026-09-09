@@ -4,6 +4,8 @@ use linex_application::{
     AuthenticatedUserContext, OrganizationMemberContext, PlatformAdminContext, PlatformScope,
     TenantContext,
 };
+#[cfg(test)]
+use linex_domain::OrganizationId;
 use linex_domain::{Actor, SystemActor, UserState};
 use linex_domain::{CorrelationId, UserId};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -161,13 +163,126 @@ pub(crate) async fn lock_user_state(
     .fetch_optional(&mut **transaction)
     .await
     .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
-    state
+    let state = state
         .map(|state| match state.as_str() {
             "active" => Ok(UserState::Active),
             "suspended" => Ok(UserState::Suspended),
             _ => Err(PersistenceError::new(PersistenceErrorKind::Unavailable)),
         })
-        .transpose()
+        .transpose()?;
+    #[cfg(test)]
+    if state.is_some() {
+        pause_after_user_lock(user_id).await;
+    }
+    Ok(state)
+}
+
+#[cfg(test)]
+struct UserLockBarrier {
+    user_id: UserId,
+    entered: Arc<Barrier>,
+    release: Arc<Barrier>,
+}
+
+#[cfg(test)]
+fn user_lock_barrier() -> &'static Mutex<Option<UserLockBarrier>> {
+    static BARRIER: OnceLock<Mutex<Option<UserLockBarrier>>> = OnceLock::new();
+    BARRIER.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(test)]
+pub(crate) fn install_user_lock_barrier(user_id: UserId) -> (Arc<Barrier>, Arc<Barrier>) {
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let mut slot = user_lock_barrier()
+        .lock()
+        .expect("user-lock test barrier must remain usable");
+    assert!(
+        slot.is_none(),
+        "only one user-lock barrier may be installed"
+    );
+    *slot = Some(UserLockBarrier {
+        user_id,
+        entered: Arc::clone(&entered),
+        release: Arc::clone(&release),
+    });
+    (entered, release)
+}
+
+#[cfg(test)]
+async fn pause_after_user_lock(user_id: UserId) {
+    let barrier = {
+        let mut slot = user_lock_barrier()
+            .lock()
+            .expect("user-lock test barrier must remain usable");
+        if slot
+            .as_ref()
+            .is_some_and(|barrier| barrier.user_id == user_id)
+        {
+            slot.take()
+        } else {
+            None
+        }
+    };
+    if let Some(barrier) = barrier {
+        barrier.entered.wait().await;
+        barrier.release.wait().await;
+    }
+}
+
+#[cfg(test)]
+struct OrganizationLockBarrier {
+    organization_id: OrganizationId,
+    entered: Arc<Barrier>,
+    release: Arc<Barrier>,
+}
+
+#[cfg(test)]
+fn organization_lock_barrier() -> &'static Mutex<Option<OrganizationLockBarrier>> {
+    static BARRIER: OnceLock<Mutex<Option<OrganizationLockBarrier>>> = OnceLock::new();
+    BARRIER.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(test)]
+pub(crate) fn install_organization_lock_barrier(
+    organization_id: OrganizationId,
+) -> (Arc<Barrier>, Arc<Barrier>) {
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let mut slot = organization_lock_barrier()
+        .lock()
+        .expect("organization-lock test barrier must remain usable");
+    assert!(
+        slot.is_none(),
+        "only one organization-lock barrier may be installed"
+    );
+    *slot = Some(OrganizationLockBarrier {
+        organization_id,
+        entered: Arc::clone(&entered),
+        release: Arc::clone(&release),
+    });
+    (entered, release)
+}
+
+#[cfg(test)]
+pub(crate) async fn pause_after_organization_lock(organization_id: OrganizationId) {
+    let barrier = {
+        let mut slot = organization_lock_barrier()
+            .lock()
+            .expect("organization-lock test barrier must remain usable");
+        if slot
+            .as_ref()
+            .is_some_and(|barrier| barrier.organization_id == organization_id)
+        {
+            slot.take()
+        } else {
+            None
+        }
+    };
+    if let Some(barrier) = barrier {
+        barrier.entered.wait().await;
+        barrier.release.wait().await;
+    }
 }
 
 async fn require_active_user(

@@ -238,6 +238,62 @@ pub enum SessionRevocationReason {
     SchemaUpgrade,
 }
 
+/// Revocation state relevant to bounded session-retention cleanup.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionCleanupRevocation {
+    Active,
+    Rotation,
+    Other,
+}
+
+impl SessionCleanupRevocation {
+    /// Reduces a persisted revocation reason to the cleanup-policy distinction.
+    #[must_use]
+    pub const fn from_reason(reason: Option<SessionRevocationReason>) -> Self {
+        match reason {
+            None => Self::Active,
+            Some(SessionRevocationReason::Rotation) => Self::Rotation,
+            Some(
+                SessionRevocationReason::CurrentLogout
+                | SessionRevocationReason::UserWide
+                | SessionRevocationReason::SchemaUpgrade,
+            ) => Self::Other,
+        }
+    }
+}
+
+/// PostgreSQL-time facts consumed by the application-owned cleanup policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SessionCleanupFacts {
+    pub revocation: SessionCleanupRevocation,
+    pub inactivity_deadline_reached: bool,
+    pub absolute_deadline_reached: bool,
+}
+
+/// Typed result used by the adapter to retain or delete a locked row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionCleanupDecision {
+    Retain,
+    Delete,
+}
+
+/// Owns rotation-lineage retention and session cleanup eligibility.
+#[must_use]
+pub const fn decide_session_cleanup(facts: SessionCleanupFacts) -> SessionCleanupDecision {
+    let delete = match facts.revocation {
+        SessionCleanupRevocation::Active => {
+            facts.inactivity_deadline_reached || facts.absolute_deadline_reached
+        }
+        SessionCleanupRevocation::Rotation => facts.absolute_deadline_reached,
+        SessionCleanupRevocation::Other => true,
+    };
+    if delete {
+        SessionCleanupDecision::Delete
+    } else {
+        SessionCleanupDecision::Retain
+    }
+}
+
 impl SessionRevocationReason {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -299,7 +355,41 @@ pub struct AuthenticatedSession {
 
 #[cfg(test)]
 mod tests {
-    use super::{CsrfToken, ProtocolSecret, SessionVerifierHash};
+    use super::{
+        CsrfToken, ProtocolSecret, SessionCleanupDecision, SessionCleanupFacts,
+        SessionCleanupRevocation, SessionVerifierHash, decide_session_cleanup,
+    };
+
+    #[test]
+    fn session_cleanup_policy_covers_every_revocation_and_deadline_combination() {
+        use SessionCleanupDecision::{Delete, Retain};
+        use SessionCleanupRevocation::{Active, Other, Rotation};
+
+        for (revocation, inactivity, absolute, expected) in [
+            (Active, false, false, Retain),
+            (Active, false, true, Delete),
+            (Active, true, false, Delete),
+            (Active, true, true, Delete),
+            (Rotation, false, false, Retain),
+            (Rotation, false, true, Delete),
+            (Rotation, true, false, Retain),
+            (Rotation, true, true, Delete),
+            (Other, false, false, Delete),
+            (Other, false, true, Delete),
+            (Other, true, false, Delete),
+            (Other, true, true, Delete),
+        ] {
+            assert_eq!(
+                decide_session_cleanup(SessionCleanupFacts {
+                    revocation,
+                    inactivity_deadline_reached: inactivity,
+                    absolute_deadline_reached: absolute,
+                }),
+                expected,
+                "revocation={revocation:?}, inactivity={inactivity}, absolute={absolute}"
+            );
+        }
+    }
 
     #[test]
     fn protocol_secret_debug_is_always_redacted() {

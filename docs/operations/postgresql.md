@@ -94,7 +94,7 @@ The initial forward-only versions are:
 2. `rls_context_and_runtime_grants`: safe context functions, the organization policy, migration-history read access, and exact runtime grants.
 3. `github_oauth_identity`: numeric GitHub identities, verified-email snapshots, one-time authorization/completion records, minimum sessions, pre-authentication rate limits, constraints, indexes, and exact runtime grants. Session cleanup is adapter-issued DML, so this version defines no purge routine.
 4. `server_side_sessions`: invalidates unreleased schema-v3 sessions, pins inactivity policy and 32-byte CSRF state into new sessions, records bounded revocation/rotation lineage, and adds cleanup/user/replacement indexes. User serialization is an adapter-issued row lock, so this version defines no locking routine.
-5. `retain_session_rotation_lineage`: preserves the occupied migration version as a transactional no-op. Its rotation-lineage rule is enforced by the adapter cleanup predicate and final session DELETE policy.
+5. `retain_session_rotation_lineage`: preserves the occupied migration version as a transactional no-op. Its rotation-lineage rule is owned by typed Rust cleanup policy and independently constrained by the final session DELETE policy.
 6. `organization_membership_administration`: extends global users with active/suspended lifecycle, completes organization attributes, and adds memberships, append-only audit, scoped idempotency, exact contexts/RLS/grants, direct expiry-scoped cleanup authority, and the composite membership identity/role key.
 7. `project_roles_authorization_kernel`: adds the minimal project authorization root, Member-only project roles backed by a check and composite foreign key, organization authorization generations, project-attributed audit, and exact project/assignment RLS and grants. It defines no business routine or trigger.
 8. `tenant_rls_safe_projections`: forces RLS over all product tables, installs final context/access helpers and projections, adds session cleanup/user-serialization policies, and completes the exact 11-helper/30-policy catalog without an email-admission routine.
@@ -146,7 +146,7 @@ all linex.* authorization settings empty
 
 Adapter repository code begins a transaction and installs one complete typed context with transaction-local `set_config(..., true)` before protected SQL. Valid schema-8 modes are `identity_bootstrap`, `user_self`, `tenant`, `platform_organization`, and `platform_global`. Identity bootstrap additionally requires exactly one closed operation (`oauth_protocol`, `identity_refresh`, `session_protocol`, or `rate_limit`) and forbids every tenant/admin setting. A user-self transaction can discover only that active user's own membership rows and corresponding organizations. The application first performs this narrow lookup and constructs an `OrganizationMemberContext` or `OrganizationOwnerContext` only after authoritative membership/role/organization-state authorization; only then can the adapter install tenant context. Platform authority is independently reconstructed from the authenticated user's current numeric GitHub identity and startup allowlist before either explicit platform scope is installed. Exact-email admission temporarily installs only the already-normalized complete email for the one bounded lookup and clears it before later statements. Missing, malformed, mixed, wrong-tenant, or stale settings reveal no protected rows and reject writes. Context returns to the empty session baseline on commit, rollback, statement failure, cancellation, and pooled reuse.
 
-RLS is defense in depth. Application RBAC and audited creation of `TenantContext`/`PlatformAdminContext` remain mandatory. OAuth/identity/session/rate-limit tables are global in ownership semantics because login precedes organization selection and a user can later belong to multiple organizations, but schema 8 forces RLS on them and admits only their closed bootstrap or explicit global-administration operation. Runtime has direct `DELETE` on `linex.sessions`, but a restrictive policy admits a row only in valid `session_protocol` or `oauth_protocol` identity context and only when the exact lineage-aware PostgreSQL-time expiry predicate is true. `CleanupBatchSize` validates 1–1000 and the adapter repeats that bound in a deterministic `FOR UPDATE SKIP LOCKED` CTE/DELETE. It removes absolutely expired rows and non-rotation inactive or revoked rows, but retains rotation ancestors until their shared absolute deadline so delayed logout can still follow replacement lineage.
+RLS is defense in depth. Application RBAC and audited creation of `TenantContext`/`PlatformAdminContext` remain mandatory. OAuth/identity/session/rate-limit tables are global in ownership semantics because login precedes organization selection and a user can later belong to multiple organizations, but schema 8 forces RLS on them and admits only their closed bootstrap or explicit global-administration operation. Runtime has direct `DELETE` on `linex.sessions`, but a restrictive policy admits a row only in valid `session_protocol` or `oauth_protocol` identity context and only when the exact lineage-aware PostgreSQL-time expiry predicate is true. `CleanupBatchSize` validates 1–1000. The adapter locks a deterministic, bounded mechanical candidate set with PostgreSQL time and `FOR UPDATE SKIP LOCKED`, decodes deadline/revocation facts, asks typed application policy which rows are eligible, and deletes only those IDs. Application policy removes absolutely expired rows and non-rotation inactive or revoked rows, but retains rotation ancestors until their shared absolute deadline so delayed logout can still follow replacement lineage. A database truth-table test proves that the restrictive DELETE policy accepts exactly the application-approved cases.
 
 User serialization is direct `SELECT lifecycle_state FROM linex.users WHERE id = $1 FOR UPDATE`
 inside the existing adapter transaction. The final permissive UPDATE policy exposes only a user
@@ -182,15 +182,15 @@ SQL; logical replay eligibility is always capped at 24 hours.
 Organizations, memberships, audit events, and both idempotency tables use
 forced RLS. Organizations and memberships admit only the exact installed
 user-self/tenant/platform scope. Ordinary tenant organization access additionally
-requires active organization state. The membership policy is deliberately
-non-recursive; the fixed-search-path membership predicate is security-definer
-only so forced RLS can safely establish organization visibility, while PUBLIC
-still has no table or function execution grant. Audit has an insert-only policy
-whose actor and effective scope must equal context. Idempotency is restricted
-to the exact actor/operation platform or organization scope. At schema 6,
-global users, GitHub identities, verified-email snapshots, OAuth state, rate
-limits, and sessions still relied on exact grants and narrow adapter methods.
-Schema 8 supersedes that transitional posture.
+requires active organization state. The fixed-search-path
+`current_user_is_member(uuid)` membership predicate is `SECURITY INVOKER` in
+schema 6 and remains so in schema 8; it does not bypass the caller's RLS view.
+PUBLIC still has no table or function execution grant. Audit has an insert-only
+policy whose actor and effective scope must equal context. Idempotency is
+restricted to the exact actor/operation platform or organization scope. At
+schema 6, global users, GitHub identities, verified-email snapshots, OAuth
+state, rate limits, and sessions still relied on exact grants and narrow adapter
+methods. Schema 8 supersedes that transitional posture.
 
 ### Schema 8 complete product-table RLS
 
@@ -218,11 +218,12 @@ organization under the existing audited application path.
 Verified-email admission is not a directory. The adapter takes an advisory lock
 for the already normalized complete email, installs only that value in
 transaction-local RLS context, and performs a parameterized exact join limited
-to two accounts. It locks the sole candidate user, repeats the exact query, and
-lets typed application policy accept only one unchanged active result. Missing,
-ambiguous, refreshed, or suspended candidates return the same nondisclosing
-failure; no prefix/partial query or directory method exists. Readiness verifies
-the exact set of tables, columns, views, policies, policy commands/roles/
+to two accounts. Typed application policy rejects zero or two candidates before
+any candidate user lock. The adapter locks the sole candidate, repeats the exact
+query, and lets typed application policy accept only one unchanged active
+result. Missing, ambiguous, refreshed, or suspended candidates return the same
+nondisclosing failure; no prefix/partial query or directory method exists.
+Readiness verifies the exact set of tables, columns, views, policies, policy commands/roles/
 expressions, owners, relation/column ACLs, canonical function definitions/ACLs,
 indexes, constraints, triggers, and all forced-RLS bits.
 
@@ -232,6 +233,27 @@ path, accepts no caller identifier, and returns one boolean for the exact
 transaction-context user. Runtime-only execute and a runtime-targeted `users`
 context policy let membership RLS reject a suspended/stale tenant actor without
 creating recursive user/membership policy evaluation.
+
+The canonical helper manifest fixes these final security modes; the repository
+documentation contract compares every named row to the ADR-0016 policy:
+
+<!-- postgres-helper-security-modes:start -->
+
+| Helper identity                                             | Security mode      |
+| ----------------------------------------------------------- | ------------------ |
+| `linex.try_uuid_v7(text)/function`                          | `SECURITY INVOKER` |
+| `linex.context_organization_id()/function`                  | `SECURITY INVOKER` |
+| `linex.context_is_valid()/function`                         | `SECURITY INVOKER` |
+| `linex.can_access_organization(uuid)/function`              | `SECURITY INVOKER` |
+| `linex.context_user_id()/function`                          | `SECURITY INVOKER` |
+| `linex.current_user_is_member(uuid)/function`               | `SECURITY INVOKER` |
+| `linex.context_bootstrap_operation()/function`              | `SECURITY INVOKER` |
+| `linex.current_user_is_owner(uuid)/function`                | `SECURITY INVOKER` |
+| `linex.current_user_has_project_access(uuid,uuid)/function` | `SECURITY INVOKER` |
+| `linex.context_user_is_active()/function`                   | `SECURITY DEFINER` |
+| `linex.context_can_access_user(uuid)/function`              | `SECURITY INVOKER` |
+
+<!-- postgres-helper-security-modes:end -->
 
 ### Transaction ordering and invariants
 

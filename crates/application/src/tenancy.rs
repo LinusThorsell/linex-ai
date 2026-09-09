@@ -83,6 +83,32 @@ pub struct EligibleUserFacts {
     pub state: UserState,
 }
 
+/// Proof that the preliminary exact-email snapshot has one candidate to lock.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EmailAdmissionCandidate(UserId);
+
+impl EmailAdmissionCandidate {
+    #[must_use]
+    pub const fn user_id(self) -> UserId {
+        self.0
+    }
+}
+
+/// Rejects missing or ambiguous exact-email snapshots before any user row lock.
+///
+/// # Errors
+///
+/// Returns [`TenancyFailure::EligibleAccountNotFound`] unless there is exactly
+/// one preliminary candidate.
+pub fn decide_email_admission_cardinality(
+    initial: &[EligibleUserFacts],
+) -> Result<EmailAdmissionCandidate, TenancyFailure> {
+    let [candidate] = initial else {
+        return Err(TenancyFailure::EligibleAccountNotFound);
+    };
+    Ok(EmailAdmissionCandidate(candidate.id))
+}
+
 /// Admit exactly one stable, active account without revealing why other
 /// candidates were rejected.
 ///
@@ -136,32 +162,64 @@ pub struct MembershipMutationDecision {
     pub revoke_project_assignments: bool,
 }
 
-/// Decide a membership role change/removal while the caller holds the
-/// organization and target membership locks and has counted Owners there.
+/// First-stage membership policy result. Only Owner demotion/removal asks the
+/// adapter for an authoritative organization Owner count.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MembershipMutationPlan {
+    Apply(MembershipMutationDecision),
+    RequireOwnerCount(OwnerCountRequired),
+}
+
+/// Unforgeable evidence that application policy needs an Owner count.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OwnerCountRequired {
+    revoke_project_assignments: bool,
+}
+
+/// Decides whether a membership mutation can proceed immediately or needs an
+/// authoritative Owner count from persistence.
 ///
 /// # Errors
 ///
-/// Returns [`TenancyFailure::InvalidTransition`] when the role is unchanged or
-/// [`TenancyFailure::FinalOwnerRequired`] when the mutation would remove the
-/// organization's sole Owner.
-pub fn decide_membership_mutation(
+/// Returns [`TenancyFailure::InvalidTransition`] when the role is unchanged.
+pub fn plan_membership_mutation(
     current_role: OrganizationRole,
     next_role: Option<OrganizationRole>,
-    owner_count: u64,
-) -> Result<MembershipMutationDecision, TenancyFailure> {
+) -> Result<MembershipMutationPlan, TenancyFailure> {
     if next_role == Some(current_role) {
         return Err(TenancyFailure::InvalidTransition);
     }
-    if current_role == OrganizationRole::Owner
-        && next_role != Some(OrganizationRole::Owner)
-        && owner_count <= 1
-    {
-        return Err(TenancyFailure::FinalOwnerRequired);
-    }
-    Ok(MembershipMutationDecision {
+    let decision = MembershipMutationDecision {
         revoke_project_assignments: next_role.is_none()
             || (current_role == OrganizationRole::Member
                 && next_role == Some(OrganizationRole::Owner)),
+    };
+    if current_role == OrganizationRole::Owner {
+        Ok(MembershipMutationPlan::RequireOwnerCount(
+            OwnerCountRequired {
+                revoke_project_assignments: decision.revoke_project_assignments,
+            },
+        ))
+    } else {
+        Ok(MembershipMutationPlan::Apply(decision))
+    }
+}
+
+/// Resolves the second stage after persistence supplies the requested count.
+///
+/// # Errors
+///
+/// Returns [`TenancyFailure::FinalOwnerRequired`] when the mutation would
+/// remove the organization's sole Owner.
+pub fn decide_membership_mutation(
+    requirement: OwnerCountRequired,
+    owner_count: u64,
+) -> Result<MembershipMutationDecision, TenancyFailure> {
+    if owner_count <= 1 {
+        return Err(TenancyFailure::FinalOwnerRequired);
+    }
+    Ok(MembershipMutationDecision {
+        revoke_project_assignments: requirement.revoke_project_assignments,
     })
 }
 
@@ -337,6 +395,23 @@ mod tests {
         let other = UserId::generate();
         let active = eligible(user, UserState::Active);
         assert_eq!(
+            decide_email_admission_cardinality(core::slice::from_ref(&active))
+                .expect("one candidate")
+                .user_id(),
+            user
+        );
+        assert_eq!(
+            decide_email_admission_cardinality(&[]),
+            Err(TenancyFailure::EligibleAccountNotFound)
+        );
+        assert_eq!(
+            decide_email_admission_cardinality(&[
+                active.clone(),
+                eligible(other, UserState::Active),
+            ]),
+            Err(TenancyFailure::EligibleAccountNotFound)
+        );
+        assert_eq!(
             decide_email_admission(
                 core::slice::from_ref(&active),
                 Some(UserState::Active),
@@ -383,22 +458,69 @@ mod tests {
     }
 
     #[test]
-    fn membership_policy_preserves_final_owner_and_assignment_cleanup() {
-        assert_eq!(
-            decide_membership_mutation(OrganizationRole::Owner, None, 1),
-            Err(TenancyFailure::FinalOwnerRequired)
-        );
-        assert_eq!(
-            decide_membership_mutation(OrganizationRole::Member, Some(OrganizationRole::Owner), 1,),
-            Ok(MembershipMutationDecision {
-                revoke_project_assignments: true,
-            })
-        );
-        assert_eq!(
-            decide_membership_mutation(OrganizationRole::Owner, Some(OrganizationRole::Member), 2,),
-            Ok(MembershipMutationDecision {
+    fn membership_policy_exhaustively_requests_owner_count_only_when_needed() {
+        let immediate = |revoke_project_assignments| {
+            Ok(MembershipMutationPlan::Apply(MembershipMutationDecision {
+                revoke_project_assignments,
+            }))
+        };
+        for (current, next, expected) in [
+            (OrganizationRole::Member, None, immediate(true)),
+            (
+                OrganizationRole::Member,
+                Some(OrganizationRole::Owner),
+                immediate(true),
+            ),
+            (
+                OrganizationRole::Member,
+                Some(OrganizationRole::Member),
+                Err(TenancyFailure::InvalidTransition),
+            ),
+            (
+                OrganizationRole::Owner,
+                None,
+                Ok(MembershipMutationPlan::RequireOwnerCount(
+                    OwnerCountRequired {
+                        revoke_project_assignments: true,
+                    },
+                )),
+            ),
+            (
+                OrganizationRole::Owner,
+                Some(OrganizationRole::Member),
+                Ok(MembershipMutationPlan::RequireOwnerCount(
+                    OwnerCountRequired {
+                        revoke_project_assignments: false,
+                    },
+                )),
+            ),
+            (
+                OrganizationRole::Owner,
+                Some(OrganizationRole::Owner),
+                Err(TenancyFailure::InvalidTransition),
+            ),
+        ] {
+            assert_eq!(plan_membership_mutation(current, next), expected);
+        }
+
+        for requirement in [
+            OwnerCountRequired {
                 revoke_project_assignments: false,
-            })
-        );
+            },
+            OwnerCountRequired {
+                revoke_project_assignments: true,
+            },
+        ] {
+            assert_eq!(
+                decide_membership_mutation(requirement, 1),
+                Err(TenancyFailure::FinalOwnerRequired)
+            );
+            assert_eq!(
+                decide_membership_mutation(requirement, 2),
+                Ok(MembershipMutationDecision {
+                    revoke_project_assignments: requirement.revoke_project_assignments,
+                })
+            );
+        }
     }
 }

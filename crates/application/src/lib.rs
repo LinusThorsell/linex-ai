@@ -21,8 +21,9 @@ pub use identity::{
     AuthFailure, AuthenticatedIdentity, AuthenticatedSession, CsrfToken,
     NormalizedProviderIdentity, OAuthAttemptClaim, OAuthAttemptCreate, OAuthCompletion,
     OAuthCompletionOutcome, OAuthFailureFinalization, OAuthLoginFinalization, ProtocolSecret,
-    RetryAfterSeconds, SessionFailure, SessionIssue, SessionRecord, SessionRevocationReason,
-    SessionRotation, SessionVerifierHash,
+    RetryAfterSeconds, SessionCleanupDecision, SessionCleanupFacts, SessionCleanupRevocation,
+    SessionFailure, SessionIssue, SessionRecord, SessionRevocationReason, SessionRotation,
+    SessionVerifierHash, decide_session_cleanup,
 };
 pub use ports::{
     AuthenticatedIdentityRepository, BoxFuture, Clock, CurrentSessionInvalidator,
@@ -38,11 +39,13 @@ pub use projections::{DeveloperProjectProjection, ViewerProjectProjection};
 pub use resource_access::*;
 pub use tenancy::{
     AddMembershipCommand, AddProjectRoleCommand, AdminAccessReason, CleanupBatchSize,
-    CreateOrganizationCommand, CurrentOrganizationRecord, EligibleUserFacts, IdempotencyInput,
-    IdempotencyOperation, InvalidCleanupBatchSize, MembershipCreation, MembershipMutationDecision,
-    MembershipPagePosition, MembershipRecord, OrganizationCreation, OrganizationPagePosition,
-    OrganizationRecord, Page, ProjectRoleAssignmentRecord, ProjectRoleCreation,
+    CreateOrganizationCommand, CurrentOrganizationRecord, EligibleUserFacts,
+    EmailAdmissionCandidate, IdempotencyInput, IdempotencyOperation, InvalidCleanupBatchSize,
+    MembershipCreation, MembershipMutationDecision, MembershipMutationPlan, MembershipPagePosition,
+    MembershipRecord, OrganizationCreation, OrganizationPagePosition, OrganizationRecord,
+    OwnerCountRequired, Page, ProjectRoleAssignmentRecord, ProjectRoleCreation,
     ProjectRolePagePosition, TenancyFailure, UserRecord, decide_email_admission,
-    decide_membership_mutation, decide_project_role_assignment_target,
+    decide_email_admission_cardinality, decide_membership_mutation,
+    decide_project_role_assignment_target, plan_membership_mutation,
 };
 pub use tenant_job::{TenantJob, TenantJobScope};

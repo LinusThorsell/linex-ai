@@ -3,12 +3,13 @@
 use linex_application::{
     AddMembershipCommand, AuthenticatedUserContext, BoxFuture, CleanupBatchSize,
     CreateOrganizationCommand, CurrentOrganizationRecord, EligibleUserFacts, IdempotencyOperation,
-    MembershipAuthorization, MembershipCreation, MembershipPagePosition, MembershipRecord,
-    OrganizationCreation, OrganizationMemberContext, OrganizationOwnerContext,
+    MembershipAuthorization, MembershipCreation, MembershipMutationPlan, MembershipPagePosition,
+    MembershipRecord, OrganizationCreation, OrganizationMemberContext, OrganizationOwnerContext,
     OrganizationPagePosition, OrganizationRecord, Page, PlatformAdminContext,
     PlatformGlobalAdministrationRepository, PlatformOrganizationAdministrationRepository,
     PlatformScope, TenancyFailure, TenantOrganizationRepository, UserRecord,
-    UserSelfTenancyRepository, decide_email_admission, decide_membership_mutation,
+    UserSelfTenancyRepository, decide_email_admission, decide_email_admission_cardinality,
+    decide_membership_mutation, plan_membership_mutation,
 };
 use linex_domain::{
     AdministrativeReason, AuditEventId, MembershipId, OrganizationId, OrganizationName,
@@ -229,7 +230,7 @@ pub(crate) async fn delete_expired_organization_idempotency(
     Ok(())
 }
 
-async fn purge_expired_platform_idempotency(
+pub(crate) async fn purge_expired_platform_idempotency(
     transaction: &mut Transaction<'_, Postgres>,
     batch_size: CleanupBatchSize,
 ) -> Result<u64, TenancyFailure> {
@@ -316,10 +317,7 @@ async fn eligible_user(
         .map_err(|_| unavailable())?;
     let result = async {
         let initial = eligible_user_rows(transaction, normalized_email).await?;
-        let candidate = initial
-            .first()
-            .ok_or(TenancyFailure::EligibleAccountNotFound)?
-            .id;
+        let candidate = decide_email_admission_cardinality(&initial)?.user_id();
         let locked_state = lock_user_state(transaction, candidate)
             .await
             .map_err(|_| unavailable())?;
@@ -703,6 +701,8 @@ async fn mutate_membership(
     .await
     .map_err(|_| unavailable())?
     .ok_or(TenancyFailure::NotFound)?;
+    #[cfg(test)]
+    crate::context::pause_after_organization_lock(organization_id).await;
     if state != "active" {
         return Err(TenancyFailure::InvalidTransition);
     }
@@ -725,8 +725,9 @@ async fn mutate_membership(
     if before.revision != expected {
         return Err(TenancyFailure::RevisionConflict);
     }
-    let owner_count =
-        if before.role == OrganizationRole::Owner && next_role != Some(OrganizationRole::Owner) {
+    let decision = match plan_membership_mutation(before.role, next_role)? {
+        MembershipMutationPlan::Apply(decision) => decision,
+        MembershipMutationPlan::RequireOwnerCount(requirement) => {
             let count: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM linex.organization_memberships \
              WHERE organization_id = $1 AND role = 'owner'",
@@ -735,11 +736,12 @@ async fn mutate_membership(
             .fetch_one(&mut **transaction)
             .await
             .map_err(|_| unavailable())?;
-            u64::try_from(count).map_err(|_| TenancyFailure::Internal)?
-        } else {
-            2
-        };
-    let decision = decide_membership_mutation(before.role, next_role, owner_count)?;
+            decide_membership_mutation(
+                requirement,
+                u64::try_from(count).map_err(|_| TenancyFailure::Internal)?,
+            )?
+        }
+    };
     if decision.revoke_project_assignments {
         revoke_project_assignments_for_membership(
             transaction,

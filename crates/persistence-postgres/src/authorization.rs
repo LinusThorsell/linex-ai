@@ -232,6 +232,10 @@ async fn require_current_role_admin<C: linex_application::Capability>(
         .await
         .map_err(|_| unavailable())?
         .ok_or(TenancyFailure::NotFound)?;
+    #[cfg(test)]
+    if lock_for_update {
+        crate::context::pause_after_organization_lock(organization_id).await;
+    }
     if row
         .try_get::<String, _>("user_state")
         .map_err(|_| TenancyFailure::Internal)?

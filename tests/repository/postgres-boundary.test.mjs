@@ -43,6 +43,27 @@ test('actual PostgreSQL routine, trigger, policy, grant, and Rust caller boundar
   checkRepository();
 });
 
+test('operations helper security modes match the canonical ADR-0016 manifest', () => {
+  const guide = readFileSync(`${root}/docs/operations/postgresql.md`, 'utf8');
+  const block = guide.match(
+    /<!-- postgres-helper-security-modes:start -->([\s\S]*?)<!-- postgres-helper-security-modes:end -->/u,
+  );
+  assert.ok(block, 'operations guide must contain the helper security-mode contract');
+  const documented = [
+    ...block[1].matchAll(/\|[ \t]*`([^`]+)`[ \t]*\|[ \t]*`SECURITY (INVOKER|DEFINER)`[ \t]*\|/gu),
+  ]
+    .map(([, identity, security]) => [identity, security.toLowerCase()])
+    .sort(([left], [right]) => left.localeCompare(right));
+  const canonical = policy.rls_helper_maximum
+    .map(({ identity, security }) => [identity, security])
+    .sort(([left], [right]) => left.localeCompare(right));
+  assert.deepEqual(documented, canonical);
+  assert.deepEqual(
+    documented.filter(([, security]) => security === 'definer'),
+    [['linex.context_user_is_active()/function', 'definer']],
+  );
+});
+
 test('fixed M2R.1 policy remains immutable while generated evidence reflects M2R.2', () => {
   assert.deepEqual(policy.rls_helper_maximum.map((helper) => helper.identity).sort(), [
     'linex.can_access_organization(uuid)/function',

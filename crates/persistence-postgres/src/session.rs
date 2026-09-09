@@ -2,8 +2,9 @@
 
 use linex_application::{
     AuthenticatedSession, BoxFuture, CleanupBatchSize, CsrfToken, CurrentSessionInvalidator,
-    SessionAuthenticator, SessionFailure, SessionIssue, SessionIssuer, SessionRecord,
-    SessionRevocationReason, SessionRotation, SessionRotator, UserSessionInvalidator,
+    SessionAuthenticator, SessionCleanupDecision, SessionCleanupFacts, SessionCleanupRevocation,
+    SessionFailure, SessionIssue, SessionIssuer, SessionRecord, SessionRevocationReason,
+    SessionRotation, SessionRotator, UserSessionInvalidator, decide_session_cleanup,
 };
 use linex_domain::{SessionId, UserId, UserState, UtcTimestamp};
 use sqlx::{Postgres, Row, Transaction};
@@ -15,20 +16,17 @@ use crate::{
 
 const MAX_REPLACEMENT_CHAIN: usize = 32;
 
-const PURGE_EXPIRED_SESSIONS_SQL: &str = "WITH expired AS (\
-    SELECT id FROM linex.sessions \
-    WHERE $1::integer BETWEEN 1 AND 1000 AND (\
-        absolute_expires_at <= transaction_timestamp() \
-        OR (revocation_reason IS DISTINCT FROM 'rotation' AND (\
-            revoked_at IS NOT NULL \
-            OR inactivity_expires_at <= transaction_timestamp()\
-        ))\
-    ) \
+const LOCK_SESSION_CLEANUP_CANDIDATES_SQL: &str = "SELECT id, \
+    revoked_at IS NOT NULL AS revoked, revocation_reason, \
+    inactivity_expires_at <= transaction_timestamp() AS inactivity_deadline_reached, \
+    absolute_expires_at <= transaction_timestamp() AS absolute_deadline_reached \
+    FROM linex.sessions \
+    WHERE $1::integer BETWEEN 1 AND 1000 \
+      AND (revoked_at IS NOT NULL \
+        OR inactivity_expires_at <= transaction_timestamp() \
+        OR absolute_expires_at <= transaction_timestamp()) \
     ORDER BY LEAST(inactivity_expires_at, absolute_expires_at), id \
-    LIMIT $1 FOR UPDATE SKIP LOCKED\
-) \
-DELETE FROM linex.sessions AS session \
-USING expired WHERE session.id = expired.id";
+    LIMIT $1 FOR UPDATE SKIP LOCKED";
 
 fn unavailable() -> SessionFailure {
     SessionFailure::Unavailable
@@ -96,12 +94,60 @@ async fn purge_expired_sessions_with_limit(
     transaction: &mut Transaction<'_, Postgres>,
     batch_size: i32,
 ) -> Result<u64, SessionFailure> {
-    let result = sqlx::query(PURGE_EXPIRED_SESSIONS_SQL)
+    let rows = sqlx::query(LOCK_SESSION_CLEANUP_CANDIDATES_SQL)
         .bind(batch_size)
-        .execute(&mut **transaction)
+        .fetch_all(&mut **transaction)
         .await
         .map_err(|_| unavailable())?;
-    Ok(result.rows_affected())
+    let mut eligible = Vec::with_capacity(rows.len());
+    for row in rows {
+        let revoked: bool = row
+            .try_get("revoked")
+            .map_err(|_| SessionFailure::Internal)?;
+        let reason = match row
+            .try_get::<Option<String>, _>("revocation_reason")
+            .map_err(|_| SessionFailure::Internal)?
+            .as_deref()
+        {
+            None => None,
+            Some("current_logout") => Some(SessionRevocationReason::CurrentLogout),
+            Some("rotation") => Some(SessionRevocationReason::Rotation),
+            Some("user_wide") => Some(SessionRevocationReason::UserWide),
+            Some("schema_upgrade") => Some(SessionRevocationReason::SchemaUpgrade),
+            Some(_) => return Err(SessionFailure::Internal),
+        };
+        if revoked != reason.is_some() {
+            return Err(SessionFailure::Internal);
+        }
+        let facts = SessionCleanupFacts {
+            revocation: SessionCleanupRevocation::from_reason(reason),
+            inactivity_deadline_reached: row
+                .try_get("inactivity_deadline_reached")
+                .map_err(|_| SessionFailure::Internal)?,
+            absolute_deadline_reached: row
+                .try_get("absolute_deadline_reached")
+                .map_err(|_| SessionFailure::Internal)?,
+        };
+        if decide_session_cleanup(facts) == SessionCleanupDecision::Delete {
+            eligible.push(
+                row.try_get::<uuid::Uuid, _>("id")
+                    .map_err(|_| SessionFailure::Internal)?,
+            );
+        }
+    }
+    if eligible.is_empty() {
+        return Ok(0);
+    }
+    let deleted = sqlx::query("DELETE FROM linex.sessions WHERE id = ANY($1)")
+        .bind(&eligible)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?
+        .rows_affected();
+    if deleted != u64::try_from(eligible.len()).map_err(|_| SessionFailure::Internal)? {
+        return Err(SessionFailure::Internal);
+    }
+    Ok(deleted)
 }
 
 #[cfg(test)]

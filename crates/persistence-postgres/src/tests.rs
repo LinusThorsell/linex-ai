@@ -4,15 +4,17 @@ use linex_application::{
     AcceptedAuthorization, AddMembershipCommand, AddProjectRoleCommand, AuthFailure,
     AuthenticatedUserContext, AuthorizationBasis, CleanupBatchSize, CreateOrganizationCommand,
     CsrfToken, CurrentSessionInvalidator, IdempotencyInput, IdentityBootstrapRepository,
-    ListProjectRoleAssignments, ManageProjectRoleAssignments, NormalizedProviderIdentity,
-    OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer, OAuthCompletionOutcome,
-    OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization, PlatformAdminContext,
-    PlatformScope, PreAuthRateLimiter, ProjectProjectionRepository, ProtocolSecret,
-    RecheckedAuthorization, RequestMerge, RetryAfterSeconds, SessionAuthenticator, SessionFailure,
-    SessionIssue, SessionIssuer, SessionRotation, SessionRotator, SessionVerifierHash,
-    TenancyFailure, UserSessionInvalidator, ViewProjectOperationalStatus,
-    authorize_organization_member, authorize_organization_owner, authorize_platform_administrator,
-    authorize_project, authorize_project_as_admin, recheck_project,
+    ListProjectRoleAssignments, ManageProjectRoleAssignments, MembershipRecord,
+    NormalizedProviderIdentity, OAuthAttemptCreate, OAuthAttemptStore, OAuthCallbackFinalizer,
+    OAuthCompletionOutcome, OAuthCompletionStore, OAuthFailureFinalization, OAuthLoginFinalization,
+    OrganizationOwnerContext, PlatformAdminContext, PlatformScope, PreAuthRateLimiter,
+    ProjectProjectionRepository, ProtocolSecret, RecheckedAuthorization, RequestMerge,
+    RetryAfterSeconds, SessionAuthenticator, SessionCleanupDecision, SessionCleanupFacts,
+    SessionCleanupRevocation, SessionFailure, SessionIssue, SessionIssuer, SessionRotation,
+    SessionRotator, SessionVerifierHash, TenancyFailure, UserSessionInvalidator,
+    ViewProjectOperationalStatus, authorize_organization_member, authorize_organization_owner,
+    authorize_platform_administrator, authorize_project, authorize_project_as_admin,
+    decide_session_cleanup, recheck_project,
 };
 use linex_domain::{
     AdministrativeReason, CorrelationId, DisplayName, GitHubLogin, GitHubUserId,
@@ -32,13 +34,14 @@ use crate::{
     compatibility::verify_history,
     context::{
         begin_test_context, begin_test_identity_context, install_active_tenant_barrier,
-        lock_user_state,
+        install_organization_lock_barrier, install_user_lock_barrier, lock_user_state,
     },
     migrations::embedded_migrator,
     session::{
         purge_expired_sessions_in_transaction, purge_expired_sessions_with_raw_limit_for_test,
         revoke_all_for_user_in_transaction, revoke_current_in_transaction,
     },
+    tenancy::{purge_expired_organization_idempotency, purge_expired_platform_idempotency},
 };
 
 #[test]
@@ -338,6 +341,171 @@ async fn insert_expired_organization_idempotency_backlog(
     transaction.commit().await.unwrap();
 }
 
+struct RoleRaceStateExpectation<'a> {
+    membership_role: Option<OrganizationRole>,
+    user_state: UserState,
+    assignment_role: Option<ProjectRole>,
+    idempotency_present: bool,
+    authorization_generation: i64,
+    audit: &'a [(&'a str, uuid::Uuid, i64)],
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn assert_role_race_state(
+    migration_url: &str,
+    organization_id: OrganizationId,
+    actor: UserId,
+    membership_id: MembershipId,
+    user_id: UserId,
+    assignment_id: ProjectRoleAssignmentId,
+    key_hash: &[u8; 32],
+    expected: RoleRaceStateExpectation<'_>,
+) {
+    let mut connection = migration_connection(migration_url).await;
+    install_platform_test_context(
+        &mut connection,
+        "platform_organization",
+        organization_id.to_string(),
+        actor,
+    )
+    .await;
+    let membership_role: Option<String> = sqlx::query_scalar(
+        "SELECT role FROM linex.organization_memberships \
+         WHERE organization_id = $1 AND id = $2",
+    )
+    .bind(organization_id.as_uuid())
+    .bind(membership_id.as_uuid())
+    .fetch_optional(&mut connection)
+    .await
+    .unwrap();
+    assert_eq!(
+        membership_role.as_deref(),
+        expected.membership_role.map(OrganizationRole::as_str)
+    );
+    let user_state: String =
+        sqlx::query_scalar("SELECT lifecycle_state FROM linex.users WHERE id = $1")
+            .bind(user_id.as_uuid())
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+    assert_eq!(user_state, expected.user_state.as_str());
+    let assignment: Option<(String, i64)> = sqlx::query_as(
+        "SELECT role, revision FROM linex.project_role_assignments \
+         WHERE organization_id = $1 AND id = $2",
+    )
+    .bind(organization_id.as_uuid())
+    .bind(assignment_id.as_uuid())
+    .fetch_optional(&mut connection)
+    .await
+    .unwrap();
+    assert_eq!(
+        assignment,
+        expected
+            .assignment_role
+            .map(|role| (role.as_str().to_owned(), 1))
+    );
+    let replay: Option<(i16, String)> = sqlx::query_as(
+        "SELECT response_status, response_body->>'id' \
+         FROM linex.organization_idempotency_records \
+         WHERE organization_id = $1 AND actor_user_id = $2 \
+           AND operation = 'project_role.add.owner' AND key_hash = $3",
+    )
+    .bind(organization_id.as_uuid())
+    .bind(actor.as_uuid())
+    .bind(key_hash.as_slice())
+    .fetch_optional(&mut connection)
+    .await
+    .unwrap();
+    assert_eq!(
+        replay,
+        expected
+            .idempotency_present
+            .then(|| (201, assignment_id.to_string()))
+    );
+    let generation: i64 = sqlx::query_scalar(
+        "SELECT authorization_generation FROM linex.organizations WHERE id = $1",
+    )
+    .bind(organization_id.as_uuid())
+    .fetch_one(&mut connection)
+    .await
+    .unwrap();
+    assert_eq!(generation, expected.authorization_generation);
+    let mut audit_check = connection.begin().await.unwrap();
+    sqlx::query("ALTER TABLE linex.audit_events DISABLE ROW LEVEL SECURITY")
+        .execute(&mut *audit_check)
+        .await
+        .unwrap();
+    let mut audit_counts = Vec::with_capacity(expected.audit.len());
+    for (action, target_id, _) in expected.audit {
+        audit_counts.push(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM linex.audit_events WHERE action = $1 AND target_id = $2",
+            )
+            .bind(action)
+            .bind(target_id)
+            .fetch_one(&mut *audit_check)
+            .await
+            .unwrap(),
+        );
+    }
+    audit_check.rollback().await.unwrap();
+    for ((action, _, expected_count), count) in expected.audit.iter().zip(audit_counts) {
+        assert_eq!(count, *expected_count, "audit action {action}");
+    }
+}
+
+async fn organization_generation(
+    migration_url: &str,
+    organization_id: OrganizationId,
+    administrator_id: UserId,
+) -> i64 {
+    let mut connection = migration_connection(migration_url).await;
+    install_platform_test_context(
+        &mut connection,
+        "platform_organization",
+        organization_id.to_string(),
+        administrator_id,
+    )
+    .await;
+    sqlx::query_scalar("SELECT authorization_generation FROM linex.organizations WHERE id = $1")
+        .bind(organization_id.as_uuid())
+        .fetch_one(&mut connection)
+        .await
+        .unwrap()
+}
+
+async fn create_role_race_member(
+    persistence: &PostgresPersistence,
+    owner: OrganizationOwnerContext,
+    github_user_id: i64,
+    login: &str,
+    email: &str,
+    idempotency_byte: u8,
+) -> (UserId, MembershipRecord) {
+    let identity = persistence
+        .resolve_and_refresh(provider_identity(
+            github_user_id,
+            login,
+            Some((email, true)),
+        ))
+        .await
+        .unwrap();
+    let membership = persistence
+        .add_membership_as_owner(
+            owner,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new(email).unwrap(),
+                role: OrganizationRole::Member,
+                idempotency: test_idempotency(idempotency_byte),
+            },
+        )
+        .await
+        .unwrap()
+        .membership;
+    (identity.user_id, membership)
+}
+
 fn custom_migrator(schema: &'static str, table: &'static str, sql: &'static str) -> Migrator {
     let mut migrator = Migrator::with_migrations(vec![Migration::new(
         1,
@@ -530,23 +698,21 @@ async fn postgres_m2_2_contract() {
     .unwrap();
     drop(migration);
     migrate(&runtime_url, &migration_url).await;
-    let mut migration = migration_connection(&migration_url).await;
-    sqlx::query(
-        "WITH expired AS (\
-            SELECT id FROM linex.sessions WHERE \
-                absolute_expires_at <= transaction_timestamp() OR (\
-                    revocation_reason IS DISTINCT FROM 'rotation' AND (\
-                        revoked_at IS NOT NULL OR inactivity_expires_at <= transaction_timestamp()\
-                    )\
-                ) \
-            ORDER BY LEAST(inactivity_expires_at, absolute_expires_at), id \
-            LIMIT 1000 FOR UPDATE SKIP LOCKED\
-         ) DELETE FROM linex.sessions AS session USING expired \
-           WHERE session.id = expired.id",
+    let cleanup_persistence = PostgresPersistence::connect_lazy(
+        runtime_options(&runtime_url),
+        RuntimePoolConfig::new(1).unwrap(),
     )
-    .execute(&mut migration)
-    .await
     .unwrap();
+    let mut cleanup =
+        begin_test_identity_context(cleanup_persistence.test_pool(), "session_protocol")
+            .await
+            .unwrap();
+    purge_expired_sessions_in_transaction(&mut cleanup, CleanupBatchSize::STANDARD)
+        .await
+        .unwrap();
+    cleanup.commit().await.unwrap();
+    cleanup_persistence.close().await;
+    let mut migration = migration_connection(&migration_url).await;
     let retained_lineage: i64 =
         sqlx::query_scalar("SELECT count(*) FROM linex.sessions WHERE id = $1")
             .bind(lineage_ancestor.as_uuid())
@@ -1762,17 +1928,15 @@ async fn postgres_m2_2_contract() {
         .unwrap();
     cleanup.commit().await.unwrap();
     let purge_plan = sqlx::query_scalar::<_, String>(
-        "EXPLAIN (FORMAT TEXT) WITH expired AS (\
-            SELECT id FROM linex.sessions \
-            WHERE absolute_expires_at <= transaction_timestamp() \
-                OR (revocation_reason IS DISTINCT FROM 'rotation' AND (\
-                    revoked_at IS NOT NULL \
-                    OR inactivity_expires_at <= transaction_timestamp()\
-                )) \
-            ORDER BY LEAST(inactivity_expires_at, absolute_expires_at), id \
-            LIMIT 1000 FOR UPDATE SKIP LOCKED\
-         ) DELETE FROM linex.sessions session USING expired \
-         WHERE session.id = expired.id",
+        "EXPLAIN (FORMAT TEXT) SELECT id, revoked_at IS NOT NULL, revocation_reason, \
+            inactivity_expires_at <= transaction_timestamp(), \
+            absolute_expires_at <= transaction_timestamp() \
+         FROM linex.sessions \
+         WHERE revoked_at IS NOT NULL \
+            OR inactivity_expires_at <= transaction_timestamp() \
+            OR absolute_expires_at <= transaction_timestamp() \
+         ORDER BY LEAST(inactivity_expires_at, absolute_expires_at), id \
+         LIMIT 1000 FOR UPDATE SKIP LOCKED",
     )
     .fetch_all(&mut migration)
     .await
@@ -1780,6 +1944,131 @@ async fn postgres_m2_2_contract() {
     .join("\n");
     assert!(purge_plan.contains("Limit"));
     assert!(purge_plan.contains("LockRows"));
+
+    // The application decision and the defense-in-depth DELETE policy must
+    // agree for every database-valid revocation/deadline combination.
+    let observed_at: time::OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&mut migration)
+        .await
+        .unwrap();
+    let rotation_replacement = SessionId::generate();
+    sqlx::query(
+        "INSERT INTO linex.sessions (id, user_id, verifier_hash, created_at, last_seen_at, \
+            inactivity_expires_at, absolute_expires_at, inactivity_timeout_seconds, csrf_token) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 604800, $8)",
+    )
+    .bind(rotation_replacement.as_uuid())
+    .bind(first.user_id.as_uuid())
+    .bind([0xC0_u8; 32].as_slice())
+    .bind(observed_at - time::Duration::days(2))
+    .bind(observed_at - time::Duration::days(1))
+    .bind(observed_at + time::Duration::days(1))
+    .bind(observed_at + time::Duration::days(20))
+    .bind([0xC1_u8; 32].as_slice())
+    .execute(&mut migration)
+    .await
+    .unwrap();
+    let mut cleanup_cases = Vec::new();
+    let mut fixture_byte = 0xC2_u8;
+    for (revocation, reason) in [
+        (SessionCleanupRevocation::Active, None),
+        (SessionCleanupRevocation::Rotation, Some("rotation")),
+        (SessionCleanupRevocation::Other, Some("user_wide")),
+    ] {
+        for (inactivity_reached, absolute_reached) in [(false, false), (true, false), (true, true)]
+        {
+            let (created_at, last_seen_at, inactivity_expires_at, absolute_expires_at) =
+                match (inactivity_reached, absolute_reached) {
+                    (false, false) => (
+                        observed_at - time::Duration::days(2),
+                        observed_at - time::Duration::days(1),
+                        observed_at + time::Duration::days(1),
+                        observed_at + time::Duration::days(20),
+                    ),
+                    (true, false) => (
+                        observed_at - time::Duration::days(10),
+                        observed_at - time::Duration::days(8),
+                        observed_at - time::Duration::days(2),
+                        observed_at + time::Duration::days(10),
+                    ),
+                    (true, true) => (
+                        observed_at - time::Duration::days(20),
+                        observed_at - time::Duration::days(15),
+                        observed_at - time::Duration::days(10),
+                        observed_at - time::Duration::days(1),
+                    ),
+                    _ => unreachable!("absolute expiry cannot precede inactivity expiry"),
+                };
+            let id = SessionId::generate();
+            let verifier = [fixture_byte; 32];
+            fixture_byte = fixture_byte.wrapping_add(1);
+            let csrf = [fixture_byte; 32];
+            fixture_byte = fixture_byte.wrapping_add(1);
+            sqlx::query(
+                "INSERT INTO linex.sessions (id, user_id, verifier_hash, created_at, last_seen_at, \
+                    inactivity_expires_at, absolute_expires_at, revoked_at, \
+                    inactivity_timeout_seconds, csrf_token, revocation_reason, replaced_by_session_id) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 604800, $9, $10, $11)",
+            )
+            .bind(id.as_uuid())
+            .bind(first.user_id.as_uuid())
+            .bind(verifier.as_slice())
+            .bind(created_at)
+            .bind(last_seen_at)
+            .bind(inactivity_expires_at)
+            .bind(absolute_expires_at)
+            .bind(reason.map(|_| observed_at - time::Duration::minutes(30)))
+            .bind(csrf.as_slice())
+            .bind(reason)
+            .bind((reason == Some("rotation")).then_some(rotation_replacement.as_uuid()))
+            .execute(&mut migration)
+            .await
+            .unwrap();
+            cleanup_cases.push((
+                id,
+                decide_session_cleanup(SessionCleanupFacts {
+                    revocation,
+                    inactivity_deadline_reached: inactivity_reached,
+                    absolute_deadline_reached: absolute_reached,
+                }),
+            ));
+        }
+    }
+    for (id, expected) in &cleanup_cases {
+        let mut policy_probe =
+            begin_test_identity_context(auth_persistence.test_pool(), "session_protocol")
+                .await
+                .unwrap();
+        let affected = sqlx::query("DELETE FROM linex.sessions WHERE id = $1")
+            .bind(id.as_uuid())
+            .execute(&mut *policy_probe)
+            .await
+            .unwrap()
+            .rows_affected();
+        assert_eq!(
+            affected,
+            u64::from(*expected == SessionCleanupDecision::Delete),
+            "RLS cleanup eligibility drifted for session {id}"
+        );
+        policy_probe.rollback().await.unwrap();
+    }
+    let mut policy_cleanup =
+        begin_test_identity_context(auth_persistence.test_pool(), "session_protocol")
+            .await
+            .unwrap();
+    purge_expired_sessions_in_transaction(&mut policy_cleanup, CleanupBatchSize::STANDARD)
+        .await
+        .unwrap();
+    policy_cleanup.commit().await.unwrap();
+    for (id, expected) in &cleanup_cases {
+        let remains: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linex.sessions WHERE id = $1)")
+                .bind(id.as_uuid())
+                .fetch_one(&mut migration)
+                .await
+                .unwrap();
+        assert_eq!(remains, *expected == SessionCleanupDecision::Retain);
+    }
 
     // A cleanup worker must skip a row locked by another connection instead
     // of blocking the batch, then remove it after the competing transaction
@@ -2862,6 +3151,118 @@ async fn postgres_m2_3_contract() {
     assert_eq!(older_membership_backlog, 1);
     drop(membership_expiry);
 
+    let unlocked_organization_cleanup = IdempotencyRecordId::generate();
+    let mut organization_cleanup_fixture = migration_connection(&migration_url).await;
+    install_platform_test_context(
+        &mut organization_cleanup_fixture,
+        "platform_organization",
+        organization_two.to_string(),
+        admin_identity.user_id,
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO linex.organization_idempotency_records (id, organization_id, \
+            actor_user_id, operation, key_hash, request_fingerprint, response_status, \
+            response_body, created_at, expires_at) \
+         VALUES ($1, $2, $3, 'membership.add', $4, $5, 201, '{}'::jsonb, \
+            transaction_timestamp() - interval '25 hours', \
+            transaction_timestamp() - interval '1 hour')",
+    )
+    .bind(unlocked_organization_cleanup.as_uuid())
+    .bind(organization_two.as_uuid())
+    .bind(admin_identity.user_id.as_uuid())
+    .bind([0xD3_u8; 32].as_slice())
+    .bind([0xD4_u8; 32].as_slice())
+    .execute(&mut organization_cleanup_fixture)
+    .await
+    .unwrap();
+    let mut organization_lock_connection = migration_connection(&migration_url).await;
+    install_platform_test_context(
+        &mut organization_lock_connection,
+        "platform_organization",
+        organization_two.to_string(),
+        admin_identity.user_id,
+    )
+    .await;
+    let mut locked_organization_cleanup = organization_lock_connection.begin().await.unwrap();
+    let locked_organization_cleanup_id: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM linex.organization_idempotency_records \
+         WHERE organization_id = $1 AND actor_user_id = $2 \
+           AND expires_at <= transaction_timestamp() \
+         ORDER BY expires_at, id LIMIT 1 FOR UPDATE",
+    )
+    .bind(organization_two.as_uuid())
+    .bind(admin_identity.user_id.as_uuid())
+    .fetch_one(&mut *locked_organization_cleanup)
+    .await
+    .unwrap();
+    assert_ne!(
+        locked_organization_cleanup_id,
+        unlocked_organization_cleanup.as_uuid()
+    );
+    let organization_cleanup_replica = PostgresPersistence::connect_lazy(
+        runtime_options(&runtime_url),
+        RuntimePoolConfig::new(2).unwrap(),
+    )
+    .unwrap();
+    let deleted = tokio::time::timeout(Duration::from_millis(250), async {
+        let mut cleanup = begin_test_context(
+            organization_cleanup_replica.test_pool(),
+            "platform_organization",
+            organization_two.to_string(),
+            String::new(),
+            "",
+            admin_identity.user_id.to_string(),
+            CorrelationId::generate().to_string(),
+        )
+        .await
+        .unwrap();
+        let deleted =
+            purge_expired_organization_idempotency(&mut cleanup, CleanupBatchSize::STANDARD)
+                .await
+                .unwrap();
+        cleanup.commit().await.unwrap();
+        deleted
+    })
+    .await
+    .expect("organization cleanup must skip a competing row lock");
+    assert_eq!(deleted, 1);
+    let organization_rows_during_lock: Vec<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT id FROM linex.organization_idempotency_records \
+         WHERE id = ANY($1) ORDER BY id",
+    )
+    .bind([
+        locked_organization_cleanup_id,
+        unlocked_organization_cleanup.as_uuid(),
+    ])
+    .fetch_all(&mut *locked_organization_cleanup)
+    .await
+    .unwrap();
+    assert_eq!(
+        organization_rows_during_lock,
+        [locked_organization_cleanup_id]
+    );
+    locked_organization_cleanup.rollback().await.unwrap();
+    let mut cleanup = begin_test_context(
+        organization_cleanup_replica.test_pool(),
+        "platform_organization",
+        organization_two.to_string(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        purge_expired_organization_idempotency(&mut cleanup, CleanupBatchSize::STANDARD)
+            .await
+            .unwrap(),
+        1
+    );
+    cleanup.commit().await.unwrap();
+    organization_cleanup_replica.close().await;
+
     let organization_three = OrganizationId::generate();
     let created_three = persistence
         .create_organization(
@@ -2894,21 +3295,40 @@ async fn postgres_m2_3_contract() {
             .await,
         Err(TenancyFailure::FinalOwnerRequired)
     );
+    let mut ambiguous_lock_connection = migration_connection(&migration_url).await;
+    let mut locked_ambiguous_user = ambiguous_lock_connection.begin().await.unwrap();
+    let first_ambiguous_user: uuid::Uuid = sqlx::query_scalar(
+        "SELECT user_id FROM linex.github_verified_emails \
+         WHERE normalized_email = 'shared@example.invalid' ORDER BY user_id LIMIT 1",
+    )
+    .fetch_one(&mut *locked_ambiguous_user)
+    .await
+    .unwrap();
+    sqlx::query("SELECT id FROM linex.users WHERE id = $1 FOR UPDATE")
+        .bind(first_ambiguous_user)
+        .execute(&mut *locked_ambiguous_user)
+        .await
+        .unwrap();
+    let ambiguous_admission = tokio::time::timeout(
+        Duration::from_millis(250),
+        persistence.add_membership_as_admin(
+            scoped_admin_two,
+            &reason,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new("shared@example.invalid").unwrap(),
+                role: OrganizationRole::Member,
+                idempotency: test_idempotency(0x32),
+            },
+        ),
+    )
+    .await
+    .expect("ambiguous admission must reject before waiting for a candidate user lock");
     assert_eq!(
-        persistence
-            .add_membership_as_admin(
-                scoped_admin_two,
-                &reason,
-                AddMembershipCommand {
-                    membership_id: MembershipId::generate(),
-                    email: NormalizedEmail::new("shared@example.invalid").unwrap(),
-                    role: OrganizationRole::Member,
-                    idempotency: test_idempotency(0x32),
-                },
-            )
-            .await,
+        ambiguous_admission,
         Err(TenancyFailure::EligibleAccountNotFound)
     );
+    locked_ambiguous_user.rollback().await.unwrap();
     for (email, key) in [
         ("missing@example.invalid", 0x33),
         ("unverified@example.invalid", 0x34),
@@ -3353,6 +3773,109 @@ async fn postgres_m2_3_contract() {
     .unwrap();
     assert_eq!(older_platform_backlog, 1);
     drop(expiry_check);
+
+    let unlocked_platform_cleanup = IdempotencyRecordId::generate();
+    let mut platform_cleanup_fixture = migration_connection(&migration_url).await;
+    install_platform_test_context(
+        &mut platform_cleanup_fixture,
+        "platform_global",
+        String::new(),
+        admin_identity.user_id,
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO linex.platform_idempotency_records (id, actor_user_id, operation, \
+            key_hash, request_fingerprint, response_status, response_body, created_at, expires_at) \
+         VALUES ($1, $2, 'organization.create', $3, $4, 201, '{}'::jsonb, \
+            transaction_timestamp() - interval '25 hours', \
+            transaction_timestamp() - interval '1 hour')",
+    )
+    .bind(unlocked_platform_cleanup.as_uuid())
+    .bind(admin_identity.user_id.as_uuid())
+    .bind([0xD5_u8; 32].as_slice())
+    .bind([0xD6_u8; 32].as_slice())
+    .execute(&mut platform_cleanup_fixture)
+    .await
+    .unwrap();
+    let mut platform_lock_connection = migration_connection(&migration_url).await;
+    install_platform_test_context(
+        &mut platform_lock_connection,
+        "platform_global",
+        String::new(),
+        admin_identity.user_id,
+    )
+    .await;
+    let mut locked_platform_cleanup = platform_lock_connection.begin().await.unwrap();
+    let locked_platform_cleanup_id: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM linex.platform_idempotency_records \
+         WHERE actor_user_id = $1 AND expires_at <= transaction_timestamp() \
+         ORDER BY expires_at, id LIMIT 1 FOR UPDATE",
+    )
+    .bind(admin_identity.user_id.as_uuid())
+    .fetch_one(&mut *locked_platform_cleanup)
+    .await
+    .unwrap();
+    assert_ne!(
+        locked_platform_cleanup_id,
+        unlocked_platform_cleanup.as_uuid()
+    );
+    let platform_cleanup_replica = PostgresPersistence::connect_lazy(
+        runtime_options(&runtime_url),
+        RuntimePoolConfig::new(2).unwrap(),
+    )
+    .unwrap();
+    let deleted = tokio::time::timeout(Duration::from_millis(250), async {
+        let mut cleanup = begin_test_context(
+            platform_cleanup_replica.test_pool(),
+            "platform_global",
+            String::new(),
+            String::new(),
+            "",
+            admin_identity.user_id.to_string(),
+            CorrelationId::generate().to_string(),
+        )
+        .await
+        .unwrap();
+        let deleted = purge_expired_platform_idempotency(&mut cleanup, CleanupBatchSize::STANDARD)
+            .await
+            .unwrap();
+        cleanup.commit().await.unwrap();
+        deleted
+    })
+    .await
+    .expect("platform cleanup must skip a competing row lock");
+    assert_eq!(deleted, 1);
+    let platform_rows_during_lock: Vec<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT id FROM linex.platform_idempotency_records WHERE id = ANY($1) ORDER BY id",
+    )
+    .bind([
+        locked_platform_cleanup_id,
+        unlocked_platform_cleanup.as_uuid(),
+    ])
+    .fetch_all(&mut *locked_platform_cleanup)
+    .await
+    .unwrap();
+    assert_eq!(platform_rows_during_lock, [locked_platform_cleanup_id]);
+    locked_platform_cleanup.rollback().await.unwrap();
+    let mut cleanup = begin_test_context(
+        platform_cleanup_replica.test_pool(),
+        "platform_global",
+        String::new(),
+        String::new(),
+        "",
+        admin_identity.user_id.to_string(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        purge_expired_platform_idempotency(&mut cleanup, CleanupBatchSize::STANDARD)
+            .await
+            .unwrap(),
+        1
+    );
+    cleanup.commit().await.unwrap();
+    platform_cleanup_replica.close().await;
 
     let verifier = [0xD1; 32];
     let rotating_session = persistence
@@ -4308,211 +4831,471 @@ async fn postgres_m2_4_contract() {
         Err(TenancyFailure::NotFound)
     );
 
-    // Assignment creation and membership promotion serialize on the
-    // organization before inspecting the target user/membership. Whichever
-    // commits first, the final Owner cannot retain an explicit assignment.
-    let promotion_grant = authorize_project::<ManageProjectRoleAssignments>(
-        persistence.as_ref(),
-        owner_authenticated,
-        project_id,
+    // Force both organization-lock commit orders for assignment versus
+    // promotion and removal, then correlate every outcome with durable state.
+    let race_admin = authorize_platform_administrator(
+        admin_authenticated,
+        &admin_identity,
+        &allowlist,
+        PlatformScope::Organization(organization_id),
     )
-    .await
     .unwrap();
-    let promotion_member_id = concurrent_member.id;
-    let promotion_member_revision = concurrent_member.revision;
-    let assignment_during_promotion = {
+    let race_reason = AdministrativeReason::new("Forced project-role race verification").unwrap();
+    let (promotion_after_assignment_user, promotion_after_assignment_member) =
+        create_role_race_member(
+            persistence.as_ref(),
+            owner,
+            10_101,
+            "promotion-after-assignment",
+            "promotion-after-assignment@example.invalid",
+            0x60,
+        )
+        .await;
+    let promotion_after_assignment_id = ProjectRoleAssignmentId::generate();
+    let promotion_after_assignment_key = test_idempotency(0x80);
+    let generation_before =
+        organization_generation(&migration_url, organization_id, admin_identity.user_id).await;
+    let (entered, release) = install_organization_lock_barrier(organization_id);
+    let assignment_first = {
         let replica = Arc::clone(&replica);
+        let grant = authorize_project::<ManageProjectRoleAssignments>(
+            persistence.as_ref(),
+            owner_authenticated,
+            project_id,
+        )
+        .await
+        .unwrap();
         tokio::spawn(async move {
             replica
                 .add_project_role(
-                    promotion_grant,
+                    grant,
                     None,
                     AddProjectRoleCommand {
-                        assignment_id: ProjectRoleAssignmentId::generate(),
-                        membership_id: promotion_member_id,
+                        assignment_id: promotion_after_assignment_id,
+                        membership_id: promotion_after_assignment_member.id,
                         role: ProjectRole::Viewer,
-                        idempotency: test_idempotency(0x52),
+                        idempotency: promotion_after_assignment_key,
                     },
                 )
                 .await
         })
     };
-    let promotion = {
+    tokio::time::timeout(Duration::from_secs(5), entered.wait())
+        .await
+        .expect("assignment must pause after locking the organization");
+    let mut promotion_second = {
         let persistence = Arc::clone(&persistence);
+        let reason = race_reason.clone();
         tokio::spawn(async move {
             persistence
-                .change_membership_as_owner(
-                    owner,
-                    promotion_member_id,
-                    promotion_member_revision,
+                .change_membership_as_admin(
+                    race_admin,
+                    &reason,
+                    promotion_after_assignment_member.id,
+                    promotion_after_assignment_member.revision,
                     OrganizationRole::Owner,
                 )
                 .await
         })
     };
-    let (assignment_during_promotion, promotion) =
-        tokio::join!(assignment_during_promotion, promotion);
-    let promoted_concurrent = promotion.unwrap().unwrap();
-    assert_eq!(promoted_concurrent.role, OrganizationRole::Owner);
-    assert!(matches!(
-        assignment_during_promotion.unwrap(),
-        Ok(_) | Err(TenancyFailure::ProjectRoleNotAssignable)
-    ));
-    let mut race_catalog = begin_test_context(
-        persistence.test_pool(),
-        "platform_organization",
-        organization_id.to_string(),
-        String::new(),
-        "",
-        admin_identity.user_id.to_string(),
-        CorrelationId::generate().to_string(),
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), &mut promotion_second)
+            .await
+            .is_err(),
+        "promotion must block on the assignment transaction's organization lock"
+    );
+    release.wait().await;
+    assignment_first.await.unwrap().unwrap();
+    promotion_second.await.unwrap().unwrap();
+    assert_role_race_state(
+        &migration_url,
+        organization_id,
+        owner_identity.user_id,
+        promotion_after_assignment_member.id,
+        promotion_after_assignment_user,
+        promotion_after_assignment_id,
+        &promotion_after_assignment_key.key_hash,
+        RoleRaceStateExpectation {
+            membership_role: Some(OrganizationRole::Owner),
+            user_state: UserState::Active,
+            assignment_role: None,
+            idempotency_present: true,
+            authorization_generation: generation_before + 2,
+            audit: &[
+                (
+                    "project_role.add",
+                    promotion_after_assignment_id.as_uuid(),
+                    1,
+                ),
+                (
+                    "project_role.implicit_revoke",
+                    promotion_after_assignment_id.as_uuid(),
+                    1,
+                ),
+                (
+                    "membership.role_change",
+                    promotion_after_assignment_member.id.as_uuid(),
+                    1,
+                ),
+            ],
+        },
     )
-    .await
-    .unwrap();
-    let promotion_final_state: (String, i64) = sqlx::query_as(
-        "SELECT membership.role, count(assignment.id) \
-         FROM linex.organization_memberships membership \
-         LEFT JOIN linex.project_role_assignments assignment \
-           ON assignment.organization_membership_id = membership.id \
-          AND assignment.organization_id = membership.organization_id \
-         WHERE membership.id = $1 AND membership.organization_id = $2 \
-         GROUP BY membership.role",
-    )
-    .bind(promotion_member_id.as_uuid())
-    .bind(organization_id.as_uuid())
-    .fetch_one(&mut *race_catalog)
-    .await
-    .unwrap();
-    assert_eq!(promotion_final_state, ("owner".to_owned(), 0));
-    race_catalog.rollback().await.unwrap();
+    .await;
 
-    let demoted_concurrent = persistence
-        .change_membership_as_owner(
+    let (promotion_before_assignment_user, promotion_before_assignment_member) =
+        create_role_race_member(
+            persistence.as_ref(),
             owner,
-            promoted_concurrent.id,
-            promoted_concurrent.revision,
-            OrganizationRole::Member,
+            10_102,
+            "promotion-before-assignment",
+            "promotion-before-assignment@example.invalid",
+            0x61,
+        )
+        .await;
+    let promotion_before_assignment_id = ProjectRoleAssignmentId::generate();
+    let promotion_before_assignment_key = test_idempotency(0x81);
+    let generation_before =
+        organization_generation(&migration_url, organization_id, admin_identity.user_id).await;
+    let promotion_before_assignment_grant = authorize_project::<ManageProjectRoleAssignments>(
+        persistence.as_ref(),
+        owner_authenticated,
+        project_id,
+    )
+    .await
+    .unwrap();
+    let (entered, release) = install_organization_lock_barrier(organization_id);
+    let promotion_first = {
+        let persistence = Arc::clone(&persistence);
+        let reason = race_reason.clone();
+        tokio::spawn(async move {
+            persistence
+                .change_membership_as_admin(
+                    race_admin,
+                    &reason,
+                    promotion_before_assignment_member.id,
+                    promotion_before_assignment_member.revision,
+                    OrganizationRole::Owner,
+                )
+                .await
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), entered.wait())
+        .await
+        .expect("promotion must pause after locking the organization");
+    let mut assignment_second = {
+        let replica = Arc::clone(&replica);
+        tokio::spawn(async move {
+            replica
+                .add_project_role(
+                    promotion_before_assignment_grant,
+                    None,
+                    AddProjectRoleCommand {
+                        assignment_id: promotion_before_assignment_id,
+                        membership_id: promotion_before_assignment_member.id,
+                        role: ProjectRole::Viewer,
+                        idempotency: promotion_before_assignment_key,
+                    },
+                )
+                .await
+        })
+    };
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), &mut assignment_second)
+            .await
+            .is_err(),
+        "assignment must block on the promotion transaction's organization lock"
+    );
+    release.wait().await;
+    promotion_first.await.unwrap().unwrap();
+    assert_eq!(
+        assignment_second.await.unwrap(),
+        Err(TenancyFailure::ProjectRoleNotAssignable)
+    );
+    assert_role_race_state(
+        &migration_url,
+        organization_id,
+        owner_identity.user_id,
+        promotion_before_assignment_member.id,
+        promotion_before_assignment_user,
+        promotion_before_assignment_id,
+        &promotion_before_assignment_key.key_hash,
+        RoleRaceStateExpectation {
+            membership_role: Some(OrganizationRole::Owner),
+            user_state: UserState::Active,
+            assignment_role: None,
+            idempotency_present: false,
+            authorization_generation: generation_before + 1,
+            audit: &[
+                (
+                    "project_role.add",
+                    promotion_before_assignment_id.as_uuid(),
+                    0,
+                ),
+                (
+                    "project_role.implicit_revoke",
+                    promotion_before_assignment_id.as_uuid(),
+                    0,
+                ),
+                (
+                    "membership.role_change",
+                    promotion_before_assignment_member.id.as_uuid(),
+                    1,
+                ),
+            ],
+        },
+    )
+    .await;
+
+    let (removal_after_assignment_user, removal_after_assignment_member) = create_role_race_member(
+        persistence.as_ref(),
+        owner,
+        10_103,
+        "removal-after-assignment",
+        "removal-after-assignment@example.invalid",
+        0x62,
+    )
+    .await;
+    let removal_after_assignment_id = ProjectRoleAssignmentId::generate();
+    let removal_after_assignment_key = test_idempotency(0x82);
+    let generation_before =
+        organization_generation(&migration_url, organization_id, admin_identity.user_id).await;
+    let (entered, release) = install_organization_lock_barrier(organization_id);
+    let assignment_first = {
+        let persistence = Arc::clone(&persistence);
+        let grant = authorize_project::<ManageProjectRoleAssignments>(
+            persistence.as_ref(),
+            owner_authenticated,
+            project_id,
         )
         .await
         .unwrap();
-
-    // Assignment creation and membership removal have the same serialized
-    // outcome: creation either loses authority or commits before removal,
-    // which then atomically removes the assignment and membership.
-    let removal_grant = authorize_project::<ManageProjectRoleAssignments>(
-        persistence.as_ref(),
-        owner_authenticated,
-        project_id,
-    )
-    .await
-    .unwrap();
-    let removal_member_id = demoted_concurrent.id;
-    let removal_member_revision = demoted_concurrent.revision;
-    let assignment_during_removal = {
-        let persistence = Arc::clone(&persistence);
         tokio::spawn(async move {
             persistence
                 .add_project_role(
-                    removal_grant,
+                    grant,
                     None,
                     AddProjectRoleCommand {
-                        assignment_id: ProjectRoleAssignmentId::generate(),
-                        membership_id: removal_member_id,
+                        assignment_id: removal_after_assignment_id,
+                        membership_id: removal_after_assignment_member.id,
                         role: ProjectRole::Developer,
-                        idempotency: test_idempotency(0x53),
+                        idempotency: removal_after_assignment_key,
                     },
                 )
                 .await
         })
     };
-    let removal = {
+    tokio::time::timeout(Duration::from_secs(5), entered.wait())
+        .await
+        .expect("assignment must pause after locking the organization");
+    let mut removal_second = {
         let replica = Arc::clone(&replica);
+        let reason = race_reason.clone();
         tokio::spawn(async move {
             replica
-                .remove_membership_as_owner(owner, removal_member_id, removal_member_revision)
+                .remove_membership_as_admin(
+                    race_admin,
+                    &reason,
+                    removal_after_assignment_member.id,
+                    removal_after_assignment_member.revision,
+                )
                 .await
         })
     };
-    let (assignment_during_removal, removal) = tokio::join!(assignment_during_removal, removal);
-    removal.unwrap().unwrap();
-    assert!(matches!(
-        assignment_during_removal.unwrap(),
-        Ok(_) | Err(TenancyFailure::NotFound)
-    ));
-    let mut race_catalog = begin_test_context(
-        persistence.test_pool(),
-        "platform_organization",
-        organization_id.to_string(),
-        String::new(),
-        "",
-        admin_identity.user_id.to_string(),
-        CorrelationId::generate().to_string(),
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), &mut removal_second)
+            .await
+            .is_err(),
+        "removal must block on the assignment transaction's organization lock"
+    );
+    release.wait().await;
+    assignment_first.await.unwrap().unwrap();
+    removal_second.await.unwrap().unwrap();
+    assert_role_race_state(
+        &migration_url,
+        organization_id,
+        owner_identity.user_id,
+        removal_after_assignment_member.id,
+        removal_after_assignment_user,
+        removal_after_assignment_id,
+        &removal_after_assignment_key.key_hash,
+        RoleRaceStateExpectation {
+            membership_role: None,
+            user_state: UserState::Active,
+            assignment_role: None,
+            idempotency_present: true,
+            authorization_generation: generation_before + 2,
+            audit: &[
+                ("project_role.add", removal_after_assignment_id.as_uuid(), 1),
+                (
+                    "project_role.implicit_revoke",
+                    removal_after_assignment_id.as_uuid(),
+                    1,
+                ),
+                (
+                    "membership.remove",
+                    removal_after_assignment_member.id.as_uuid(),
+                    1,
+                ),
+            ],
+        },
     )
-    .await
-    .unwrap();
-    let removal_final_state: (i64, i64) = sqlx::query_as(
-        "SELECT \
-            (SELECT count(*) FROM linex.organization_memberships \
-             WHERE id = $1 AND organization_id = $2), \
-            (SELECT count(*) FROM linex.project_role_assignments \
-             WHERE organization_membership_id = $1 AND organization_id = $2)",
-    )
-    .bind(removal_member_id.as_uuid())
-    .bind(organization_id.as_uuid())
-    .fetch_one(&mut *race_catalog)
-    .await
-    .unwrap();
-    assert_eq!(removal_final_state, (0, 0));
-    race_catalog.rollback().await.unwrap();
+    .await;
 
-    // Target suspension and assignment creation serialize on the same user
-    // row. Creation may commit first and remain stored, or observe suspension
-    // and fail; the suspended user is unauthorized in either outcome.
-    let suspension_member = persistence
-        .add_membership_as_owner(
+    let (removal_before_assignment_user, removal_before_assignment_member) =
+        create_role_race_member(
+            persistence.as_ref(),
             owner,
-            AddMembershipCommand {
-                membership_id: MembershipId::generate(),
-                email: NormalizedEmail::new("roles-concurrent@example.invalid").unwrap(),
-                role: OrganizationRole::Member,
-                idempotency: test_idempotency(0x54),
-            },
+            10_104,
+            "removal-before-assignment",
+            "removal-before-assignment@example.invalid",
+            0x63,
         )
-        .await
-        .unwrap()
-        .membership;
-    let suspension_grant = authorize_project::<ManageProjectRoleAssignments>(
+        .await;
+    let removal_before_assignment_id = ProjectRoleAssignmentId::generate();
+    let removal_before_assignment_key = test_idempotency(0x83);
+    let generation_before =
+        organization_generation(&migration_url, organization_id, admin_identity.user_id).await;
+    let removal_before_assignment_grant = authorize_project::<ManageProjectRoleAssignments>(
         persistence.as_ref(),
         owner_authenticated,
         project_id,
     )
     .await
     .unwrap();
-    let assignment_during_suspension = {
+    let (entered, release) = install_organization_lock_barrier(organization_id);
+    let removal_first = {
+        let persistence = Arc::clone(&persistence);
+        let reason = race_reason.clone();
+        tokio::spawn(async move {
+            persistence
+                .remove_membership_as_admin(
+                    race_admin,
+                    &reason,
+                    removal_before_assignment_member.id,
+                    removal_before_assignment_member.revision,
+                )
+                .await
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), entered.wait())
+        .await
+        .expect("removal must pause after locking the organization");
+    let mut assignment_second = {
         let replica = Arc::clone(&replica);
         tokio::spawn(async move {
             replica
                 .add_project_role(
-                    suspension_grant,
+                    removal_before_assignment_grant,
                     None,
                     AddProjectRoleCommand {
-                        assignment_id: ProjectRoleAssignmentId::generate(),
-                        membership_id: suspension_member.id,
-                        role: ProjectRole::Operator,
-                        idempotency: test_idempotency(0x55),
+                        assignment_id: removal_before_assignment_id,
+                        membership_id: removal_before_assignment_member.id,
+                        role: ProjectRole::Developer,
+                        idempotency: removal_before_assignment_key,
                     },
                 )
                 .await
         })
     };
-    let target_suspension = {
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), &mut assignment_second)
+            .await
+            .is_err(),
+        "assignment must block on the removal transaction's organization lock"
+    );
+    release.wait().await;
+    removal_first.await.unwrap().unwrap();
+    assert_eq!(
+        assignment_second.await.unwrap(),
+        Err(TenancyFailure::NotFound)
+    );
+    assert_role_race_state(
+        &migration_url,
+        organization_id,
+        owner_identity.user_id,
+        removal_before_assignment_member.id,
+        removal_before_assignment_user,
+        removal_before_assignment_id,
+        &removal_before_assignment_key.key_hash,
+        RoleRaceStateExpectation {
+            membership_role: None,
+            user_state: UserState::Active,
+            assignment_role: None,
+            idempotency_present: false,
+            authorization_generation: generation_before + 1,
+            audit: &[
+                (
+                    "project_role.add",
+                    removal_before_assignment_id.as_uuid(),
+                    0,
+                ),
+                (
+                    "project_role.implicit_revoke",
+                    removal_before_assignment_id.as_uuid(),
+                    0,
+                ),
+                (
+                    "membership.remove",
+                    removal_before_assignment_member.id.as_uuid(),
+                    1,
+                ),
+            ],
+        },
+    )
+    .await;
+
+    // Force both target-user-lock commit orders for assignment versus
+    // suspension. The winning operation fixes whether an assignment persists.
+    let (suspension_after_assignment_user, suspension_after_assignment_member) =
+        create_role_race_member(
+            persistence.as_ref(),
+            owner,
+            10_105,
+            "suspension-after-assignment",
+            "suspension-after-assignment@example.invalid",
+            0x64,
+        )
+        .await;
+    let suspension_after_assignment_id = ProjectRoleAssignmentId::generate();
+    let suspension_after_assignment_key = test_idempotency(0x84);
+    let generation_before =
+        organization_generation(&migration_url, organization_id, admin_identity.user_id).await;
+    let (entered, release) = install_user_lock_barrier(suspension_after_assignment_user);
+    let assignment_first = {
+        let replica = Arc::clone(&replica);
+        let grant = authorize_project::<ManageProjectRoleAssignments>(
+            persistence.as_ref(),
+            owner_authenticated,
+            project_id,
+        )
+        .await
+        .unwrap();
+        tokio::spawn(async move {
+            replica
+                .add_project_role(
+                    grant,
+                    None,
+                    AddProjectRoleCommand {
+                        assignment_id: suspension_after_assignment_id,
+                        membership_id: suspension_after_assignment_member.id,
+                        role: ProjectRole::Operator,
+                        idempotency: suspension_after_assignment_key,
+                    },
+                )
+                .await
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), entered.wait())
+        .await
+        .expect("assignment must pause after locking the target user");
+    let mut suspension_second = {
         let persistence = Arc::clone(&persistence);
         tokio::spawn(async move {
             persistence
                 .transition_user(
                     global_admin,
-                    &AdministrativeReason::new("Target assignment race verification").unwrap(),
-                    concurrent_identity.user_id,
+                    &AdministrativeReason::new("Suspend after assignment").unwrap(),
+                    suspension_after_assignment_user,
                     Revision::new(1).unwrap(),
                     UserState::Suspended,
                     &[10_001],
@@ -4520,33 +5303,143 @@ async fn postgres_m2_4_contract() {
                 .await
         })
     };
-    let (assignment_during_suspension, target_suspension) =
-        tokio::join!(assignment_during_suspension, target_suspension);
-    let suspended_concurrent = target_suspension.unwrap().unwrap();
-    assert!(matches!(
-        assignment_during_suspension.unwrap(),
-        Ok(_) | Err(TenancyFailure::NotFound)
-    ));
-    let suspended_authenticated = AuthenticatedUserContext::from_authenticated_session(
-        concurrent_identity.user_id,
-        CorrelationId::generate(),
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), &mut suspension_second)
+            .await
+            .is_err(),
+        "suspension must block on the assignment transaction's target-user lock"
     );
-    assert_eq!(
-        authorize_project::<RequestMerge>(replica.as_ref(), suspended_authenticated, project_id,)
-            .await,
-        Err(TenancyFailure::Forbidden)
-    );
-    persistence
-        .transition_user(
-            global_admin,
-            &AdministrativeReason::new("Target assignment race cleanup").unwrap(),
-            concurrent_identity.user_id,
-            suspended_concurrent.revision,
-            UserState::Active,
-            &[10_001],
+    release.wait().await;
+    assignment_first.await.unwrap().unwrap();
+    suspension_second.await.unwrap().unwrap();
+    assert_role_race_state(
+        &migration_url,
+        organization_id,
+        owner_identity.user_id,
+        suspension_after_assignment_member.id,
+        suspension_after_assignment_user,
+        suspension_after_assignment_id,
+        &suspension_after_assignment_key.key_hash,
+        RoleRaceStateExpectation {
+            membership_role: Some(OrganizationRole::Member),
+            user_state: UserState::Suspended,
+            assignment_role: Some(ProjectRole::Operator),
+            idempotency_present: true,
+            authorization_generation: generation_before + 1,
+            audit: &[
+                (
+                    "project_role.add",
+                    suspension_after_assignment_id.as_uuid(),
+                    1,
+                ),
+                (
+                    "user.suspend",
+                    suspension_after_assignment_user.as_uuid(),
+                    1,
+                ),
+            ],
+        },
+    )
+    .await;
+
+    let (suspension_before_assignment_user, suspension_before_assignment_member) =
+        create_role_race_member(
+            persistence.as_ref(),
+            owner,
+            10_106,
+            "suspension-before-assignment",
+            "suspension-before-assignment@example.invalid",
+            0x65,
+        )
+        .await;
+    let suspension_before_assignment_id = ProjectRoleAssignmentId::generate();
+    let suspension_before_assignment_key = test_idempotency(0x85);
+    let generation_before =
+        organization_generation(&migration_url, organization_id, admin_identity.user_id).await;
+    let (entered, release) = install_user_lock_barrier(suspension_before_assignment_user);
+    let suspension_first = {
+        let persistence = Arc::clone(&persistence);
+        tokio::spawn(async move {
+            persistence
+                .transition_user(
+                    global_admin,
+                    &AdministrativeReason::new("Suspend before assignment").unwrap(),
+                    suspension_before_assignment_user,
+                    Revision::new(1).unwrap(),
+                    UserState::Suspended,
+                    &[10_001],
+                )
+                .await
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), entered.wait())
+        .await
+        .expect("suspension must pause after locking the target user");
+    let mut assignment_second = {
+        let replica = Arc::clone(&replica);
+        let grant = authorize_project::<ManageProjectRoleAssignments>(
+            persistence.as_ref(),
+            owner_authenticated,
+            project_id,
         )
         .await
         .unwrap();
+        tokio::spawn(async move {
+            replica
+                .add_project_role(
+                    grant,
+                    None,
+                    AddProjectRoleCommand {
+                        assignment_id: suspension_before_assignment_id,
+                        membership_id: suspension_before_assignment_member.id,
+                        role: ProjectRole::Operator,
+                        idempotency: suspension_before_assignment_key,
+                    },
+                )
+                .await
+        })
+    };
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), &mut assignment_second)
+            .await
+            .is_err(),
+        "assignment must block on the suspension transaction's target-user lock"
+    );
+    release.wait().await;
+    suspension_first.await.unwrap().unwrap();
+    assert_eq!(
+        assignment_second.await.unwrap(),
+        Err(TenancyFailure::NotFound)
+    );
+    assert_role_race_state(
+        &migration_url,
+        organization_id,
+        owner_identity.user_id,
+        suspension_before_assignment_member.id,
+        suspension_before_assignment_user,
+        suspension_before_assignment_id,
+        &suspension_before_assignment_key.key_hash,
+        RoleRaceStateExpectation {
+            membership_role: Some(OrganizationRole::Member),
+            user_state: UserState::Suspended,
+            assignment_role: None,
+            idempotency_present: false,
+            authorization_generation: generation_before,
+            audit: &[
+                (
+                    "project_role.add",
+                    suspension_before_assignment_id.as_uuid(),
+                    0,
+                ),
+                (
+                    "user.suspend",
+                    suspension_before_assignment_user.as_uuid(),
+                    1,
+                ),
+            ],
+        },
+    )
+    .await;
 
     // Promotion implicitly revokes every explicit assignment. Demotion never
     // resurrects one, and a fresh assignment is removed with membership.
