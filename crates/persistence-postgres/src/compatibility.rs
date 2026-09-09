@@ -709,7 +709,7 @@ async fn verify_acl_contract(
 async fn verify_structure(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let structure: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 62 AND bool_and( \
+         (SELECT count(*) = 63 AND bool_and( \
                  (class.relkind = 'r' AND class.relname IN (\
                      '_sqlx_migrations', 'users', 'organizations', 'github_identities', \
                      'github_verified_emails', 'oauth_authorization_attempts', \
@@ -721,6 +721,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                      '_sqlx_migrations_pkey', 'users_pkey', 'organizations_pkey', \
                      'github_identities_pkey', 'github_identities_github_user_id_key', \
                      'github_verified_emails_pkey', 'github_verified_emails_one_primary', \
+                     'github_verified_emails_normalized_email', \
                      'oauth_authorization_attempts_pkey', 'oauth_authorization_attempts_state_hash', \
                      'oauth_authorization_attempts_expiry', 'oauth_completion_results_pkey', \
                      'oauth_completion_results_expiry', 'sessions_pkey', \
@@ -797,7 +798,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                  ('project_role_assignments_membership_role_member', \
                     'CHECK ((membership_role = ''member''::text))') \
              ) expected(name, definition) ON expected.name = cst.conname) \
-         AND (SELECT count(*) = 47 AND bool_and(index.indisvalid AND index.indisready) \
+         AND (SELECT count(*) = 48 AND bool_and(index.indisvalid AND index.indisready) \
              FROM pg_catalog.pg_index index \
              JOIN pg_catalog.pg_class class ON class.oid = index.indrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \

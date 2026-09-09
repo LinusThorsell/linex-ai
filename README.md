@@ -4,6 +4,11 @@ Linex has completed its foundation and M2.1–M2.4 identity, tenancy, and author
 
 `spec.md` is the authoritative product and architecture contract. `docs/implementation-plan.md` defines the ordered work packages used to implement it.
 
+ADR-0016/M2R has moved PostgreSQL business behavior into typed Rust and frozen rewritten
+migrations 1–8. M2R.3 passed its confirmed fixed-project reset, clean schema-8 bootstrap, final
+catalog/plan qualification, and verification gates on 2026-09-09. Milestone 2R is complete and
+Milestone 3 may begin in the implementation-plan order.
+
 ## Development
 
 On NixOS, enter the pinned development environment and install the frozen JavaScript dependency graph:

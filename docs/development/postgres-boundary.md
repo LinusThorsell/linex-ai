@@ -12,18 +12,24 @@ The boundary has two deliberately separate machine-readable layers:
   compatibility/integration catalog references. It detects an incomplete or stale inventory but
   does not authorize additions.
 
-The fixed policy remains delete-only throughout M2R. M2R.2 consumed every temporary-debt
-definition, trigger, and Rust caller and regenerated only the observations; it did not edit or
-refingerprint the authority. Adding a helper, trigger, application caller, debt occurrence,
-built-in helper call, or broader grant still fails even if the generated file is refreshed. Such
-an expansion requires an owner-approved superseding ADR.
+The fixed policy remains the immutable delete-only M2R.1 record. M2R.2 consumed every
+temporary-debt definition, trigger, and Rust caller and regenerated only the observations; it did
+not edit or refingerprint the authority. M2R.3 adds an independent final-state invariant directly
+to the checker: exactly the 11 approved helper identities/15 historical definitions must remain,
+the latest definitions must be ten invokers plus the sole
+`context_user_is_active()/function` definer, and both triggers and production/test Rust SQLx
+routine calls must be empty. Therefore refreshing observations cannot reauthorize even an exact
+former debt definition, trigger, legacy call, direct helper call, or a new helper. Any expansion
+requires an owner-approved superseding ADR.
 
-The post-M2R.2 generated source state is 11 helper identities represented by 15 historical
+The final generated source state is 11 helper identities represented by 15 historical
 definitions, zero removable definitions, zero triggers, zero Rust user-defined-routine calls, 37
 historical policy-helper references, 30 final policies, seven policy removals, 22 routine
 grant/revoke statements, and 17 exact catalog references. The maximum set did not become an
-editable inventory: `postgres-boundary-policy.json` retains SHA-256
-`2d66ef81a88232d615ede6d19a2853d70ccc38dd441d28e96b7cc89e19fdd6c2`.
+editable inventory: `postgres-boundary-policy.json` retains raw-file SHA-256
+`2d66ef81a88232d615ede6d19a2853d70ccc38dd441d28e96b7cc89e19fdd6c2`, while the checker's
+format-independent canonical JSON anchor remains
+`89005b2f899819d0865cfb67d68dffb0f1d5a2d8d6767ae0a3fd9a659bfcc89c`.
 
 All remaining routines are side-effect-free and policy-only. Ten are `SECURITY INVOKER`.
 `context_user_is_active()` is the sole `SECURITY DEFINER` helper because querying the context
@@ -60,7 +66,9 @@ The checker:
 - snapshots exact routine references in the Rust compatibility checker and JavaScript integration
   catalog tests; and
 - labels every observed routine definition, trigger, and Rust call site with exactly one M2R
-  disposition.
+  disposition; and
+- applies the fixed post-M2R state after the historical maximum-policy check, so observation
+  regeneration cannot restore any consumed debt.
 
 ## Commands
 
@@ -76,12 +84,44 @@ Inspect newly observed evidence without changing files:
 node tooling/checks/postgres-boundary.mjs --observe
 ```
 
-After an authorized delete-only M2R change, regenerate the evidence with:
+After an authorized forward change affects the observed catalog evidence, regenerate it with:
 
 ```sh
 node tooling/checks/postgres-boundary.mjs --write-observations
 ```
 
-Always review the generated diff. Regeneration is not an escape hatch: the independent policy is
-validated first and rejects any expansion. The enforced check is part of `make lint`, and its
-adversarial fixtures run through `make test-unit`.
+Always review the generated diff. Regeneration is not an escape hatch: the historical policy and
+fixed final-state invariant are validated first and reject expansion. The enforced check is part
+of `make lint`, and its adversarial fixtures run through `make test-unit`.
+
+Migrations 1–8 have a separate raw-byte SHA-384 freeze:
+
+```sh
+node tooling/checks/migration-freeze.mjs
+```
+
+That manifest fixes every filename and byte. Mutation, removal, rename, duplicate entries,
+malformed aliases occupying a frozen version, or version substitution fails with the instruction
+to add migration 9 or later; an actual version-9 file is accepted. This check also runs in
+`make lint` and has mutation/rename/duplication/substitution/removal/forward-addition regressions
+in `make test-unit`.
+
+## Downstream Rust/SQL review checklist
+
+For every database-backed package after M2R:
+
+- keep decisions, validation, authorization, lifecycle, idempotency, cleanup eligibility, and
+  orchestration in typed Rust application/domain code;
+- keep adapter SQL parameterized and limited to reads, transactions, explicit row/advisory locks,
+  PostgreSQL-observed time, compare-and-swap writes, bounded cleanup, and mechanical DML;
+- preserve the documented global lock order and add forced-overlap tests for a new competing path;
+- never call an RLS helper or other user-defined routine from production or test SQLx, and never
+  add a business routine or ordinary/constraint/event trigger;
+- add a new side-effect-free RLS helper only after an owner-approved superseding ADR, with exact
+  body/search-path/security/EXECUTE/readiness/adversarial coverage;
+- add schema changes only as forward migration 9 or later; never edit, rename, remove, or replace
+  migrations 1–8 or repair `_sqlx_migrations`;
+- keep runtime grants minimal, force RLS on every product table, retain explicit organization
+  context plus server-side RBAC, and add negative cross-tenant/direct-DML tests; and
+- update compatibility catalogs, generated observations, traceability, threat evidence, clean and
+  prefix-upgrade coverage, and representative plans together with the implementation.

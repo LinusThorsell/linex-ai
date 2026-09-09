@@ -578,6 +578,26 @@ async fn postgres_m2_2_contract() {
     assert_eq!(persistence.readiness().await, ReadinessState::Ready);
     persistence.close().await;
 
+    // Every exact current-baseline prefix must upgrade through the same
+    // embedded forward-only path; no prefix needs history repair.
+    for through in 1..=7 {
+        reset_schema(&migration_url).await;
+        let mut prefix_connection = migration_connection(&migration_url).await;
+        embedded_migrator()
+            .run_to(through, &mut prefix_connection)
+            .await
+            .unwrap();
+        drop(prefix_connection);
+        migrate(&runtime_url, &migration_url).await;
+        let mut upgraded_connection = migration_connection(&migration_url).await;
+        let upgraded_versions: Vec<i64> =
+            sqlx::query_scalar("SELECT version FROM linex._sqlx_migrations ORDER BY version")
+                .fetch_all(&mut upgraded_connection)
+                .await
+                .unwrap();
+        assert_eq!(upgraded_versions, [1, 2, 3, 4, 5, 6, 7, 8]);
+    }
+
     reset_schema(&migration_url).await;
     let mut migration = migration_connection(&migration_url).await;
     embedded_migrator().run_to(3, &mut migration).await.unwrap();

@@ -51,6 +51,9 @@ CREATE UNIQUE INDEX github_verified_emails_one_primary
 ON linex.github_verified_emails (user_id)
 WHERE is_primary;
 
+CREATE INDEX github_verified_emails_normalized_email
+ON linex.github_verified_emails (normalized_email, user_id);
+
 CREATE TABLE linex.oauth_authorization_attempts (
     id uuid PRIMARY KEY,
     state_hash bytea,

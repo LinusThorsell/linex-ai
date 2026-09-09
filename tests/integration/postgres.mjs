@@ -103,6 +103,27 @@ function psql(databaseName, sql) {
   );
 }
 
+function psqlPlanFixture(databaseName, sql) {
+  return run(
+    'docker',
+    [
+      'exec',
+      '-i',
+      container,
+      'psql',
+      '-X',
+      '-tA',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-U',
+      'postgres',
+      '-d',
+      databaseName,
+    ],
+    { input: sql },
+  );
+}
+
 function psqlAs(databaseName, role, password, sql) {
   return run(
     'docker',
@@ -126,6 +147,17 @@ function psqlAs(databaseName, role, password, sql) {
     ],
     { input: sql, sensitive: true },
   );
+}
+
+function assertIndexPlan(name, sql, indexes, forbidden = []) {
+  const plan = psql(database, `EXPLAIN (COSTS OFF) ${sql};\n`);
+  for (const index of indexes) {
+    if (!plan.includes(index)) fail(`${name} did not select ${index}: ${plan}`);
+  }
+  for (const node of forbidden) {
+    if (plan.includes(node)) fail(`${name} unexpectedly selected ${node}: ${plan}`);
+  }
+  return plan;
 }
 
 async function assertReadiness(port, expectedStatus, context) {
@@ -846,6 +878,239 @@ ALTER TABLE linex.organizations ADD CONSTRAINT organizations_id_uuid_v7 CHECK (
   );
   await assertReadiness(managerPort, 200, 'restored UUIDv7 constraint definition');
   psql(database, `DELETE FROM linex.users WHERE id = '${policyActorId}';\n`);
+
+  // Representative-scale plans must select the indexes that make the
+  // Rust-owned bounded operations viable. The planner is not forced away from
+  // sequential scans; these are real PostgreSQL 18 choices after ANALYZE.
+  const planActorId = '01991e31-6b31-7000-8000-000000001001';
+  const planMemberUserId = '01991e31-6b31-7000-8000-000000001002';
+  const planOrganizationId = '01991e31-6b31-7000-8000-000000002001';
+  const planMembershipId = '01991e31-6b31-7000-8000-000000003001';
+  const planProjectId = '01991e31-6b31-7000-8000-000000004001';
+  psqlPlanFixture(
+    database,
+    `CREATE TEMP TABLE plan_users AS
+SELECT n, uuidv7() AS id FROM generate_series(1, 12000) AS generated(n);
+INSERT INTO linex.users(id, created_at, lifecycle_state, revision, updated_at)
+VALUES
+  ('${planActorId}', now(), 'active', 1, now()),
+  ('${planMemberUserId}', now(), 'active', 1, now());
+INSERT INTO linex.users(id, created_at, lifecycle_state, revision, updated_at)
+SELECT id, now(), 'active', 1, now() FROM plan_users;
+INSERT INTO linex.github_identities(
+  user_id, github_user_id, login, display_name, verified_email_status,
+  created_at, profile_refreshed_at, email_snapshot_refreshed_at
+) VALUES
+  ('${planActorId}', 800001, 'plan-actor', 'Plan actor', 'available', now(), now(), now()),
+  ('${planMemberUserId}', 800002, 'plan-member', 'Plan member', 'available', now(), now(), now());
+INSERT INTO linex.github_identities(
+  user_id, github_user_id, login, display_name, verified_email_status,
+  created_at, profile_refreshed_at, email_snapshot_refreshed_at
+)
+SELECT id, 900000 + n, 'plan-user-' || n, 'Plan user ' || n, 'available', now(), now(), now()
+FROM plan_users;
+INSERT INTO linex.github_verified_emails(
+  user_id, original_email, normalized_email, is_primary, snapshot_refreshed_at
+) VALUES
+  ('${planActorId}', 'plan-actor@example.invalid', 'plan-actor@example.invalid', true, now()),
+  ('${planMemberUserId}', 'plan-target@example.invalid', 'plan-target@example.invalid', true, now());
+INSERT INTO linex.github_verified_emails(
+  user_id, original_email, normalized_email, is_primary, snapshot_refreshed_at
+)
+SELECT id, 'plan-' || n || '@example.invalid', 'plan-' || n || '@example.invalid', true, now()
+FROM plan_users;
+INSERT INTO linex.organizations(
+  id, created_at, display_name, lifecycle_state, revision, updated_at,
+  created_by_user_id, authorization_generation
+) VALUES ('${planOrganizationId}', now(), 'Plan organization', 'active', 1, now(), '${planActorId}', 1);
+INSERT INTO linex.organizations(
+  id, created_at, display_name, lifecycle_state, revision, updated_at,
+  created_by_user_id, authorization_generation
+)
+SELECT uuidv7(), now(), 'Plan organization ' || n, 'active', 1, now(), '${planActorId}', 1
+FROM generate_series(1, 12000) AS generated(n);
+INSERT INTO linex.organization_memberships(
+  id, organization_id, user_id, role, revision, created_at, updated_at
+) VALUES
+  (uuidv7(), '${planOrganizationId}', '${planActorId}', 'owner', 1, now(), now()),
+  ('${planMembershipId}', '${planOrganizationId}', '${planMemberUserId}', 'member', 1, now(), now());
+CREATE TEMP TABLE plan_memberships AS
+SELECT plan_users.n, uuidv7() AS id, plan_users.id AS user_id FROM plan_users;
+INSERT INTO linex.organization_memberships(
+  id, organization_id, user_id, role, revision, created_at, updated_at
+)
+SELECT id, '${planOrganizationId}', user_id, 'member', 1, now(), now()
+FROM plan_memberships;
+INSERT INTO linex.projects(id, organization_id, created_by_user_id, created_at)
+VALUES ('${planProjectId}', '${planOrganizationId}', '${planActorId}', now());
+INSERT INTO linex.project_role_assignments(
+  id, organization_id, project_id, organization_membership_id,
+  membership_role, role, revision, created_at, updated_at
+) VALUES (
+  uuidv7(), '${planOrganizationId}', '${planProjectId}', '${planMembershipId}',
+  'member', 'viewer', 1, now(), now()
+);
+INSERT INTO linex.project_role_assignments(
+  id, organization_id, project_id, organization_membership_id,
+  membership_role, role, revision, created_at, updated_at
+)
+SELECT uuidv7(), '${planOrganizationId}', '${planProjectId}', id,
+  'member', 'viewer', 1, now(), now()
+FROM plan_memberships;
+INSERT INTO linex.sessions(
+  id, user_id, verifier_hash, created_at, last_seen_at,
+  inactivity_expires_at, absolute_expires_at,
+  inactivity_timeout_seconds, csrf_token
+)
+SELECT uuidv7(), id, decode(lpad(to_hex(n), 64, '0'), 'hex'),
+  now() - interval '10 days', now() - interval '1 day',
+  CASE WHEN n % 2 = 0 THEN now() - interval '1 hour' ELSE now() + interval '1 day' END,
+  now() + interval '10 days', 604800,
+  decode(lpad(to_hex(n + 20000), 64, '0'), 'hex')
+FROM plan_users;
+INSERT INTO linex.platform_idempotency_records(
+  id, actor_user_id, operation, key_hash, request_fingerprint,
+  response_status, response_body, created_at, expires_at
+)
+SELECT uuidv7(), '${planActorId}', 'organization.create',
+  decode(lpad(to_hex(n), 64, '0'), 'hex'),
+  decode(lpad(to_hex(n + 20000), 64, '0'), 'hex'),
+  201, '{}'::jsonb, now() - interval '23 hours',
+  CASE WHEN n % 2 = 0 THEN now() - interval '1 hour' ELSE now() + interval '1 hour' END
+FROM generate_series(1, 12000) AS generated(n);
+INSERT INTO linex.organization_idempotency_records(
+  id, organization_id, actor_user_id, operation, key_hash, request_fingerprint,
+  response_status, response_body, created_at, expires_at
+)
+SELECT uuidv7(), '${planOrganizationId}', '${planActorId}', 'membership.add',
+  decode(lpad(to_hex(n), 64, '0'), 'hex'),
+  decode(lpad(to_hex(n + 20000), 64, '0'), 'hex'),
+  201, '{}'::jsonb, now() - interval '23 hours',
+  CASE WHEN n % 2 = 0 THEN now() - interval '1 hour' ELSE now() + interval '1 hour' END
+FROM generate_series(1, 12000) AS generated(n);
+ANALYZE linex.users;
+ANALYZE linex.organizations;
+ANALYZE linex.github_identities;
+ANALYZE linex.github_verified_emails;
+ANALYZE linex.sessions;
+ANALYZE linex.organization_memberships;
+ANALYZE linex.platform_idempotency_records;
+ANALYZE linex.organization_idempotency_records;
+ANALYZE linex.projects;
+ANALYZE linex.project_role_assignments;
+`,
+  );
+  assertIndexPlan(
+    'bounded session cleanup',
+    `SELECT id, revoked_at IS NOT NULL, revocation_reason,
+       inactivity_expires_at <= transaction_timestamp(),
+       absolute_expires_at <= transaction_timestamp()
+     FROM linex.sessions
+     WHERE 1000::integer BETWEEN 1 AND 1000
+       AND (revoked_at IS NOT NULL
+         OR inactivity_expires_at <= transaction_timestamp()
+         OR absolute_expires_at <= transaction_timestamp())
+     ORDER BY LEAST(inactivity_expires_at, absolute_expires_at), id
+     LIMIT 1000 FOR UPDATE SKIP LOCKED`,
+    ['sessions_cleanup', 'Limit', 'LockRows'],
+  );
+  assertIndexPlan(
+    'bounded platform idempotency cleanup',
+    `WITH expired AS (
+       SELECT id FROM linex.platform_idempotency_records
+       WHERE 1000::integer BETWEEN 1 AND 1000
+         AND expires_at <= transaction_timestamp()
+       ORDER BY expires_at, id LIMIT 1000 FOR UPDATE SKIP LOCKED
+     )
+     DELETE FROM linex.platform_idempotency_records AS record
+     USING expired WHERE record.id = expired.id`,
+    ['platform_idempotency_expiry', 'Limit', 'LockRows'],
+  );
+  assertIndexPlan(
+    'bounded organization idempotency cleanup',
+    `WITH expired AS (
+       SELECT id FROM linex.organization_idempotency_records
+       WHERE 1000::integer BETWEEN 1 AND 1000
+         AND expires_at <= transaction_timestamp()
+       ORDER BY expires_at, id LIMIT 1000 FOR UPDATE SKIP LOCKED
+     )
+     DELETE FROM linex.organization_idempotency_records AS record
+     USING expired WHERE record.id = expired.id`,
+    ['organization_idempotency_expiry', 'Limit', 'LockRows'],
+  );
+  assertIndexPlan(
+    'exact platform idempotency replacement',
+    `DELETE FROM linex.platform_idempotency_records
+     WHERE actor_user_id = '${planActorId}'
+       AND operation = 'organization.create'
+       AND key_hash = decode(lpad(to_hex(1), 64, '0'), 'hex')
+       AND expires_at <= transaction_timestamp()`,
+    ['platform_idempotency_scope_unique'],
+  );
+  assertIndexPlan(
+    'exact organization idempotency replacement',
+    `DELETE FROM linex.organization_idempotency_records
+     WHERE organization_id = '${planOrganizationId}'
+       AND actor_user_id = '${planActorId}'
+       AND operation = 'membership.add'
+       AND key_hash = decode(lpad(to_hex(1), 64, '0'), 'hex')
+       AND expires_at <= transaction_timestamp()`,
+    ['organization_idempotency_scope_unique'],
+  );
+  assertIndexPlan(
+    'normalized verified-email admission lookup',
+    `SELECT account.id, account.lifecycle_state, identity.login, identity.display_name
+     FROM linex.github_verified_emails email
+     JOIN linex.users account ON account.id = email.user_id
+     JOIN linex.github_identities identity ON identity.user_id = account.id
+     WHERE email.normalized_email = 'plan-target@example.invalid'
+     ORDER BY account.id LIMIT 2`,
+    ['github_verified_emails_normalized_email', 'users_pkey', 'github_identities_pkey'],
+    ['Seq Scan on github_verified_emails'],
+  );
+  assertIndexPlan(
+    'user serialization lock',
+    `SELECT lifecycle_state FROM linex.users WHERE id = '${planActorId}' FOR UPDATE`,
+    ['users_pkey', 'LockRows'],
+  );
+  assertIndexPlan(
+    'organization serialization lock',
+    `SELECT revision FROM linex.organizations WHERE id = '${planOrganizationId}' FOR UPDATE`,
+    ['organizations_pkey', 'LockRows'],
+  );
+  assertIndexPlan(
+    'final-owner count',
+    `SELECT count(*) FROM linex.organization_memberships
+     WHERE organization_id = '${planOrganizationId}' AND role = 'owner'`,
+    ['organization_memberships_owners'],
+  );
+  assertIndexPlan(
+    'ordered project-role cleanup',
+    `SELECT id, project_id, role, revision FROM linex.project_role_assignments
+     WHERE organization_id = '${planOrganizationId}'
+       AND organization_membership_id = '${planMembershipId}'
+     ORDER BY project_id, id FOR UPDATE`,
+    ['project_role_assignments_membership_cleanup', 'LockRows'],
+    ['Sort'],
+  );
+  assertIndexPlan(
+    'organization membership lookup',
+    `SELECT id, role, revision FROM linex.organization_memberships
+     WHERE organization_id = '${planOrganizationId}' AND user_id = '${planMemberUserId}'`,
+    ['organization_memberships_user_page'],
+  );
+  assertIndexPlan(
+    'current-user project access',
+    `SELECT 1 FROM linex.organization_memberships membership
+     LEFT JOIN linex.project_role_assignments assignment
+       ON assignment.organization_id = membership.organization_id
+      AND assignment.organization_membership_id = membership.id
+      AND assignment.project_id = '${planProjectId}'
+     WHERE membership.organization_id = '${planOrganizationId}'
+       AND membership.user_id = '${planMemberUserId}'
+       AND (membership.role = 'owner' OR assignment.id IS NOT NULL)`,
+    ['organization_memberships_user_page', 'project_role_assignments_membership_cleanup'],
+  );
 
   const testEnvironment = {
     ...process.env,

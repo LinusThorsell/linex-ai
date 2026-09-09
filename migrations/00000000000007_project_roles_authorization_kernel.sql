@@ -59,7 +59,12 @@ CREATE INDEX project_role_assignments_project_page
 ON linex.project_role_assignments (project_id, created_at, id);
 
 CREATE INDEX project_role_assignments_membership_cleanup
-ON linex.project_role_assignments (organization_id, organization_membership_id, id);
+ON linex.project_role_assignments (
+    organization_id,
+    organization_membership_id,
+    project_id,
+    id
+);
 
 CREATE INDEX project_role_assignments_organization_project
 ON linex.project_role_assignments (organization_id, project_id, id);

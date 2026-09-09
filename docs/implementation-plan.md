@@ -523,11 +523,12 @@ M2R.1 changed no migration, grant, constraint, RLS policy, compatibility checker
 fixture, public API, or product behavior. The only production Rust adjustment replaced three
 runtime string compositions with SQL-equivalent static constants so the checker can resolve
 their SQLx arguments; query text, binds, transaction boundaries, lock choice, and result handling
-are unchanged. Migrations 1–8 remain the M2.5 baseline and are not frozen by this package.
+are unchanged. At this M2R.1 handoff, migrations 1–8 remained the M2.5 baseline and were not
+frozen by this package.
 
 This record is the immutable pre-migration inventory. M2R.2 consumed its delete-only debt without
-changing the fixed policy; M2R.3 and Milestone 2R remain incomplete, so every Milestone 3–10
-package remains blocked.
+changing the fixed policy; at the M2R.1 handoff, M2R.3 and Milestone 2R remained incomplete, so
+every Milestone 3–10 package remained blocked.
 
 ### M2R.2 implementation record — complete
 
@@ -663,13 +664,121 @@ production Rust routine calls, zero removed-routine grants, and 17 exact pinned 
 records with no unapproved reference. The fixed M2R.1 policy and generated observation file did
 not change.
 
-This review remediation changed no SQL migration. Migrations 1–8 therefore remain the coherent,
-unreleased, reset-only ADR-0016 baseline; they are not frozen here. M2R.3 still owns the final
-reset/handoff audit and migration freeze.
+This review remediation changed no SQL migration. At this M2R.2 handoff, migrations 1–8 therefore
+remained the coherent, unreleased, reset-only ADR-0016 baseline and were not frozen; M2R.3 owned
+the final reset/handoff audit and migration freeze.
 
-M2R.2 is complete. M2R.3 parity qualification, final reset/handoff messaging, representative
-query-plan review, and migration freeze are the next permitted package. Milestone 2R and M2R.3
-remain incomplete, and Milestone 3–10 work remains blocked.
+M2R.2 was complete at this handoff. M2R.3 parity qualification, final reset/handoff messaging,
+representative query-plan review, and migration freeze were the next permitted package.
+Milestone 2R and M2R.3 remained incomplete, and Milestone 3–10 work remained blocked.
+
+### M2R.3 implementation record — complete
+
+M2R.3 independently requalified the M2R.2 boundary and added a final-state enforcement layer
+that is not derived from generated observations or the historical delete-only maximum. The source
+checker now requires exactly 11 RLS-helper identities represented by 15 migration definitions,
+with ten final invokers and the sole `context_user_is_active()` definer, and requires both the
+trigger set and all production/test Rust SQLx user-defined-routine call sites to be empty. A
+regression first demonstrates that the immutable M2R.1 maximum still recognizes an exact former
+direct-helper debt site, then proves the M2R.3 layer rejects it. The same layer rejects a former
+business routine, any trigger, a new helper, or count drift even if observations are regenerated.
+The M2R.1 policy remains byte-for-byte unchanged with raw SHA-256
+`2d66ef81a88232d615ede6d19a2853d70ccc38dd441d28e96b7cc89e19fdd6c2` and canonical checker
+anchor `89005b2f899819d0865cfb67d68dffb0f1d5a2d8d6767ae0a3fd9a659bfcc89c`.
+
+The independent catalog audit retains 11 logical helpers/15 historical definitions, zero
+removable definitions, zero triggers, zero Rust routine callers, 30 final RLS policies, 45
+relation privileges, six column privileges, 22 routine ACL changes, and 120 user-column
+attributes. The final structural catalog has 63 relation/index objects and 48 `pg_index` rows:
+the increase of one over the M2R.2 observation is the normalized verified-email lookup index.
+Every helper body, policy expression, owner, grant, forced-RLS attribute, removed signature, and
+unexpected object remains independently readiness-checked.
+
+Representative PostgreSQL 18 plans were evaluated with analyzed scale fixtures and normal planner
+settings. A 50,000-email precondition selected a sequential scan and removed 49,999 rows by
+filter, so migration 3 now adds
+`github_verified_emails_normalized_email(normalized_email,user_id)`; the resulting admission plan
+uses that index only, then `users_pkey` and `github_identities_pkey`. Migration 7's existing
+`project_role_assignments_membership_cleanup` now orders
+`(organization_id,organization_membership_id,project_id,id)`, matching the query's equality
+prefix and `(project_id,id)` lock order without a Sort node. Automated unforced scale plans also
+select `sessions_cleanup`, both idempotency expiry indexes, both exact-scope idempotency unique
+indexes, both row-lock primary keys, the partial Owner index, membership lookup, and current-user
+project-access indexes. The complete PostgreSQL parity/concurrency/isolation suite passes with
+these assertions, and every exact current migration prefix 1–7 upgrades to version 8.
+
+The final rewritten baseline is frozen by exact filename plus raw SHA-384:
+
+| Version | Filename                                                    | SHA-384                                                                                            |
+| ------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 1       | `00000000000001_identity_tenant_foundation.sql`             | `127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb` |
+| 2       | `00000000000002_rls_context_and_runtime_grants.sql`         | `9d86200c98bae16e33737c87d1fbace0c10202b31ef9fdb9259cd482a69edef356b96e0f91b13dbd1b1f3937141ca924` |
+| 3       | `00000000000003_github_oauth_identity.sql`                  | `228df0179c7877702b0a99e8c59f3dd402da6f3660d8b2af12b5bf36a2ffe6dad502d375710a170c9032581927346a4e` |
+| 4       | `00000000000004_server_side_sessions.sql`                   | `b0a34003aebf1b85c18e1e9cefa55bccc4d9e3a98c2735fe9d468f79647ce5d7c035ad85930c122ec84f40c754a2f3c5` |
+| 5       | `00000000000005_retain_session_rotation_lineage.sql`        | `d93e0d369bcee0cf829a85536ef61d5e0bdd2e20ceece19b36309453f421a9cf66fcd1466c48051406fea59a58125675` |
+| 6       | `00000000000006_organization_membership_administration.sql` | `fdf9fcd6c29334c7ac29aa8210f431a2f50c54b0751f5c8197edd951bc4716ffb3edc41f9e903da57520e9d224a4cf3e` |
+| 7       | `00000000000007_project_roles_authorization_kernel.sql`     | `6aa1e5a8ca16e96321a10eaa02435b9faf350d97b48a28b726f4f0cbb8a854c4a35cb7440c115b8a21e4b8906abe74ec` |
+| 8       | `00000000000008_tenant_rls_safe_projections.sql`            | `7b908264e2d2c2992e8e33f17af216506236dd566c67248a63ab54197a8ca70192266397d2eea1c78b5381743be225dc` |
+
+`tooling/checks/migration-freeze.mjs` runs in `make lint`; unit regressions cover a one-byte
+mutation, rename, version substitution, removal, duplicate version/name entries (including a
+malformed filename alias), and permitted migration 9 addition. Its failure message directs
+authors to a new forward migration numbered 9 or later. No subsequent correction may rewrite
+versions 1–8.
+
+The product owner confirmed that no legacy Linex database is deployed and chose ordinary SQLx
+checksum/readiness failure plus the scoped disposable development reset over a special abandoned-
+history runtime classifier. There is no in-place upgrade or history-repair path and
+`_sqlx_migrations` must never be edited. This does not alter production compatibility because the
+ADR-0016 rewrite is explicitly pre-deployment; all post-acceptance changes are forward-only.
+
+The final 2026-09-09 verification after the clean bootstrap passed the direct boundary and
+migration-freeze checkers, their repository regressions, `make fmt`, `make fmt-check`,
+`make lint`, `make test-unit`, `make test-integration`, `make compose-smoke`, and
+`git diff --check`. `make generate-check` was not repeated because no OpenAPI or generated-client
+input changed; no Svelte file changed, so the Svelte autofixer and `make test-e2e` were not
+triggered.
+
+Residual database-boundary risk remains deliberately narrow: the sole recursion-breaking definer
+helper and the trusted migration owner still require review, and PostgreSQL plan selection can
+change with materially different data distributions. Exact helper/readiness checks, least
+privilege, adversarial boundary tests, and representative unforced plans cover those risks at the
+M2R gate; later production-scale qualification remains owned by its scheduled milestones.
+
+The 2026-09-09 read-only reset inventory resolved exactly:
+
+- containers: `linex-dev-manager-1`, `linex-dev-manager-migrate-1`,
+  `linex-dev-postgres-bootstrap-1`, `linex-dev-fake-github-1`,
+  `linex-dev-fake-codex-1`, `linex-dev-fake-hetzner-1`, `linex-dev-fake-plane-1`,
+  `linex-dev-postgres-1`, `linex-dev-github-oauth-fake-1`,
+  `linex-dev-object-store-init-1`, `linex-dev-object-store-1`, and
+  `linex-dev-manager-ui-1`;
+- networks: `linex-dev_database`, `linex-dev_edge`, `linex-dev_github-oauth`,
+  `linex-dev_github-oauth-browser`, `linex-dev_providers`, and `linex-dev_storage`;
+- volumes: `linex-dev_cargo-git`, `linex-dev_cargo-registry`, `linex-dev_cargo-target`,
+  `linex-dev_object-store-data`, `linex-dev_postgres-data`,
+  `linex-dev_ui-package-node-modules`, `linex-dev_ui-root-node-modules`, and
+  `linex-dev_ui-sveltekit`; and
+- the 40 KiB `.local/compose` directory with generated files
+  `secrets/database_migration_url`, `secrets/database_runtime_url`,
+  `secrets/github_oauth_client_secret`, `secrets/postgres_migration_password`,
+  `secrets/postgres_operator_password`, `secrets/postgres_runtime_password`,
+  `secrets/s3_access_key`, and `secrets/s3_secret_key`; their contents were not read.
+
+After explicit product-owner confirmation, `CONFIRM=reset-linex-dev make reset-local` removed
+only that inventory and an independent postcondition found no matching container, network,
+volume, or `.local/compose` directory. `make dev` then recreated the stack from a blank volume:
+readiness returned exact HTTP 200 `{"status":"ready"}`, `_sqlx_migrations` contained exactly eight
+successful ordered rows for versions 1–8 with version 8 current, and the clean live catalog
+reported 11 routines (ten invokers and the sole definer), zero ordinary/event triggers, 30
+policies, 45 relation privileges, six column privileges, 63 relation/index objects, 48 indexes,
+and 120 user-column attributes. `linex_runtime` owned no object and retained no superuser, login,
+database/role creation, replication, or RLS-bypass attribute. `make stop` then stopped the clean
+stack while preserving its new volumes and generated credentials.
+
+M2R.3 and Milestone 2R are complete. Milestone 3 is unblocked and may proceed only in the package
+order and boundaries below. Migrations 1–8 are permanently frozen; every later SQL correction is
+a new forward migration numbered 9 or later.
 
 ## Milestone 3 — Projects and connections
 

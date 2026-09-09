@@ -8,24 +8,31 @@ grants, and forced RLS before reporting ready.
 
 ## M2R transition and mandatory local reset
 
-The detailed schema-8 catalog below describes the rewritten M2R.2 database.
+The detailed schema-8 catalog below describes the rewritten M2R database.
 Application-callable routines and business triggers have been removed; the
 remaining 11 user-defined routines are side-effect-free, policy-only RLS
-helpers. M2R.3 and Milestone 2R are not complete, so do not begin Milestone 3+
-implementation or add another routine/trigger.
+helpers. M2R.3 qualification and its explicitly confirmed clean local
+reset/bootstrap completed on 2026-09-09, so Milestone 3 may begin in the
+implementation-plan order. The permanent routine/trigger boundary below
+remains binding.
 
 ADR-0016 authorizes migrations 1–8 to be rewritten in place because Linex has
 not been deployed and every current database is disposable. During M2R, a
 checksum mismatch with a database created from the old files is expected and
-is not an upgrade case. Do not edit `_sqlx_migrations`, preserve old checksums,
-or build a compatibility shim. Stop the local stack and use the explicitly
-confirmed, project-scoped `make reset-local` workflow, then recreate it from
-the rewritten migrations. This destroys the local Linex PostgreSQL and object
-data and cannot be recovered through Linex.
+is not an upgrade case. No legacy-specific runtime classifier is needed because
+Linex has no deployed legacy database: ordinary SQLx checksum/readiness failure
+is the fail-closed signal. Do not edit `_sqlx_migrations`, preserve old
+checksums, or build a compatibility shim. Stop the local stack and use the
+explicitly confirmed, project-scoped `make reset-local` workflow, then recreate
+it from the rewritten migrations. This destroys the local Linex PostgreSQL and
+object data and cannot be recovered through Linex.
 
-M2R acceptance freezes the rewritten migrations 1–8. After that point, and for
-every non-disposable/deployed database, the ordinary forward-only recovery
-rules in this document apply without exception.
+M2R.3 now enforces exact filenames and raw SHA-384 bytes for rewritten
+migrations 1–8 through `tooling/checks/migration-freeze.mjs` and `make lint`.
+Mutation, rename, removal, duplication/malformed aliasing, or version
+substitution fails with an instruction to add migration 9 or later. The final
+local reset/bootstrap is accepted, so the ordinary forward-only recovery rules
+in this document now apply without exception.
 
 ## Ownership model
 
@@ -99,7 +106,7 @@ The initial forward-only versions are:
 7. `project_roles_authorization_kernel`: adds the minimal project authorization root, Member-only project roles backed by a check and composite foreign key, organization authorization generations, project-attributed audit, and exact project/assignment RLS and grants. It defines no business routine or trigger.
 8. `tenant_rls_safe_projections`: forces RLS over all product tables, installs final context/access helpers and projections, adds session cleanup/user-serialization policies, and completes the exact 11-helper/30-policy catalog without an email-admission routine.
 
-Versions 1–7 are migratable internal upgrade boundaries but are not serve-compatible with the M2R.2 binary, which supports exactly version 8. SQLx embeds the files, records SHA-384 checksums in `linex._sqlx_migrations`, wraps each file in a transaction, rejects dirty/missing/checksum-drifted history, and uses a PostgreSQL advisory lock. A second migration invocation waits and then validates the converged history. Version 6 requires the unreleased organization scaffold to be empty and fails transactionally otherwise; operators must inspect and safely reconcile such pre-release rows before a forward retry.
+Versions 1–7 are migratable internal upgrade boundaries but are not serve-compatible with the M2R binary, which supports exactly version 8. The integration suite proves every exact current prefix 1–7 upgrades through the embedded path. SQLx embeds the files, records SHA-384 checksums in `linex._sqlx_migrations`, wraps each file in a transaction, rejects dirty/missing/checksum-drifted history, and uses a PostgreSQL advisory lock. A second migration invocation waits and then validates the converged history. Version 6 requires the unreleased organization scaffold to be empty and fails transactionally otherwise; operators must inspect and safely reconcile such pre-release rows before a forward retry.
 
 Version 4 intentionally revokes every schema-v3 session with reason
 `schema_upgrade`. Linex was not publicly launched, so there is no lazy CSRF
@@ -282,6 +289,41 @@ locks only its organization row and therefore neither revokes global sessions
 nor blocks another organization. Cleanup locks only deterministically ordered
 eligible rows and skips a row held by another connection.
 
+## M2R.3 catalog and plan qualification
+
+The final source/live boundary is exact: 11 logical helper identities represented by 15
+historical definitions; ten final `SECURITY INVOKER` helpers and the sole
+`context_user_is_active()` `SECURITY DEFINER` helper; zero removable definitions; zero ordinary,
+constraint, or event triggers; zero production/test Rust SQLx calls to user-defined routines; 30
+final RLS policies; 45 relation privileges; six column privileges; 22 routine ACL changes; and
+120 user-column attributes. The two plan-driven indexes bring the exact `linex` catalog to 63
+relation/index objects and 48 `pg_index` rows. Readiness and the integration suite verify this
+catalog, canonical policy/helper bodies, ownership, grants, RLS force state, and the absence of
+all removed identities independently of source observations.
+
+The M2R.3 planner audit uses analyzed representative-scale data without disabling sequential
+scans. It proves these selections:
+
+- `sessions_cleanup` for bounded session candidates;
+- `platform_idempotency_expiry` and `organization_idempotency_expiry` for bounded oldest-expired
+  candidate locking (the outer mechanical DELETE join may independently choose a sequential scan);
+- `platform_idempotency_scope_unique` and `organization_idempotency_scope_unique` for exact-key
+  expired replacement;
+- `github_verified_emails_normalized_email`, followed by `users_pkey` and
+  `github_identities_pkey`, for normalized-email admission;
+- `users_pkey` and `organizations_pkey` for serialization locks;
+- `organization_memberships_owners` for final-Owner counting;
+- `project_role_assignments_membership_cleanup` for filter-and-order cleanup with no Sort node;
+  and
+- `organization_memberships_user_page` plus
+  `project_role_assignments_membership_cleanup` for membership/current-user project access.
+
+Before the normalized-email index was added, an independently seeded 50,000-row audit selected a
+sequential scan and removed 49,999 rows by filter. The final
+`(normalized_email,user_id)` index produces an index-only admission scan. The project-role cleanup
+index is ordered `(organization_id,organization_membership_id,project_id,id)` to match the
+authoritative `(project_id,id)` lock order after its equality prefix.
+
 ## Readiness failures
 
 Readiness executes a fresh three-second-bounded check. It returns the public `not_ready` response for:
@@ -308,6 +350,6 @@ Any future destructive migration requires a separate ADR, a verified recovery po
 
 ## Disposable integration suite
 
-`make test-integration` requires Docker and OpenSSL from the Nix shell. It first performs a bounded locked Manager build, then uses the digest-pinned official PostgreSQL 18.6 image, creates unique synthetic roles/database/container/network/temp files, runs a blank-database `serve` check, invokes `make migrate`, and executes the Rust migration/role/RLS/history/TLS contract. Building before the service-start deadline keeps the liveness assertion independent of cold CI compilation time. A Manager that exits or misses that deadline reports only bounded, credential-canary-checked startup output. The suite fails if Docker/PostgreSQL is unavailable or if exactly one aggregate contract entry point does not run. Its cleanup removes only that run's exact container, network, and temporary directory; it performs no prune or broad deletion.
+`make test-integration` requires Docker and OpenSSL from the Nix shell. It first performs a bounded locked Manager build, then uses the digest-pinned official PostgreSQL 18.6 image, creates unique synthetic roles/database/container/network/temp files, runs a blank-database `serve` check, invokes `make migrate`, and executes the Rust migration/role/RLS/history/TLS contract. Building before the service-start deadline keeps the liveness assertion independent of cold CI compilation time. A Manager that exits or misses that deadline reports only bounded, credential-canary-checked startup output. The suite also runs unforced representative-scale plan assertions and every current migration prefix before executing all four aggregate Rust database contract entry points. It fails if Docker/PostgreSQL is unavailable or any expected case does not run. Its cleanup removes only that run's exact container, network, and temporary directory; it performs no prune or broad deletion.
 
 `make compose-smoke` separately verifies the local bootstrap identities, exact ownership/grants/RLS catalog, schema version 8, migration-service gating, runtime-only Manager environment, readiness, zero-exit graceful PostgreSQL stop, restart without crash recovery, persistence, and exact isolated cleanup. It never substitutes for the TLS integration suite.

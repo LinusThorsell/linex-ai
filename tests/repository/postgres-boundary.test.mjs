@@ -12,6 +12,8 @@ import {
   parseRoutineReferences,
   parseRoutineDefinition,
   splitSqlStatements,
+  validateM2rFinalState,
+  validateM2rRetiredDebtMaximum,
   validateMigrationPolicy,
   validateProductionRustFile,
   validateProductionRustSource,
@@ -173,6 +175,89 @@ test('generated evidence cannot authorize equal-count routine or caller swaps', 
     /delete-only maximum.*new_helper=1/,
   );
   assert.throws(() => validateRustDebtMaximum([approved, approved], policy), /delete-only maximum/);
+});
+
+test('generated evidence cannot reauthorize any debt after the fixed M2R final boundary', () => {
+  const finalState = {
+    routines: observations.routine_definitions,
+    rust_calls: [],
+    triggers: [],
+  };
+  assert.doesNotThrow(() => validateM2rFinalState(finalState));
+
+  const [, retiredRoutineHash] = policy.temporary_debt.routine_definition_maximum
+    .find((entry) => entry.startsWith('linex.lock_session_user(uuid)/function|'))
+    .split('|');
+  const retiredRoutine = {
+    argument_types: ['uuid'],
+    definition_sha256: retiredRoutineHash,
+    kind: 'function',
+    line: 1,
+    migration: 'migrations/00000000000004_server_side_sessions.sql',
+    name: 'lock_session_user',
+    schema: 'linex',
+    security: 'invoker',
+  };
+  assert.doesNotThrow(() =>
+    validateM2rRetiredDebtMaximum(
+      { routines: [retiredRoutine], rust_calls: [], triggers: [] },
+      policy,
+    ),
+  );
+  assert.throws(
+    () =>
+      validateM2rFinalState({
+        ...finalState,
+        routines: [...finalState.routines, retiredRoutine],
+      }),
+    /outside the fixed M2R final RLS-helper set.*lock_session_user/,
+  );
+
+  const [retiredTriggerName, retiredTriggerHash] =
+    policy.temporary_debt.trigger_definition_maximum[0].split('|');
+  const retiredTrigger = {
+    definition_sha256: retiredTriggerHash,
+    line: 1,
+    migration: 'migrations/00000000000007_project_roles_authorization_kernel.sql',
+    name: retiredTriggerName,
+  };
+  assert.doesNotThrow(() =>
+    validateM2rRetiredDebtMaximum(
+      { routines: [], rust_calls: [], triggers: [retiredTrigger] },
+      policy,
+    ),
+  );
+  assert.throws(
+    () =>
+      validateM2rFinalState({
+        ...finalState,
+        triggers: [retiredTrigger],
+      }),
+    /reintroduces a trigger after the fixed M2R final boundary/,
+  );
+
+  for (const [maximum, calls] of [
+    [policy.temporary_debt.rust_call_site_maximum[0], { lock_session_user: 1 }],
+    [
+      policy.temporary_debt.rust_call_site_maximum.find((entry) =>
+        entry.includes('|readiness_direct_rls_call|'),
+      ),
+      { can_access_organization: 2, context_is_valid: 1 },
+    ],
+  ]) {
+    const [classification, , path, sql_sha256] = maximum.split('|');
+    const retiredCall = { calls, classification, path, sql_sha256 };
+    assert.doesNotThrow(() =>
+      validateM2rRetiredDebtMaximum(
+        { routines: [], rust_calls: [retiredCall], triggers: [] },
+        policy,
+      ),
+    );
+    assert.throws(
+      () => validateM2rFinalState({ ...finalState, rust_calls: [retiredCall] }),
+      /directly calls a PostgreSQL routine after the fixed M2R final boundary/,
+    );
+  }
 });
 
 test('unknown application-callable functions and procedures are rejected', () => {

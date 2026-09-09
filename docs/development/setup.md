@@ -2,9 +2,10 @@
 
 M1.5 completes the foundation milestone with a hardened local Compose stack and fork-safe CI around PostgreSQL persistence, explicit migration, fail-closed RLS, readiness, and generated API contracts. M2.1 adds GitHub OAuth identity and the final opaque session format. M2.2 completes its server-side renewal, rotation/invalidation, synchronizer-CSRF, logout UI, and browser-header lifecycle. M2.3 adds organizations, Owner/Member administration, exact-email admission, suspension, minimum durable audit, and the first tenant/admin UI. M2.4 adds the minimal project authorization root, persistent Operator/Developer/Viewer assignments, capability-specific grants, durable authorization generations, delayed-effect rechecks, and project-role APIs. M2.5 forces RLS on every current product table, splits ordinary and platform repository ports, adds structurally distinct Viewer/Developer projections, a minimal Viewer-safe project API, persistence-derived object/subscription authorization seams, and a non-optional tenant-job scope. It intentionally adds no role UI before M3.4 provides product-created projects and no durable jobs, object storage, or SSE endpoints before their owning packages.
 
-Development is temporarily gated on Milestone 2R under ADR-0016. Finish its
-Rust-owned business-logic migration, reset/clean-install path, and parity/
-isolation qualification before starting any Milestone 3 or later package.
+M2R.3 completed the ADR-0016 hard gate on 2026-09-09: the Rust-owned boundary,
+parity/isolation qualification, query-plan audit, raw-byte migration freeze, explicitly confirmed
+fixed-project reset, and clean schema-8 bootstrap all passed. Milestone 3 may now begin in the
+implementation-plan order; migrations 1–8 remain immutable.
 
 ## Supported hosts
 
@@ -32,29 +33,29 @@ make test
 
 ## Supported commands
 
-| Command                      | Behavior                                                                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `make help`                  | List supported commands and explain that future targets fail.                                                                         |
-| `make setup`                 | Activate the integrity-pinned pnpm release, perform a frozen install, and fetch locked Cargo dependencies.                            |
-| `make check-versions`        | Assert exact Rust, Node.js, pnpm, Docker Compose, Chromium, and required Rust-component versions.                                     |
-| `make fmt`                   | Format Rust and repository-owned text, JavaScript, TypeScript, and SvelteKit files.                                                   |
-| `make fmt-check`             | Check the same formatting without modifying files.                                                                                    |
-| `make lint`                  | Validate pins and Cargo boundaries, compile and run Clippy for all Rust targets, then check ESLint, strict TypeScript, and SvelteKit. |
-| `make build-ui`              | Build the adapter-node login/no-access UI and its generated API client.                                                               |
-| `make generate`              | Deterministically regenerate checked-in OpenAPI and the typed Fetch client.                                                           |
-| `make generate-check`        | Recreate both artifacts twice and check drift without rewriting tracked files.                                                        |
-| `make test-unit`             | Run Rust unit, property, and compile-fail documentation tests plus repository policy and Make-target tests.                           |
-| `make test-integration`      | Start pinned PostgreSQL and run migration, role, RLS, readiness, identity/session, concurrency, and TLS contracts with exact cleanup. |
-| `make migrate`               | Run the explicit Manager migrator using both configured database identities; never creates production roles or databases.             |
-| `make dev`                   | Generate synthetic local secrets, build/start the detached Compose stack, and wait for its complete ready state.                      |
-| `make stop`                  | Stop the fixed `linex-dev` project without removing credentials, volumes, or persisted development data.                              |
-| `make reset-local`           | After an exact interactive or environment confirmation, remove only `linex-dev` resources/data and generated local credentials.       |
-| `make compose-smoke`         | Run the isolated migration, health, HMR, private S3, fake, proxy, OAuth availability, lifecycle, leak, and cleanup contract.          |
-| `make compose-smoke-failure` | Inject a bounded canary-file failure and prove safe diagnostics plus exact cleanup.                                                   |
-| `make test-e2e`              | Generate fresh SvelteKit metadata, then run the real cross-origin OAuth/session/logout, keyboard, and accessibility checks.           |
-| `make check-license`         | Verify PolyForm text/notices and all resolved Cargo and pnpm dependency licenses and provenance.                                      |
-| `make check-secrets`         | Scan Git history and the working tree with digest-pinned Gitleaks.                                                                    |
-| `make test`                  | Run every meaningful verification above, including PostgreSQL integration, Compose/E2E, policy, scans, and generation drift.          |
+| Command                      | Behavior                                                                                                                                                          |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make help`                  | List supported commands and explain that future targets fail.                                                                                                     |
+| `make setup`                 | Activate the integrity-pinned pnpm release, perform a frozen install, and fetch locked Cargo dependencies.                                                        |
+| `make check-versions`        | Assert exact Rust, Node.js, pnpm, Docker Compose, Chromium, and required Rust-component versions.                                                                 |
+| `make fmt`                   | Format Rust and repository-owned text, JavaScript, TypeScript, and SvelteKit files.                                                                               |
+| `make fmt-check`             | Check the same formatting without modifying files.                                                                                                                |
+| `make lint`                  | Validate pins, frozen migrations, and code/database boundaries; compile and run Clippy for all Rust targets; then check ESLint, strict TypeScript, and SvelteKit. |
+| `make build-ui`              | Build the adapter-node login/no-access UI and its generated API client.                                                                                           |
+| `make generate`              | Deterministically regenerate checked-in OpenAPI and the typed Fetch client.                                                                                       |
+| `make generate-check`        | Recreate both artifacts twice and check drift without rewriting tracked files.                                                                                    |
+| `make test-unit`             | Run Rust unit, property, and compile-fail documentation tests plus repository policy and Make-target tests.                                                       |
+| `make test-integration`      | Start pinned PostgreSQL and run migration, role, RLS, readiness, identity/session, concurrency, and TLS contracts with exact cleanup.                             |
+| `make migrate`               | Run the explicit Manager migrator using both configured database identities; never creates production roles or databases.                                         |
+| `make dev`                   | Generate synthetic local secrets, build/start the detached Compose stack, and wait for its complete ready state.                                                  |
+| `make stop`                  | Stop the fixed `linex-dev` project without removing credentials, volumes, or persisted development data.                                                          |
+| `make reset-local`           | After an exact interactive or environment confirmation, remove only `linex-dev` resources/data and generated local credentials.                                   |
+| `make compose-smoke`         | Run the isolated migration, health, HMR, private S3, fake, proxy, OAuth availability, lifecycle, leak, and cleanup contract.                                      |
+| `make compose-smoke-failure` | Inject a bounded canary-file failure and prove safe diagnostics plus exact cleanup.                                                                               |
+| `make test-e2e`              | Generate fresh SvelteKit metadata, then run the real cross-origin OAuth/session/logout, keyboard, and accessibility checks.                                       |
+| `make check-license`         | Verify PolyForm text/notices and all resolved Cargo and pnpm dependency licenses and provenance.                                                                  |
+| `make check-secrets`         | Scan Git history and the working tree with digest-pinned Gitleaks.                                                                                                |
+| `make test`                  | Run every meaningful verification above, including PostgreSQL integration, Compose/E2E, policy, scans, and generation drift.                                      |
 
 Only `test-walking-skeleton` remains an intentionally nonzero deferred target; M4.7 owns the fake-backed production-path product journey.
 
@@ -68,7 +69,7 @@ make dev
 
 Use Manager directly at `http://127.0.0.1:8080` and the UI/HMR server at `http://127.0.0.1:5173`. Internal PostgreSQL, object-storage, and fake ports are not published. To add the local HTTP routing-parity edge at `http://127.0.0.1:8088`, run `PROFILES=proxy make dev`. The proxy is not a production TLS deployment.
 
-Stop without data loss using `make stop`. Read [the local stack guide](local-stack.md) before using `make reset-local`; reset removes only the fixed local project after explicit confirmation, but its PostgreSQL/object data and generated local credentials cannot be recovered through Linex. The M2R.2 ADR-0016 rewrite requires this reset for every database created from the abandoned pre-M2R migrations 1–8; do not repair its migration history or expect an upgrade path. M2R.3 owns the final operator handoff and migration freeze. Normal development never requires a repository `.env`.
+Stop without data loss using `make stop`. Read [the local stack guide](local-stack.md) before using `make reset-local`; reset removes only the fixed local project after explicit confirmation, but its PostgreSQL/object data and generated local credentials cannot be recovered through Linex. The ADR-0016 rewrite requires this reset for every database created from the abandoned pre-M2R migrations 1–8; ordinary SQLx checksum/readiness failure is sufficient because no legacy Linex deployment exists. Do not repair its migration history or expect an upgrade path. Migrations 1–8 are now pinned by the raw-byte M2R.3 SHA-384 manifest, and every subsequent schema change starts at migration 9. Normal development never requires a repository `.env`.
 
 ## Continuous integration
 

@@ -7,7 +7,7 @@ GITLEAKS_IMAGE := docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071c
 .PHONY: help setup check-versions fmt fmt-check lint build-ui test test-unit check-license check-secrets check-targets generate generate-check dev stop reset-local test-integration test-e2e migrate compose-smoke compose-smoke-failure test-walking-skeleton
 
 help:
-	@echo "M2.5 supported targets:"
+	@echo "Linex repository targets:"
 	@echo "  setup          Fetch the pinned Cargo and pnpm dependency graphs"
 	@echo "  check-versions Verify Rust, Node.js, pnpm, Compose, Actionlint, and Chromium versions"
 	@echo "  fmt            Format repository-owned files"
@@ -27,7 +27,7 @@ help:
 	@echo "  migrate        Apply and verify explicit PostgreSQL migrations"
 	@echo "  check-license  Verify project and dependency licenses"
 	@echo "  check-secrets  Scan Git history and the working tree with pinned Gitleaks"
-	@echo "  test           Run every meaningful M2.5 check"
+	@echo "  test           Run every meaningful M2R check"
 	@echo "The M4.7 walking skeleton target remains deliberately deferred."
 
 setup:
@@ -55,6 +55,7 @@ lint:
 	node tooling/checks/workflow-policy.mjs
 	node tooling/checks/structure.mjs
 	node tooling/checks/rust-boundaries.mjs
+	node tooling/checks/migration-freeze.mjs
 	node tooling/checks/postgres-boundary.mjs
 	cargo check --workspace --all-targets --locked
 	cargo clippy --workspace --all-targets --locked -- -D warnings

@@ -7,6 +7,22 @@ const root = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const policyPath = join(root, 'tooling/policies/postgres-boundary-policy.json');
 const observationsPath = join(root, 'tooling/policies/postgres-boundary-observations.json');
 const ADR_0016_POLICY_SHA256 = '89005b2f899819d0865cfb67d68dffb0f1d5a2d8d6767ae0a3fd9a659bfcc89c';
+// This is deliberately independent of the delete-only M2R.1 policy. That policy
+// records the maximum debt that M2R was allowed to remove; it must not remain an
+// authority for the accepted final state after the generated observations change.
+const M2R_FINAL_ROUTINE_DEFINITION_COUNTS = new Map([
+  ['linex.can_access_organization(uuid)/function', 2],
+  ['linex.context_bootstrap_operation()/function', 1],
+  ['linex.context_can_access_user(uuid)/function', 1],
+  ['linex.context_is_valid()/function', 3],
+  ['linex.context_organization_id()/function', 1],
+  ['linex.context_user_id()/function', 1],
+  ['linex.context_user_is_active()/function', 1],
+  ['linex.current_user_has_project_access(uuid,uuid)/function', 1],
+  ['linex.current_user_is_member(uuid)/function', 2],
+  ['linex.current_user_is_owner(uuid)/function', 1],
+  ['linex.try_uuid_v7(text)/function', 1],
+]);
 const SQL_IDENTIFIER = String.raw`(?:(?:"(?:""|[^"])+")|(?:[A-Za-z_][A-Za-z0-9_$]*))`;
 const SQL_QUALIFIED_NAME = String.raw`${SQL_IDENTIFIER}(?:\s*\.\s*${SQL_IDENTIFIER})?`;
 
@@ -1822,6 +1838,62 @@ export function validateRustDebtMaximum(callSites, policy) {
   );
 }
 
+export function validateM2rRetiredDebtMaximum(
+  { routines, rust_calls: rustCalls, triggers },
+  policy,
+) {
+  const debtIdentities = new Set(Object.keys(policy.temporary_debt.routine_maximum_definitions));
+  assertMultisetSubset(
+    routines
+      .filter((routine) => debtIdentities.has(routineKey(routine)))
+      .map((routine) => `${routineKey(routine)}|${routine.definition_sha256}`),
+    policy.temporary_debt.routine_definition_maximum,
+    'temporary routine definition',
+  );
+  assertMultisetSubset(
+    triggers.map((trigger) => `${trigger.name}|${trigger.definition_sha256}`),
+    policy.temporary_debt.trigger_definition_maximum,
+    'temporary trigger definition',
+  );
+  validateRustDebtMaximum(rustCalls, policy);
+}
+
+export function validateM2rFinalState({ routines, rust_calls: rustCalls, triggers }) {
+  const actualCounts = new Map();
+  const latest = new Map();
+  for (const routine of routines) {
+    const identity = routineKey(routine);
+    assert(
+      M2R_FINAL_ROUTINE_DEFINITION_COUNTS.has(identity),
+      `${routine.migration}:${routine.line} defines a routine outside the fixed M2R final RLS-helper set: ${identity}`,
+    );
+    actualCounts.set(identity, (actualCounts.get(identity) ?? 0) + 1);
+    latest.set(identity, routine);
+  }
+  compareRecords(
+    [...actualCounts],
+    [...M2R_FINAL_ROUTINE_DEFINITION_COUNTS],
+    'fixed M2R final routine definition counts',
+  );
+  const finalSecurityModes = [...latest].map(([identity, routine]) => [identity, routine.security]);
+  compareRecords(
+    finalSecurityModes,
+    [...M2R_FINAL_ROUTINE_DEFINITION_COUNTS.keys()].map((identity) => [
+      identity,
+      identity === 'linex.context_user_is_active()/function' ? 'definer' : 'invoker',
+    ]),
+    'fixed M2R final helper security modes',
+  );
+  assert(
+    triggers.length === 0,
+    `${triggers[0]?.migration}:${triggers[0]?.line} reintroduces a trigger after the fixed M2R final boundary`,
+  );
+  assert(
+    rustCalls.length === 0,
+    `${rustCalls[0]?.path} directly calls a PostgreSQL routine after the fixed M2R final boundary`,
+  );
+}
+
 function validateAuthority(observed, policy) {
   validatePolicyShape(policy);
   const candidates = new Map(policy.rls_helper_maximum.map((helper) => [helper.identity, helper]));
@@ -1854,14 +1926,6 @@ function validateAuthority(observed, policy) {
     }
   }
 
-  const debtDefinitions = observed.routines
-    .filter((routine) => debtMaximum.has(routineKey(routine)))
-    .map((routine) => `${routineKey(routine)}|${routine.definition_sha256}`);
-  assertMultisetSubset(
-    debtDefinitions,
-    policy.temporary_debt.routine_definition_maximum,
-    'temporary routine definition',
-  );
   assertMultisetSubset(
     observed.records
       .filter((record) => /^\s*DO\b/i.test(maskSql(record.statement.text)))
@@ -1889,11 +1953,7 @@ function validateAuthority(observed, policy) {
       `${trigger.migration}:${trigger.line} exceeds the fixed trigger maximum for ${trigger.name}`,
     );
   }
-  assertMultisetSubset(
-    observed.triggers.map((trigger) => `${trigger.name}|${trigger.definition_sha256}`),
-    policy.temporary_debt.trigger_definition_maximum,
-    'temporary trigger definition',
-  );
+  validateM2rRetiredDebtMaximum(observed, policy);
 
   const temporaryCalls = new Map(Object.entries(policy.temporary_debt.routine_helper_calls));
   for (const record of observed.records) {
@@ -1933,7 +1993,7 @@ function validateAuthority(observed, policy) {
     assertMultisetSubset(actual, maximum, `${identity} temporary EXECUTE grant`);
   }
 
-  validateRustDebtMaximum(observed.rust_calls, policy);
+  validateM2rFinalState(observed);
 }
 
 export function observeRepository(policy = null) {
