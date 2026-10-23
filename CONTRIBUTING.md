@@ -29,6 +29,8 @@ Never commit credentials, tokens, private keys, production identifiers, customer
 
 Run `make check-secrets` before handoff. Do not add broad scanner allowlists to make a finding disappear. Compose and workflow changes must pass the negative policy fixtures for pinned images/actions, loopback ports, least privilege, no Docker socket/host networking, private object storage, credential separation, and fork-safe CI.
 
+The secret-scan target first runs the pinned scanner against synthetic regression fixtures, then scans Git history and the working tree. The specification's credential milestone summary has an exact-content, path- and rule-scoped exception that survives line-number changes. The fixtures prove that credentials beside that prose still fail scanning.
+
 ## Licensing
 
 Do not edit `LICENSE`, `NOTICE`, or the dependency-license allowlist without product-owner approval. `make check-license` verifies the official license checksum, required notice, and approved dependency-license policy. Automated scanning is not legal advice; qualified counsel review remains a release gate.

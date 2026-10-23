@@ -1,4 +1,3 @@
 # False positive: spec.md states that logs must never contain tokens or secret values.
 fedc32155d7ecf95979340d5ac93702485f54e5b:spec.md:generic-api-key:1031
 spec.md:generic-api-key:1031
-/repo/spec.md:generic-api-key:1173

@@ -13,3 +13,13 @@ paths = [
   '''(^|/)node_modules/''',
   '''(^|/)target/''',
 ]
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Exact non-secret credential milestone summary in the specification"
+condition = "AND"
+paths = ['''^(/repo/)?spec\.md$''']
+regexTarget = "line"
+regexes = ['''^[\r\n]*Codex account/API key, encryption/health/rate; OCI broker/grants/runtime env; concurrent refresh\.$''']

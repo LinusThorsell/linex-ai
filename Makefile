@@ -76,6 +76,7 @@ check-license:
 	node tooling/checks/dependency-licenses.mjs
 
 check-secrets:
+	node --test tests/security/gitleaks.test.mjs
 	docker run --rm --volume "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) git --config /repo/.gitleaks.toml --gitleaks-ignore-path /repo/.gitleaksignore --no-banner --redact=100 /repo
 	docker run --rm --volume "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) dir --config /repo/.gitleaks.toml --gitleaks-ignore-path /repo/.gitleaksignore --no-banner --redact=100 /repo
 
