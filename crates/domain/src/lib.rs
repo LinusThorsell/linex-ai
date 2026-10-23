@@ -20,8 +20,8 @@ pub use error::{ErrorCode, PublicError, UnknownErrorCode};
 pub use event::{DomainEvent, DomainEventPayload, TenantEventEnvelope};
 pub use id::{
     AuditEventId, CorrelationId, DomainEventId, ExecutionId, IdempotencyRecordId, InvalidUuidV7,
-    MembershipId, OAuthAttemptId, OrganizationId, ProjectId, ProjectRoleAssignmentId, SessionId,
-    TaskId, UserId,
+    MembershipId, OAuthAttemptId, OrganizationId, ProjectId, ProjectRoleAssignmentId,
+    ProviderConnectionId, ProviderEffectId, SessionId, TaskId, UserId,
 };
 pub use identity::{
     DisplayName, GitHubLogin, GitHubUserId, IdentityValidationError, NormalizedEmail,
