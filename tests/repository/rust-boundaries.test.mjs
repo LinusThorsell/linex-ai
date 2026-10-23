@@ -14,9 +14,38 @@ import {
   validateMetadata,
   validatePersistenceContextSource,
   validatePersistenceSource,
+  validateProviderNeutralSource,
+  validateProductionTestIsolation,
 } from '../../tooling/checks/rust-boundaries.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
+
+test('provider payload and generic JSON dispatch types cannot enter inner layers', () => {
+  for (const source of [
+    'use serde_json::Value;',
+    'pub struct PlanePayload;',
+    'pub struct GitHubPullRequestResponse;',
+    'pub type Raw = serde_json::Map<String, String>;',
+  ]) {
+    assert.throws(() => validateProviderNeutralSource(source), /provider payload/);
+  }
+  validateProviderNeutralSource('pub struct WorkItem { pub title: UntrustedText }');
+});
+
+test('production modules cannot import the behavioral conformance fixtures', () => {
+  assert.throws(
+    () =>
+      validateProductionTestIsolation(
+        '#[path = "../../../tests/contract/providers/mod.rs"] mod fixtures;',
+      ),
+    /test-only/,
+  );
+  assert.throws(
+    () => validateProductionTestIsolation('include!("tests/contract/providers/fake.rs");'),
+    /test-only/,
+  );
+  validateProductionTestIsolation('use linex_application::ports::providers::TicketProvider;');
+});
 
 function metadata() {
   return JSON.parse(

@@ -819,6 +819,70 @@ numbered 9 or later.
 | **M3.5 Immutable project settings and validation**                        | §§6.7, 8.3–8.4, 18       | M3.4              | Revision heads/history; inherit/override resolution; all v1 settings, bounds and script syntax; ETag/`If-Match`; task-pin interface                                                                                                  | Resolution tables; concurrent revision conflict; bounds/UTF-8/script validation; old-revision retention                    | Editing appends a normalized revision, never overwrites history, and returns deterministic effective settings                        | Secret grants are references, not embedded values; stale updates cannot silently weaken policy                                           |
 | **M3.6 Setup wizard, provider readiness, and Plane labels/webhook setup** | §§8.1–8.4, 9.1, 9.3, 19  | M3.2–M3.5         | Organization/project setup flows; Codex/machine placeholders as explicit incomplete gates; per-project opaque callback; one-time webhook-secret submission; fixed-label creation/manual instructions; readiness reasons              | Role/UI flows; secret no-readback; missing label/permission; incomplete setup; WCAG smoke                                  | A project enables only after every currently available dependency validates and missing later-milestone dependencies remain explicit | Callback identifiers are unguessable; Operators cannot retrieve Plane API keys; setup errors do not leak tenants/secrets                 |
 
+### M3.1 implementation record — complete
+
+M3.1 implements the five application-owned provider ports in
+`crates/application/src/ports/providers/`, UUIDv7 connection/effect identifiers,
+bounded normalized values, separate metadata and typed safe failures. Ticket and
+Git discovery/collaboration use scoped continuations; comments, compute actions,
+agent invocations and private object operations retain stable Linex effect and
+observed provider identities, including explicit uncertain outcomes. Compute uses
+sealed platform authority, separate from tenant/execution routing. Agent claims
+have no conversion to independently observed Git facts or authoritative state.
+
+`tests/contract/providers/` contains isolated behavioral implementations of every
+port, configurable fixture data/controls, five reusable async suites accepting
+independent fixture factories, and five deliberately broken adapters. The normal
+`make test-unit` target runs the suites, alternate IDs/unknown versions/SHA-256 Git
+fixtures, non-idempotent behavior, adversarial harness detection, bounded-value,
+compile-fail and captured-log canary tests. The fakes are test support only, with
+no production export, selector, feature, endpoint or network access. Existing
+OAuth identity behavior and its production fake rejection remain intact; Compose
+health stubs remain availability-only and VersityGW remains infrastructure smoke.
+
+The [provider development guide](development/provider-contracts.md) maps each
+operation to M3.2/M3.3/M3.6/M4.2/M6/M7/M8/M9 consumers, documents normalization,
+diagnostic bounds/access, repeat/uncertainty semantics, fixture reuse, and every
+acceptance case to named tests and verification targets. `make lint` and normal
+repository tests retain exact dependency/unknown-crate/cycle/reverse-edge checks,
+add provider-payload and production-test-import rejection, and continue enforcing
+the frozen PostgreSQL boundary. SHA-256 is an already pinned dependency, added
+only to application's dev dependencies for independent object-content assertions;
+the workspace still has the same five product crates. No new ADR or security
+boundary is introduced under ADR-0003/0001/0002/0007/0016.
+
+Migrations 1–8 remain permanently frozen; no forward migration, SQL, database
+authority/observation file, OpenAPI, UI, deployment or network input changes.
+M3.2+ workflows and M4.7 walking-skeleton acceptance remain deferred.
+The 2026-10-23 handoff passed every applicable gate:
+
+| Command (run through the root Nix shell except Git)                                                                                            | Actual result                                                                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `cargo test -p linex-application --test provider_contracts --test provider_value_bounds --locked`                                              | Pass: 13 conformance/adversarial/factory tests and one value-bound test                                                                   |
+| `cargo test -p linex-manager --test provider_diagnostic_safety --locked`                                                                       | Pass: captured-log/format/error-chain canaries                                                                                            |
+| `node --test tests/repository/rust-boundaries.test.mjs tests/repository/postgres-boundary.test.mjs tests/repository/migration-freeze.test.mjs` | Pass: all 88 focused repository tests                                                                                                     |
+| `make fmt`                                                                                                                                     | Pass                                                                                                                                      |
+| `make lint`                                                                                                                                    | Pass: exact policy/freeze checks, workspace check, Clippy with warnings denied, ESLint and zero Svelte errors/warnings                    |
+| `make test-unit`                                                                                                                               | Pass: workspace library/integration/doc tests, including four new compile failures; all 135 repository tests                              |
+| `make check-versions check-license check-targets check-secrets`                                                                                | Pass: pinned tools/269 Cargo package provenance and licenses, exact target policy, six canary regressions, Git-history and worktree scans |
+| `make compose-smoke-failure`                                                                                                                   | Pass: bounded injected failure detected its synthetic canary and cleaned the exact isolated project                                       |
+| `git diff --check`                                                                                                                             | Pass                                                                                                                                      |
+
+The focused commands are spelled out with `nix-shell --run` in the development
+guide. No required check was unavailable. SQL/persistence, startup/network,
+OpenAPI/generated-client and Svelte inputs did not change, so database integration,
+normal Compose smoke, generation and browser gates were not additionally triggered.
+Live-provider qualification remains explicit and deferred. M3.1 is complete;
+its library results do not accept a downstream workflow or the walking skeleton.
+
+The implementation self-review retained these closure links:
+
+| Finding                                                                                                            | Implementation                                                                                              | Regression test                                                                                             | Verification target/result |
+| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------- |
+| A human-only compute context would not support later trusted application jobs                                      | Sealed `ComputeContext`, global-admin conversion, crate-private Manager construction                        | Tenant-to-compute compile failure and organization-scoped admin rejection in `compute_provider_conformance` | `make test-unit`: pass     |
+| Stable receipts must not imply native idempotency, and an uncertain create must not be retried to discover success | Explicit deduplication observations; independent compute-action, invocation, comment and exact-object reads | `non_idempotent_providers_do_not_promise_exactly_once_effects` plus all five conformance suites             | `make test-unit`: pass     |
+| Fixture-supplied observations must not return foreign resource content                                             | Ticket/collaboration binding validation before returning normalized observations                            | Foreign-observation `InvalidData` cases in `ticket_provider_conformance` and `git_provider_conformance`     | `make test-unit`: pass     |
+
 ## Milestone 4 — Tasks and durable orchestration
 
 | Package                                                       | Relevant spec                                       | Dependencies     | Concrete deliverables                                                                                                                                                                                                                                                                                                                                                                                                                       | Required tests                                                                                                                                                                                                                                                                                                                                  | Completion criteria                                                                                                                                                                                                                                                                                                                      | Security implications                                                                                                                                                                                         |

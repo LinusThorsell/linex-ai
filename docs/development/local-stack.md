@@ -89,7 +89,7 @@ This client is test tooling, not the production S3 adapter deferred to M3.1 and 
 
 ## Fake services and proxy parity
 
-The four WireMock containers expose only `GET /health` on the internal providers network. Their response explicitly says `scope: availability-only`, `providerContractConformance: false`, and `implementationComplete: false`. They do not implement Plane, GitHub repository integration, Hetzner, or Codex behavior, are not Manager configuration choices, and are unreachable from the Manager. M3.1 owns the broader provider-neutral ports, fakes, and conformance suites.
+The four WireMock containers expose only `GET /health` on the internal providers network. Their response explicitly says `scope: availability-only`, `providerContractConformance: false`, and `implementationComplete: false`. They do not implement Plane, GitHub repository integration, Hetzner, or Codex behavior, are not Manager configuration choices, and are unreachable from the Manager. M3.1 adds the broader provider-neutral ports and isolated Rust behavioral fakes/conformance suites in test support; see [provider contracts](provider-contracts.md). The Compose availability stubs are unchanged.
 
 M2.1 adds one separate, narrowly scoped behavioral OAuth fake. It validates the exact authorization parameters and S256 challenge, redirects with a one-use code, validates the code/verifier/client/callback tuple, and returns synthetic authenticated-user and verified-email responses with the exact granted scopes. It has no repository endpoint or real credential. Manager's development configuration selects it explicitly; production configuration rejects fake mode and arbitrary endpoints. See [GitHub OAuth identity](github-oauth.md).
 

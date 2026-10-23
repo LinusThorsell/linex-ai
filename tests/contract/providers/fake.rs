@@ -1,0 +1,978 @@
+//! Behavioral adapters compiled only by integration tests. No environment/config
+//! selector, network, clock reads, durable policy or product route exists here.
+use super::*;
+use linex_application::ports::BoxFuture;
+use linex_domain::ProviderEffectId;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+#[derive(Clone, Default)]
+pub struct FakeFactory;
+impl FixtureFactory for FakeFactory {
+    type Port = BehavioralProvider;
+    type Control = Control;
+    fn fresh(&self) -> Fixture<Self::Port, Self::Control> {
+        Self::with_data(FixtureData::synthetic())
+    }
+}
+impl FakeFactory {
+    pub fn with_data(data: FixtureData) -> Fixture<BehavioralProvider, Control> {
+        let state = Arc::new(Mutex::new(State::seed(&data)));
+        Fixture {
+            port: BehavioralProvider(state.clone()),
+            control: Control(state),
+            data,
+        }
+    }
+}
+#[derive(Clone)]
+pub struct BehavioralProvider(Arc<Mutex<State>>);
+#[derive(Clone)]
+pub struct Control(Arc<Mutex<State>>);
+impl BehavioralProvider {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap()
+    }
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum Binding {
+    Tenant(ResourceScope),
+    Compute(ExternalId),
+    Agent(InvocationScope),
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum EffectInput {
+    Comment(CommentRequest),
+    Create(MachineSelection),
+    DeleteMachine(ComputeResource),
+    Invoke(AgentInvocation),
+    Cancel(ExternalId),
+    Put(PutObject),
+    DeleteObject(ObjectKey),
+}
+struct Cursor {
+    binding: ResourceScope,
+    resource: Option<ExternalId>,
+    operation: Operation,
+    offset: usize,
+    epoch: u64,
+    limit: PageLimit,
+}
+struct State {
+    now: UtcTimestamp,
+    tickets: BTreeMap<Resource, WorkItem>,
+    ticket_reads: BTreeMap<Resource, VecDeque<WorkItem>>,
+    repositories: BTreeMap<Resource, Repository>,
+    collaboration: BTreeMap<Resource, Vec<Collaboration>>,
+    head: CommitId,
+    ticket_requested_version: Option<VersionLabel>,
+    ticket_observed_version: Option<VersionLabel>,
+    git_requested_version: Option<VersionLabel>,
+    git_observed_version: Option<VersionLabel>,
+    deduplication: EffectDeduplication,
+    scopes: Vec<ResourceScope>,
+    selection: MachineSelection,
+    available: bool,
+    machines: BTreeMap<ComputeResource, MachineObservation>,
+    compute_actions: BTreeMap<(ExternalId, ExternalId), (ComputeResource, EffectReceipt)>,
+    invocations: BTreeMap<(InvocationScope, ExternalId), (AgentInvocation, AgentObservation)>,
+    objects: BTreeMap<(ResourceScope, ObjectKey), StoredObject>,
+    effects: HashMap<(Operation, Binding, ProviderEffectId), (EffectInput, EffectReceipt)>,
+    faults: HashMap<Operation, VecDeque<Fault>>,
+    cursors: HashMap<Continuation, Cursor>,
+    epoch: u64,
+    sequence: u64,
+}
+fn kind(op: Operation) -> ProviderKind {
+    match op {
+        Operation::TicketList
+        | Operation::TicketRead
+        | Operation::TicketComment
+        | Operation::TicketCommentRead => ProviderKind::Ticket,
+        Operation::GitList
+        | Operation::GitRead
+        | Operation::GitHead
+        | Operation::GitComment
+        | Operation::GitCommentRead
+        | Operation::GitCollaboration => ProviderKind::Git,
+        Operation::ComputeAvailability
+        | Operation::ComputeCreate
+        | Operation::ComputeObserve
+        | Operation::ComputeActionObserve
+        | Operation::ComputeDelete => ProviderKind::Compute,
+        Operation::AgentInvoke | Operation::AgentObserve | Operation::AgentCancel => {
+            ProviderKind::Agent
+        }
+        _ => ProviderKind::Object,
+    }
+}
+fn metadata(op: Operation) -> ProviderMetadata {
+    ProviderMetadata {
+        provider: kind(op),
+        operation: op,
+        request_id: Some(external("synthetic-request")),
+        delivery_id: None,
+        action_id: None,
+        requested_version: None,
+        observed_version: None,
+        rate: RateObservation::default(),
+    }
+}
+fn failure(op: Operation, kind: FailureKind) -> ProviderFailure {
+    let mut metadata = metadata(op);
+    if kind == FailureKind::Throttled {
+        metadata.rate = RateObservation {
+            remaining: Some(0),
+            reset_at: Some(timestamp()),
+            retry_after_seconds: Some(17),
+        };
+    }
+    ProviderFailure {
+        kind,
+        certainty: EffectCertainty::Rejected,
+        metadata: Box::new(metadata),
+    }
+}
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "response helper uses the common port return type"
+)]
+fn observed<T>(op: Operation, value: T) -> ProviderResult<T> {
+    Ok(Observation {
+        value,
+        metadata: metadata(op),
+    })
+}
+fn finish<T>(op: Operation, value: T, lost: bool, receipt: &EffectReceipt) -> ProviderResult<T> {
+    let mut metadata = metadata(op);
+    metadata.action_id = Some(receipt.provider_id.clone());
+    if lost {
+        Err(ProviderFailure {
+            kind: FailureKind::Transient,
+            certainty: EffectCertainty::Unknown,
+            metadata: Box::new(metadata),
+        })
+    } else {
+        Ok(Observation { value, metadata })
+    }
+}
+impl State {
+    fn seed(data: &FixtureData) -> Self {
+        let mut tickets = BTreeMap::new();
+        let mut repositories = BTreeMap::new();
+        for n in 0..data.scopes.len() {
+            for id in ["a", "b", "c"] {
+                let resource = data.resource(n, id);
+                tickets.insert(
+                    resource.clone(),
+                    WorkItem {
+                        resource: resource.clone(),
+                        title: text(&format!("scope-{n}-{id}")),
+                        description: Some(text("synthetic description")),
+                        state: WorkItemState::Open,
+                        assignees: vec![],
+                        labels: vec![external("trigger")],
+                        observation: ObservationIdentity {
+                            delivery_id: Some(external("delivery-a")),
+                            resource_version: Some(version("2")),
+                            provider_updated_at: Some(timestamp()),
+                        },
+                    },
+                );
+                repositories.insert(
+                    resource.clone(),
+                    Repository {
+                        resource,
+                        default_ref: RefName::new("main").unwrap(),
+                    },
+                );
+            }
+        }
+        Self {
+            tickets,
+            ticket_reads: BTreeMap::new(),
+            repositories,
+            collaboration: BTreeMap::new(),
+            head: data.expected_head.clone(),
+            ticket_requested_version: data.ticket_requested_version.clone(),
+            ticket_observed_version: data.ticket_observed_version.clone(),
+            git_requested_version: data.git_requested_version.clone(),
+            git_observed_version: data.git_observed_version.clone(),
+            deduplication: data.deduplication,
+            scopes: data.scopes.clone(),
+            selection: data.selection.clone(),
+            available: true,
+            machines: BTreeMap::new(),
+            compute_actions: BTreeMap::new(),
+            invocations: BTreeMap::new(),
+            objects: BTreeMap::new(),
+            effects: HashMap::new(),
+            faults: HashMap::new(),
+            cursors: HashMap::new(),
+            epoch: 0,
+            now: timestamp(),
+            sequence: 0,
+        }
+    }
+    fn tenant(
+        &self,
+        ctx: TenantContext,
+        scope: &ResourceScope,
+        op: Operation,
+    ) -> Result<(), ProviderFailure> {
+        if ctx.organization_id() != scope.organization_id {
+            return Err(failure(op, FailureKind::Denied));
+        }
+        if !self.scopes.contains(scope) {
+            return Err(failure(op, FailureKind::Missing));
+        }
+        Ok(())
+    }
+    fn start(&mut self, op: Operation) -> Result<bool, ProviderFailure> {
+        match self.faults.entry(op).or_default().pop_front() {
+            Some(Fault::Reject(kind)) => {
+                let mut error = failure(op, kind);
+                if kind == FailureKind::Throttled {
+                    error.metadata.rate.reset_at = Some(self.now);
+                }
+                Err(error)
+            }
+            Some(Fault::LoseResponse) => Ok(true),
+            None => Ok(false),
+        }
+    }
+    fn receipt(
+        &mut self,
+        op: Operation,
+        binding: Binding,
+        effect: ProviderEffectId,
+        input: EffectInput,
+    ) -> Result<EffectReceipt, ProviderFailure> {
+        let key = (op, binding, effect);
+        if let Some((prior, receipt)) = self.effects.get(&key) {
+            if *prior != input {
+                return Err(failure(op, FailureKind::Conflict));
+            }
+            if self.deduplication != EffectDeduplication::NotGuaranteed {
+                return Ok(receipt.clone());
+            }
+        }
+        self.sequence += 1;
+        let receipt = EffectReceipt {
+            effect_id: effect,
+            provider_id: external(&format!("effect-{}", self.sequence)),
+            deduplication: self.deduplication,
+        };
+        self.effects.insert(key, (input, receipt.clone()));
+        Ok(receipt)
+    }
+    fn page<T: Clone>(
+        &mut self,
+        scope: &ResourceScope,
+        resource: Option<ExternalId>,
+        op: Operation,
+        page: &PageRequest,
+        rows: &[T],
+    ) -> ProviderResult<ProviderPage<T>> {
+        let offset = if let Some(token) = &page.continuation {
+            let cursor = self
+                .cursors
+                .get(token)
+                .ok_or_else(|| failure(op, FailureKind::InvalidContinuation))?;
+            if cursor.binding != *scope
+                || cursor.resource != resource
+                || cursor.operation != op
+                || cursor.limit != page.limit
+            {
+                return Err(failure(op, FailureKind::InvalidContinuation));
+            }
+            if cursor.epoch != self.epoch {
+                return Err(failure(op, FailureKind::ExpiredContinuation));
+            }
+            cursor.offset
+        } else {
+            0
+        };
+        let end = (offset + page.limit.get()).min(rows.len());
+        if offset > rows.len() {
+            return Err(failure(op, FailureKind::InvalidContinuation));
+        }
+        let next = if end < rows.len() {
+            self.sequence += 1;
+            let token = Continuation::new(format!("cursor-{}", self.sequence)).unwrap();
+            self.cursors.insert(
+                token.clone(),
+                Cursor {
+                    binding: scope.clone(),
+                    resource,
+                    operation: op,
+                    offset: end,
+                    epoch: self.epoch,
+                    limit: page.limit,
+                },
+            );
+            Some(token)
+        } else {
+            None
+        };
+        observed(
+            op,
+            ProviderPage {
+                items: rows[offset..end].to_vec(),
+                next,
+            },
+        )
+    }
+    fn comment(
+        &mut self,
+        ctx: TenantContext,
+        request: CommentRequest,
+        op: Operation,
+    ) -> ProviderResult<EffectReceipt> {
+        self.tenant(ctx, &request.resource.scope, op)?;
+        let exists = if kind(op) == ProviderKind::Ticket {
+            self.tickets.contains_key(&request.resource)
+        } else {
+            self.repositories.contains_key(&request.resource)
+        };
+        if !exists {
+            return Err(failure(op, FailureKind::Missing));
+        }
+        let lost = self.start(op)?;
+        let receipt = self.receipt(
+            op,
+            Binding::Tenant(request.resource.scope.clone()),
+            request.effect_id,
+            EffectInput::Comment(request),
+        )?;
+        finish(op, receipt.clone(), lost, &receipt)
+    }
+    fn comment_read(
+        &mut self,
+        ctx: TenantContext,
+        resource: &Resource,
+        effect: ProviderEffectId,
+        op: Operation,
+        effect_op: Operation,
+    ) -> ProviderResult<EffectReceipt> {
+        self.tenant(ctx, &resource.scope, op)?;
+        self.start(op)?;
+        let Some((EffectInput::Comment(request), receipt)) =
+            self.effects
+                .get(&(effect_op, Binding::Tenant(resource.scope.clone()), effect))
+        else {
+            return Err(failure(op, FailureKind::Missing));
+        };
+        if request.resource != *resource {
+            return Err(failure(op, FailureKind::Missing));
+        }
+        finish(op, receipt.clone(), false, receipt)
+    }
+}
+impl FixtureControl for Control {
+    fn set_time(&self, now: UtcTimestamp) {
+        self.0.lock().unwrap().now = now;
+    }
+    fn fail_next(&self, op: Operation, fault: Fault) {
+        self.0
+            .lock()
+            .unwrap()
+            .faults
+            .entry(op)
+            .or_default()
+            .push_back(fault);
+    }
+    fn expire_continuations(&self) {
+        self.0.lock().unwrap().epoch += 1;
+    }
+    fn machine_availability(&self, available: bool) {
+        self.0.lock().unwrap().available = available;
+    }
+    fn complete_machine(&self, r: &ComputeResource) {
+        let mut s = self.0.lock().unwrap();
+        let m = s.machines.get_mut(r).unwrap();
+        m.state = match m.state {
+            MachineState::Creating => MachineState::Running,
+            MachineState::Deleting => MachineState::Deleted,
+            other => other,
+        };
+    }
+    fn complete_agent(&self, scope: &InvocationScope, id: &ExternalId, outcome: AgentOutcome) {
+        let mut s = self.0.lock().unwrap();
+        let (input, observation) = s.invocations.get_mut(&(scope.clone(), id.clone())).unwrap();
+        if observation.outcome != AgentOutcome::Pending {
+            return;
+        }
+        let too_large = if let AgentOutcome::Completed(claims) = &outcome {
+            claims.summary.as_str().len()
+                + claims.tests.as_str().len()
+                + claims
+                    .claimed_commit
+                    .as_ref()
+                    .map_or(0, |s| s.as_str().len())
+                > input.max_output_bytes as usize
+        } else {
+            false
+        };
+        observation.outcome = if too_large {
+            AgentOutcome::MalformedOutput
+        } else {
+            outcome
+        };
+    }
+    fn ticket_observations(&self, r: &Resource, rows: Vec<WorkItem>) {
+        self.0
+            .lock()
+            .unwrap()
+            .ticket_reads
+            .insert(r.clone(), rows.into());
+    }
+    fn collaboration_observations(&self, r: &Resource, rows: Vec<Collaboration>) {
+        let mut state = self.0.lock().unwrap();
+        state.collaboration.insert(r.clone(), rows);
+        state.epoch += 1;
+    }
+}
+impl TicketProvider for BehavioralProvider {
+    fn list_work_items<'a>(
+        &'a self,
+        ctx: TenantContext,
+        scope: &'a ResourceScope,
+        page: PageRequest,
+    ) -> BoxFuture<'a, ProviderResult<ProviderPage<WorkItem>>> {
+        Box::pin(async move {
+            let op = Operation::TicketList;
+            let mut s = self.state();
+            s.tenant(ctx, scope, op)?;
+            s.start(op)?;
+            let rows: Vec<_> = s
+                .tickets
+                .values()
+                .filter(|x| x.resource.scope == *scope)
+                .cloned()
+                .collect();
+            s.page(scope, None, op, &page, &rows)
+        })
+    }
+    fn read_work_item<'a>(
+        &'a self,
+        ctx: TenantContext,
+        r: &'a Resource,
+    ) -> BoxFuture<'a, ProviderResult<WorkItem>> {
+        Box::pin(async move {
+            let op = Operation::TicketRead;
+            let mut s = self.state();
+            s.tenant(ctx, &r.scope, op)?;
+            s.start(op)?;
+            let row = s
+                .ticket_reads
+                .get_mut(r)
+                .and_then(VecDeque::pop_front)
+                .or_else(|| s.tickets.get(r).cloned())
+                .ok_or_else(|| failure(op, FailureKind::Missing))?;
+            if row.resource != *r || row.labels.len() > 100 || row.assignees.len() > 100 {
+                return Err(failure(op, FailureKind::InvalidData));
+            }
+            let mut result = observed(op, row)?;
+            result.metadata.delivery_id = result.value.observation.delivery_id.clone();
+            result
+                .metadata
+                .requested_version
+                .clone_from(&s.ticket_requested_version);
+            result
+                .metadata
+                .observed_version
+                .clone_from(&s.ticket_observed_version);
+            Ok(result)
+        })
+    }
+    fn post_comment(
+        &self,
+        ctx: TenantContext,
+        r: CommentRequest,
+    ) -> BoxFuture<'_, ProviderResult<EffectReceipt>> {
+        Box::pin(async move { self.state().comment(ctx, r, Operation::TicketComment) })
+    }
+    fn observe_comment<'a>(
+        &'a self,
+        ctx: TenantContext,
+        r: &'a Resource,
+        e: ProviderEffectId,
+    ) -> BoxFuture<'a, ProviderResult<EffectReceipt>> {
+        Box::pin(async move {
+            self.state().comment_read(
+                ctx,
+                r,
+                e,
+                Operation::TicketCommentRead,
+                Operation::TicketComment,
+            )
+        })
+    }
+}
+impl GitProvider for BehavioralProvider {
+    fn list_repositories<'a>(
+        &'a self,
+        ctx: TenantContext,
+        scope: &'a ResourceScope,
+        page: PageRequest,
+    ) -> BoxFuture<'a, ProviderResult<ProviderPage<Repository>>> {
+        Box::pin(async move {
+            let op = Operation::GitList;
+            let mut s = self.state();
+            s.tenant(ctx, scope, op)?;
+            s.start(op)?;
+            let rows: Vec<_> = s
+                .repositories
+                .values()
+                .filter(|x| x.resource.scope == *scope)
+                .cloned()
+                .collect();
+            s.page(scope, None, op, &page, &rows)
+        })
+    }
+    fn read_repository<'a>(
+        &'a self,
+        ctx: TenantContext,
+        r: &'a Resource,
+    ) -> BoxFuture<'a, ProviderResult<Repository>> {
+        Box::pin(async move {
+            let op = Operation::GitRead;
+            let mut s = self.state();
+            s.tenant(ctx, &r.scope, op)?;
+            s.start(op)?;
+            observed(
+                op,
+                s.repositories
+                    .get(r)
+                    .cloned()
+                    .ok_or_else(|| failure(op, FailureKind::Missing))?,
+            )
+        })
+    }
+    fn observe_head<'a>(
+        &'a self,
+        ctx: TenantContext,
+        r: &'a Resource,
+        reference: &'a RefName,
+    ) -> BoxFuture<'a, ProviderResult<RemoteHead>> {
+        Box::pin(async move {
+            let op = Operation::GitHead;
+            let mut s = self.state();
+            s.tenant(ctx, &r.scope, op)?;
+            s.start(op)?;
+            let repo = s
+                .repositories
+                .get(r)
+                .ok_or_else(|| failure(op, FailureKind::Missing))?;
+            if repo.default_ref != *reference {
+                return Err(failure(op, FailureKind::Missing));
+            }
+            let mut result = observed(
+                op,
+                RemoteHead {
+                    repository: r.clone(),
+                    reference: reference.clone(),
+                    commit: s.head.clone(),
+                },
+            )?;
+            result
+                .metadata
+                .requested_version
+                .clone_from(&s.git_requested_version);
+            result
+                .metadata
+                .observed_version
+                .clone_from(&s.git_observed_version);
+            Ok(result)
+        })
+    }
+    fn post_comment(
+        &self,
+        ctx: TenantContext,
+        r: CommentRequest,
+    ) -> BoxFuture<'_, ProviderResult<EffectReceipt>> {
+        Box::pin(async move { self.state().comment(ctx, r, Operation::GitComment) })
+    }
+    fn observe_comment<'a>(
+        &'a self,
+        ctx: TenantContext,
+        r: &'a Resource,
+        e: ProviderEffectId,
+    ) -> BoxFuture<'a, ProviderResult<EffectReceipt>> {
+        Box::pin(async move {
+            self.state()
+                .comment_read(ctx, r, e, Operation::GitCommentRead, Operation::GitComment)
+        })
+    }
+    fn list_collaboration<'a>(
+        &'a self,
+        ctx: TenantContext,
+        r: &'a Resource,
+        page: PageRequest,
+    ) -> BoxFuture<'a, ProviderResult<ProviderPage<Collaboration>>> {
+        Box::pin(async move {
+            let op = Operation::GitCollaboration;
+            let mut s = self.state();
+            s.tenant(ctx, &r.scope, op)?;
+            s.start(op)?;
+            if !s.repositories.contains_key(r) {
+                return Err(failure(op, FailureKind::Missing));
+            }
+            let rows = s.collaboration.get(r).cloned().unwrap_or_default();
+            if rows.iter().any(|row| row.repository != *r) {
+                return Err(failure(op, FailureKind::InvalidData));
+            }
+            s.page(&r.scope, Some(r.id.clone()), op, &page, &rows)
+        })
+    }
+}
+impl ComputeProvider for BehavioralProvider {
+    fn observe_action<'a>(
+        &'a self,
+        _ctx: ComputeContext,
+        account: &'a ExternalId,
+        action_id: &'a ExternalId,
+    ) -> BoxFuture<'a, ProviderResult<MachineObservation>> {
+        Box::pin(async move {
+            let op = Operation::ComputeActionObserve;
+            let mut s = self.state();
+            s.start(op)?;
+            let (resource, receipt) = s
+                .compute_actions
+                .get(&(account.clone(), action_id.clone()))
+                .ok_or_else(|| failure(op, FailureKind::Missing))?;
+            let mut value = s
+                .machines
+                .get(resource)
+                .cloned()
+                .ok_or_else(|| failure(op, FailureKind::Missing))?;
+            value.action = receipt.clone();
+            finish(op, value, false, receipt)
+        })
+    }
+    fn availability<'a>(
+        &'a self,
+        _ctx: ComputeContext,
+        selection: &'a MachineSelection,
+    ) -> BoxFuture<'a, ProviderResult<MachineAvailability>> {
+        Box::pin(async move {
+            let op = Operation::ComputeAvailability;
+            let mut s = self.state();
+            s.start(op)?;
+            if *selection != s.selection {
+                return Err(failure(op, FailureKind::Missing));
+            }
+            observed(
+                op,
+                MachineAvailability {
+                    selection: selection.clone(),
+                    available: s.available,
+                    cpu_count: 4,
+                    memory_mib: 8192,
+                },
+            )
+        })
+    }
+    fn create<'a>(
+        &'a self,
+        _ctx: ComputeContext,
+        selection: &'a MachineSelection,
+        effect: ProviderEffectId,
+    ) -> BoxFuture<'a, ProviderResult<MachineObservation>> {
+        Box::pin(async move {
+            let op = Operation::ComputeCreate;
+            let mut s = self.state();
+            if *selection != s.selection {
+                return Err(failure(op, FailureKind::Missing));
+            }
+            let lost = s.start(op)?;
+            let receipt = s.receipt(
+                op,
+                Binding::Compute(selection.account.clone()),
+                effect,
+                EffectInput::Create(selection.clone()),
+            )?;
+            let r = ComputeResource {
+                account: selection.account.clone(),
+                server_id: external(&format!("server-{}", receipt.provider_id.as_str())),
+            };
+            s.compute_actions.insert(
+                (r.account.clone(), receipt.provider_id.clone()),
+                (r.clone(), receipt.clone()),
+            );
+            let mut value = s
+                .machines
+                .entry(r.clone())
+                .or_insert_with(|| MachineObservation {
+                    resource: r,
+                    state: MachineState::Creating,
+                    action: receipt.clone(),
+                })
+                .clone();
+            value.action = receipt.clone();
+            finish(op, value, lost, &receipt)
+        })
+    }
+    fn observe<'a>(
+        &'a self,
+        _ctx: ComputeContext,
+        r: &'a ComputeResource,
+    ) -> BoxFuture<'a, ProviderResult<MachineObservation>> {
+        Box::pin(async move {
+            let op = Operation::ComputeObserve;
+            let mut s = self.state();
+            s.start(op)?;
+            let value = s
+                .machines
+                .get(r)
+                .cloned()
+                .ok_or_else(|| failure(op, FailureKind::Missing))?;
+            finish(op, value.clone(), false, &value.action)
+        })
+    }
+    fn delete<'a>(
+        &'a self,
+        _ctx: ComputeContext,
+        r: &'a ComputeResource,
+        effect: ProviderEffectId,
+    ) -> BoxFuture<'a, ProviderResult<MachineObservation>> {
+        Box::pin(async move {
+            let op = Operation::ComputeDelete;
+            let mut s = self.state();
+            if !s.machines.contains_key(r) {
+                return Err(failure(op, FailureKind::Missing));
+            }
+            let lost = s.start(op)?;
+            let receipt = s.receipt(
+                op,
+                Binding::Compute(r.account.clone()),
+                effect,
+                EffectInput::DeleteMachine(r.clone()),
+            )?;
+            s.compute_actions.insert(
+                (r.account.clone(), receipt.provider_id.clone()),
+                (r.clone(), receipt.clone()),
+            );
+            let m = s.machines.get_mut(r).unwrap();
+            if m.state != MachineState::Deleted {
+                m.state = MachineState::Deleting;
+            }
+            m.action = receipt.clone();
+            finish(op, m.clone(), lost, &receipt)
+        })
+    }
+}
+impl AgentProvider for BehavioralProvider {
+    fn invoke(
+        &self,
+        ctx: TenantContext,
+        input: AgentInvocation,
+    ) -> BoxFuture<'_, ProviderResult<AgentObservation>> {
+        Box::pin(async move {
+            let op = Operation::AgentInvoke;
+            let mut s = self.state();
+            s.tenant(ctx, &input.scope.provider, op)?;
+            if input.max_output_bytes == 0 || input.max_output_bytes > 65_536 {
+                return Err(failure(op, FailureKind::InvalidInput));
+            }
+            let lost = s.start(op)?;
+            let receipt = s.receipt(
+                op,
+                Binding::Agent(input.scope.clone()),
+                input.effect_id,
+                EffectInput::Invoke(input.clone()),
+            )?;
+            let value = s
+                .invocations
+                .entry((input.scope.clone(), receipt.provider_id.clone()))
+                .or_insert_with(|| {
+                    (
+                        input,
+                        AgentObservation {
+                            invocation: receipt.clone(),
+                            outcome: AgentOutcome::Pending,
+                            diagnostic_id: Some(external("restricted-diagnostic")),
+                        },
+                    )
+                })
+                .1
+                .clone();
+            finish(op, value, lost, &receipt)
+        })
+    }
+    fn observe<'a>(
+        &'a self,
+        ctx: TenantContext,
+        scope: &'a InvocationScope,
+        id: &'a ExternalId,
+    ) -> BoxFuture<'a, ProviderResult<AgentObservation>> {
+        Box::pin(async move {
+            let op = Operation::AgentObserve;
+            let mut s = self.state();
+            s.tenant(ctx, &scope.provider, op)?;
+            s.start(op)?;
+            let value = &s
+                .invocations
+                .get(&(scope.clone(), id.clone()))
+                .ok_or_else(|| failure(op, FailureKind::Missing))?
+                .1;
+            finish(op, value.clone(), false, &value.invocation)
+        })
+    }
+    fn cancel<'a>(
+        &'a self,
+        ctx: TenantContext,
+        scope: &'a InvocationScope,
+        id: &'a ExternalId,
+        effect: ProviderEffectId,
+    ) -> BoxFuture<'a, ProviderResult<AgentObservation>> {
+        Box::pin(async move {
+            let op = Operation::AgentCancel;
+            let mut s = self.state();
+            s.tenant(ctx, &scope.provider, op)?;
+            let key = (scope.clone(), id.clone());
+            if !s.invocations.contains_key(&key) {
+                return Err(failure(op, FailureKind::Missing));
+            }
+            let lost = s.start(op)?;
+            let receipt = s.receipt(
+                op,
+                Binding::Agent(scope.clone()),
+                effect,
+                EffectInput::Cancel(id.clone()),
+            )?;
+            let row = &mut s.invocations.get_mut(&key).unwrap().1;
+            if row.outcome == AgentOutcome::Pending {
+                row.outcome = AgentOutcome::Canceled;
+            }
+            finish(op, row.clone(), lost, &receipt)
+        })
+    }
+}
+impl ObjectStore for BehavioralProvider {
+    fn put(
+        &self,
+        ctx: TenantContext,
+        input: PutObject,
+    ) -> BoxFuture<'_, ProviderResult<ObjectReceipt>> {
+        Box::pin(async move {
+            let op = Operation::ObjectPut;
+            let mut s = self.state();
+            s.tenant(ctx, &input.scope, op)?;
+            let lost = s.start(op)?;
+            let key = (input.scope.clone(), input.key);
+            let metadata = ObjectMetadata {
+                size: input.bytes.as_bytes().len() as u64,
+                sha256: Sha256::digest(input.bytes.as_bytes()).into(),
+            };
+            if let Some(old) = s.objects.get(&key)
+                && old.metadata != metadata
+            {
+                return Err(failure(op, FailureKind::Conflict));
+            }
+            let repeated = s.effects.contains_key(&(
+                op,
+                Binding::Tenant(input.scope.clone()),
+                input.effect_id,
+            ));
+            let receipt = s.receipt(
+                op,
+                Binding::Tenant(input.scope.clone()),
+                input.effect_id,
+                EffectInput::Put(input.clone()),
+            )?;
+            if !repeated {
+                s.objects.insert(
+                    key,
+                    StoredObject {
+                        metadata: metadata.clone(),
+                        bytes: input.bytes,
+                    },
+                );
+            }
+            finish(
+                op,
+                ObjectReceipt {
+                    effect: receipt.clone(),
+                    metadata,
+                },
+                lost,
+                &receipt,
+            )
+        })
+    }
+    fn metadata<'a>(
+        &'a self,
+        ctx: TenantContext,
+        scope: &'a ResourceScope,
+        key: ObjectKey,
+    ) -> BoxFuture<'a, ProviderResult<ObjectMetadata>> {
+        Box::pin(async move {
+            let op = Operation::ObjectMetadata;
+            let mut s = self.state();
+            s.tenant(ctx, scope, op)?;
+            s.start(op)?;
+            observed(
+                op,
+                s.objects
+                    .get(&(scope.clone(), key))
+                    .ok_or_else(|| failure(op, FailureKind::Missing))?
+                    .metadata
+                    .clone(),
+            )
+        })
+    }
+    fn read<'a>(
+        &'a self,
+        ctx: TenantContext,
+        scope: &'a ResourceScope,
+        key: ObjectKey,
+    ) -> BoxFuture<'a, ProviderResult<StoredObject>> {
+        Box::pin(async move {
+            let op = Operation::ObjectRead;
+            let mut s = self.state();
+            s.tenant(ctx, scope, op)?;
+            s.start(op)?;
+            observed(
+                op,
+                s.objects
+                    .get(&(scope.clone(), key))
+                    .cloned()
+                    .ok_or_else(|| failure(op, FailureKind::Missing))?,
+            )
+        })
+    }
+    fn delete<'a>(
+        &'a self,
+        ctx: TenantContext,
+        scope: &'a ResourceScope,
+        key: ObjectKey,
+        effect: ProviderEffectId,
+    ) -> BoxFuture<'a, ProviderResult<EffectReceipt>> {
+        Box::pin(async move {
+            let op = Operation::ObjectDelete;
+            let mut s = self.state();
+            s.tenant(ctx, scope, op)?;
+            let lost = s.start(op)?;
+            let effect_key = (op, Binding::Tenant(scope.clone()), effect);
+            if !s.effects.contains_key(&effect_key)
+                && !s.objects.contains_key(&(scope.clone(), key))
+            {
+                return Err(failure(op, FailureKind::Missing));
+            }
+            let receipt = s.receipt(
+                op,
+                Binding::Tenant(scope.clone()),
+                effect,
+                EffectInput::DeleteObject(key),
+            )?;
+            s.objects.remove(&(scope.clone(), key));
+            finish(op, receipt.clone(), lost, &receipt)
+        })
+    }
+}

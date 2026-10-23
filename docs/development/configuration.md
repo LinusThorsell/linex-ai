@@ -108,6 +108,13 @@ account whose current GitHub numeric ID is in the configured list.
 
 ## Secret inputs
 
+M3.1's five behavioral provider implementations live exclusively in integration
+test support. They have no configuration selector, feature or production-library
+export. Compiler and repository source checks enforce that exclusion. This leaves
+the existing OAuth fake validation unchanged; production still rejects fake OAuth
+mode, endpoint overrides and unknown `LINEX_` settings. See
+[provider contracts](provider-contracts.md) for fixture and conformance setup.
+
 Text credentials and database URLs support an inline setting or an explicit `_FILE` alternative. Supplying both fails with `conflicting_sources`; no precedence rule exists. Multiline GitHub private keys and encryption keys have file-only inputs.
 
 The local Compose helper generates distinct operator, migration, runtime, S3, and GitHub OAuth fake values under `.local/compose/secrets/` with owner-only permissions. These are synthetic development inputs, remain stable across `make stop`/`make dev`, and are destroyed only by the explicitly confirmed reset. Compose mounts the runtime URL and only the synthetic OAuth client secret into Manager; only the one-shot migrator receives both database URLs. The local files are not production examples and must never be copied into `.env.example`, shell arguments, logs, CI secrets, or image layers.

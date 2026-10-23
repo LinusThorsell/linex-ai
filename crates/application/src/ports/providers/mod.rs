@@ -1,0 +1,30 @@
+//! Provider observations, never authoritative workflow state or authorization.
+//!
+//! All tenant calls require current application authority AND a bound resource.
+//! Routing fields alone grant no access. Adapters must resolve credentials from
+//! that binding, never from request content. See docs/development/provider-contracts.md.
+//!
+//! Behavioral fakes are absent from the production library:
+//! ```compile_fail,E0432
+//! use linex_application::ports::providers::BehavioralProvider;
+//! ```
+//! Normalized provider values are not public transport DTOs:
+//! ```compile_fail,E0277
+//! use linex_application::ports::providers::UntrustedText;
+//! let content = UntrustedText::new("private source").unwrap();
+//! let _ = serde_json::to_string(&content);
+//! ```
+
+mod agent;
+mod compute;
+mod git;
+mod object;
+mod ticket;
+mod values;
+
+pub use agent::*;
+pub use compute::*;
+pub use git::*;
+pub use object::*;
+pub use ticket::*;
+pub use values::*;

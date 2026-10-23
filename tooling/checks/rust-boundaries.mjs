@@ -90,6 +90,7 @@ export function validateCrateDirectoryNames(names) {
 }
 
 export function validateDomainSource(source, sourcePath = '<domain source>') {
+  validateProviderNeutralSource(source, sourcePath);
   for (const forbidden of forbiddenInnerSourcePatterns) {
     assert(!forbidden.pattern.test(source), `${sourcePath} contains forbidden ${forbidden.name}`);
   }
@@ -100,9 +101,26 @@ export function validateDomainSource(source, sourcePath = '<domain source>') {
 }
 
 export function validateApplicationSource(source, sourcePath = '<application source>') {
+  validateProviderNeutralSource(source, sourcePath);
   for (const forbidden of forbiddenInnerSourcePatterns) {
     assert(!forbidden.pattern.test(source), `${sourcePath} contains forbidden ${forbidden.name}`);
   }
+}
+
+export function validateProviderNeutralSource(source, sourcePath = '<inner source>') {
+  assert(
+    !/\bserde_json\s*::\s*(?:Value|Map)|\b(?:Plane|GitHub|Hetzner|Codex|S3)\w*(?:Payload|Response|Request|Dto)\b/.test(
+      source,
+    ),
+    `${sourcePath} contains provider payload or generic JSON dispatch types`,
+  );
+}
+
+export function validateProductionTestIsolation(source, sourcePath = '<production source>') {
+  assert(
+    !/(?:tests\/contract\/providers|contract\/providers\/fake|provider_contracts\.rs)/.test(source),
+    `${sourcePath} imports test-only behavioral provider support into production`,
+  );
 }
 
 export function validateManagerSource(source, sourcePath = '<manager source>') {
@@ -423,6 +441,9 @@ export function checkRepository() {
   validateSources(`${root}/crates/application/src`, validateApplicationSource);
   validateSources(`${root}/crates/manager/src`, validateManagerSource);
   validateSources(`${root}/crates/persistence-postgres/src`, validatePersistenceSource);
+  for (const directory of expectedCrateDirectories) {
+    validateSources(`${root}/crates/${directory}/src`, validateProductionTestIsolation);
+  }
   validateManagerEntrypoint(
     readFileSync(`${root}/crates/manager/src/main.rs`, 'utf8'),
     'crates/manager/src/main.rs',

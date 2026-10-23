@@ -1,8 +1,9 @@
-//! Non-provider application ports introduced by M1.2.
+//! Application-owned ports. Adapters depend inward on these contracts.
 
 mod authorization;
 mod clock;
 mod identity;
+pub mod providers;
 mod tenancy;
 
 pub use authorization::{

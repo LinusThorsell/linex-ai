@@ -191,3 +191,11 @@ uuid_v7_id!(
     /// Identifies one persisted idempotency result.
     IdempotencyRecordId
 );
+uuid_v7_id!(
+    /// Identifies a Linex provider connection, installation, or storage namespace.
+    ProviderConnectionId
+);
+uuid_v7_id!(
+    /// Identifies one intended Linex provider effect, independently of its attempts.
+    ProviderEffectId
+);

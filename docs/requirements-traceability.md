@@ -154,6 +154,28 @@ CI-01 secret-scanning evidence: `.gitleaks.toml` limits the credential-summary p
 | §§5.3, 6.3, 17, 25 plan/parity  | Unforced analyzed PostgreSQL 18 plans select session/idempotency cleanup, exact-key, normalized-email, row-lock, Owner-count, ordered assignment cleanup, membership, and project-access indexes. The email precondition scan and assignment sort were corrected in migrations 3 and 7. The complete parity/concurrency/isolation suite passes.                                                                                                                                                                                                                                | Code/catalog/plan qualification complete.                                                                                        |
 | §§21.1, 27 reset/handoff        | No deployed legacy database exists. A pre-application preflight holds SQLx's migration advisory lock and uses independently pinned 83647b5 checksums to identify only exact divergent successful abandoned prefixes. Those receive scoped CLI reset guidance; gaps, reordering, failed rows, mixtures, corruption, and newer histories stay generic, all readiness failures keep the exact public 503, and rejection leaves history unchanged. The previously confirmed scoped reset produced a clean eight-row schema-8 history, exact ready response/catalog, and safe stop. | Remediation and full verification pass; M2R/M2R.3 are complete and Milestone 3 is unblocked under the implementation-plan order. |
 
+## M3.1 qualification evidence
+
+M3.1 is complete. The [implementation record](implementation-plan.md#m31-implementation-record--complete)
+records the passing 2026-10-23 gate results; all five provider suites and their
+negative adapters run in normal CI. No migrations or PostgreSQL authority files changed.
+
+| Requirement      | Implementation and named verification                                                                                                                                                                                                                         | Scope boundary                                                                                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| GOV-02 / ARCH-07 | Five application-owned ports in `ports/providers/`; `ticket_provider_conformance`, `git_provider_conformance`, `compute_provider_conformance`, `agent_provider_conformance`, `object_store_conformance`; independent fixture factories and adversarial suites | Provider-neutral library behavior; later adapters/workflows remain assigned                                       |
+| ARCH-09          | Typed observations only, explicit authority/bindings, advisory claims and uncertain effects; existing `postgres-boundary.test.mjs` and `migration-freeze.test.mjs` remain green                                                                               | No SQL, routines, triggers, authoritative in-memory state or migration changes                                    |
+| REL-04           | Test-only composition is compiler/source checked; all five suites qualify repeated, failed, delayed and uncertain provider observations; non-idempotent declarations do not imply exactly once                                                                | M4.7 walking skeleton stays deferred; no durable ingestion/queue/outbox claim                                     |
+| TEST-01 / SEC-01 | `provider_contracts`, `provider_value_bounds`, `provider_diagnostic_safety` and architecture negatives run in `make test-unit`; source/freeze checks also run in `make lint`                                                                                  | Full acceptance-to-test/target map and runnable commands: [provider contracts](development/provider-contracts.md) |
+
+M3.1 review regressions additionally link the object suite's independent
+length/SHA-256 oracle to `harness_detects_matching_incorrect_object_metadata` and
+`harness_detects_incorrect_uncertain_put_metadata`. Git fixture state preserves
+configured versions, covered by distinct requested/observed versions in
+`alternate_fixture_factory_runs_all_shared_contracts` and unknown versions in
+`git_provider_conformance`. All run in `provider_contracts` via `make test-unit`;
+the [provider guide](development/provider-contracts.md) records the focused command.
+These corrections change no SQL and require no migration.
+
 ## Milestone coverage summary
 
 | Milestone                       | Primary requirement groups                                          |
