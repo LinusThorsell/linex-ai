@@ -994,6 +994,8 @@ dependencies = [
  "linex-domain",
  "linex-persistence-postgres",
  "linex-provider-github",
+ "linex-provider-plane",
+ "ring",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -1035,6 +1037,25 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "linex-provider-plane"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "linex-application",
+ "linex-domain",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tokio",
+ "tokio-rustls",
  "url",
  "zeroize",
 ]

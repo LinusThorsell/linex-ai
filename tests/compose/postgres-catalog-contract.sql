@@ -36,9 +36,9 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE NOT success)
   INTO migration_count, dirty_count
   FROM linex._sqlx_migrations;
-  IF migration_count <> 8 OR dirty_count <> 0
-     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 8 THEN
-    RAISE EXCEPTION 'schema history is not clean at exact version 8';
+  IF migration_count <> 9 OR dirty_count <> 0
+     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 9 THEN
+    RAISE EXCEPTION 'schema history is not clean at exact version 9';
   END IF;
 
   IF (SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_catalog.pg_namespace WHERE nspname = 'linex')
@@ -61,10 +61,13 @@ BEGIN
         'oauth_authorization_attempts', 'oauth_completion_results', 'sessions',
         'oauth_rate_limit_buckets', 'organization_memberships', 'audit_events',
         'platform_idempotency_records', 'organization_idempotency_records',
-        'projects', 'project_role_assignments'
+        'projects', 'project_role_assignments',
+        'plane_connections', 'plane_credential_versions', 'plane_connection_operations',
+        'plane_discovered_projects', 'plane_connection_observations',
+        'plane_connection_limits', 'plane_connection_idempotency'
       )
       AND relation.relrowsecurity AND relation.relforcerowsecurity
-  ) <> 14 THEN
+  ) <> 21 THEN
     RAISE EXCEPTION 'M2.5 product-table RLS is not enabled and forced';
   END IF;
 END

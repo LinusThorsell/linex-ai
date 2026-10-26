@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod config;
 pub mod database;
+pub mod encryption;
 pub mod http;
 pub mod openapi;
 pub mod shutdown;

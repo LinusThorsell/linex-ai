@@ -13,8 +13,8 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 8;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 8;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 9;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 9;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
@@ -32,6 +32,7 @@ const MIGRATION_7: &str =
     include_str!("../../../migrations/00000000000007_project_roles_authorization_kernel.sql");
 const MIGRATION_8: &str =
     include_str!("../../../migrations/00000000000008_tenant_rls_safe_projections.sql");
+const MIGRATION_9: &str = include_str!("../../../migrations/00000000000009_plane_connections.sql");
 
 // Independently pinned from Git commit 83647b5. These are deliberately not
 // derived from Git, the current migration files, or SQLx's embedded migrator.
@@ -111,6 +112,13 @@ pub(crate) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("tenant rls safe projections"),
             MigrationType::Simple,
             MIGRATION_8.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            9,
+            Cow::Borrowed("plane connections"),
+            MigrationType::Simple,
+            MIGRATION_9.into_sql_str(),
             false,
         ),
     ]);

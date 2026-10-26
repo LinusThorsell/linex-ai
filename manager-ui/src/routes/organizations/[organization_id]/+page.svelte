@@ -428,6 +428,14 @@
     <ApiFeedback {failure} {success} onRefresh={refreshCurrent} />
 
     {#if isOwner}
+      <nav aria-label="Organization integrations">
+        <Button
+          href={resolve('/organizations/[organization_id]/connections/plane', {
+            organization_id: organization.id,
+          })}
+          variant="outline">Plane connections</Button
+        >
+      </nav>
       <div class="grid gap-4 lg:grid-cols-2">
         <form onsubmit={rename}>
           <Card.Root class="h-full">

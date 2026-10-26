@@ -157,6 +157,8 @@ services:
       LINEX_DATABASE_URL_FILE: /run/secrets/database_runtime_url
       LINEX_ENVIRONMENT: development
       LINEX_GITHUB_API_VERSION: '2026-03-10'
+      LINEX_ENCRYPTION_ACTIVE_KEY_VERSION: local-v1
+      LINEX_ENCRYPTION_ACTIVE_KEY_FILE: /run/secrets/encryption_active_key
       LINEX_GITHUB_OAUTH_API_URL: http://github-oauth-fake:8080/
       LINEX_GITHUB_OAUTH_AUTHORIZE_URL: http://github-oauth.localhost:${LINEX_GITHUB_OAUTH_PORT:-18081}/authorize
       LINEX_GITHUB_OAUTH_CLIENT_ID: linex-local-oauth-client
@@ -173,6 +175,7 @@ services:
     secrets:
       - database_runtime_url
       - github_oauth_client_secret
+      - encryption_active_key
     entrypoint: [/usr/local/bin/linex-manager-watch]
     networks:
       - database
@@ -454,6 +457,8 @@ secrets:
     file: ../../.local/compose/secrets/s3_secret_key
   github_oauth_client_secret:
     file: ../../.local/compose/secrets/github_oauth_client_secret
+  encryption_active_key:
+    file: ../../.local/compose/secrets/encryption_active_key
 
 configs:
   postgres_bootstrap:

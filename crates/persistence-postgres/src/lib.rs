@@ -5,6 +5,8 @@
 
 mod authorization;
 mod compatibility;
+mod connection_catalog;
+mod connections;
 mod context;
 mod error;
 mod identity;

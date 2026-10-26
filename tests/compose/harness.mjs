@@ -338,6 +338,15 @@ function composeLogs() {
 }
 
 function loadCanaries() {
+  const encryptionKey = readFileSync(
+    join(workspace, '.local/compose/secrets/encryption_active_key'),
+  );
+  assert(encryptionKey.length === 32, 'local encryption key must contain exactly 32 binary bytes');
+  canaries.push(
+    encryptionKey.toString('hex'),
+    encryptionKey.toString('base64'),
+    encryptionKey.toString('base64url'),
+  );
   for (const name of [
     'postgres_operator_password',
     'postgres_migration_password',
@@ -770,7 +779,7 @@ async function main() {
   assertNoCanary(logs, 'Compose logs');
   assertNoCanariesOutsideSecrets(workspace);
   console.log(
-    `Compose smoke passed for ${project}: migration v8, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
+    `Compose smoke passed for ${project}: migration v9, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
   );
 }
 

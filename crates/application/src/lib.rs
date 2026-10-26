@@ -1,6 +1,7 @@
 //! Application-layer foundations for the Linex modular monolith.
 
 pub mod authorization;
+pub mod connections;
 pub mod context;
 pub mod error;
 pub mod identity;

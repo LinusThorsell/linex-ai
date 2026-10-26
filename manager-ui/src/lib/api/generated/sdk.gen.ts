@@ -18,6 +18,24 @@ import type {
   AdminConfigurationData,
   AdminConfigurationErrors,
   AdminConfigurationResponses,
+  AdminCreatePlaneConnectionData,
+  AdminCreatePlaneConnectionErrors,
+  AdminCreatePlaneConnectionResponses,
+  AdminListPlaneConnectionsData,
+  AdminListPlaneConnectionsErrors,
+  AdminListPlaneConnectionsResponses,
+  AdminReadPlaneConnectionData,
+  AdminReadPlaneConnectionErrors,
+  AdminReadPlaneConnectionResponses,
+  AdminReadPlaneOperationData,
+  AdminReadPlaneOperationErrors,
+  AdminReadPlaneOperationResponses,
+  AdminRemovePlaneConnectionData,
+  AdminRemovePlaneConnectionErrors,
+  AdminRemovePlaneConnectionResponses,
+  AdminRequestPlaneOperationData,
+  AdminRequestPlaneOperationErrors,
+  AdminRequestPlaneOperationResponses,
   CallbackData,
   ChangeAdminMemberData,
   ChangeAdminMemberErrors,
@@ -40,6 +58,9 @@ import type {
   CreateOrganizationData,
   CreateOrganizationErrors,
   CreateOrganizationResponses,
+  CreatePlaneConnectionData,
+  CreatePlaneConnectionErrors,
+  CreatePlaneConnectionResponses,
   CsrfTokenData,
   CsrfTokenErrors,
   CsrfTokenResponses,
@@ -75,6 +96,9 @@ import type {
   ListMembersData,
   ListMembersErrors,
   ListMembersResponses,
+  ListPlaneConnectionsData,
+  ListPlaneConnectionsErrors,
+  ListPlaneConnectionsResponses,
   ListProjectRolesData,
   ListProjectRolesErrors,
   ListProjectRolesResponses,
@@ -90,6 +114,12 @@ import type {
   ReactivateUserData,
   ReactivateUserErrors,
   ReactivateUserResponses,
+  ReadPlaneConnectionData,
+  ReadPlaneConnectionErrors,
+  ReadPlaneConnectionResponses,
+  ReadPlaneOperationData,
+  ReadPlaneOperationErrors,
+  ReadPlaneOperationResponses,
   RemoveAdminMemberData,
   RemoveAdminMemberErrors,
   RemoveAdminMemberResponses,
@@ -99,6 +129,9 @@ import type {
   RemoveMemberData,
   RemoveMemberErrors,
   RemoveMemberResponses,
+  RemovePlaneConnectionData,
+  RemovePlaneConnectionErrors,
+  RemovePlaneConnectionResponses,
   RemoveProjectRoleData,
   RemoveProjectRoleErrors,
   RemoveProjectRoleResponses,
@@ -108,6 +141,9 @@ import type {
   RenameOrganizationData,
   RenameOrganizationErrors,
   RenameOrganizationResponses,
+  RequestPlaneOperationData,
+  RequestPlaneOperationErrors,
+  RequestPlaneOperationResponses,
   SuspendOrganizationData,
   SuspendOrganizationErrors,
   SuspendOrganizationResponses,
@@ -206,6 +242,123 @@ export const renameAdminOrganization = <ThrowOnError extends boolean = false>(
       'Content-Type': 'application/json',
       ...options.headers,
     },
+  });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const adminListPlaneConnections = <ThrowOnError extends boolean = false>(
+  options: Options<AdminListPlaneConnectionsData, ThrowOnError>,
+): RequestResult<
+  AdminListPlaneConnectionsResponses,
+  AdminListPlaneConnectionsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    AdminListPlaneConnectionsResponses,
+    AdminListPlaneConnectionsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations/{organization_id}/connections/plane', ...options });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const adminCreatePlaneConnection = <ThrowOnError extends boolean = false>(
+  options: Options<AdminCreatePlaneConnectionData, ThrowOnError>,
+): RequestResult<
+  AdminCreatePlaneConnectionResponses,
+  AdminCreatePlaneConnectionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AdminCreatePlaneConnectionResponses,
+    AdminCreatePlaneConnectionErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/plane',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const adminRemovePlaneConnection = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRemovePlaneConnectionData, ThrowOnError>,
+): RequestResult<
+  AdminRemovePlaneConnectionResponses,
+  AdminRemovePlaneConnectionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    AdminRemovePlaneConnectionResponses,
+    AdminRemovePlaneConnectionErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const adminReadPlaneConnection = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReadPlaneConnectionData, ThrowOnError>,
+): RequestResult<AdminReadPlaneConnectionResponses, AdminReadPlaneConnectionErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    AdminReadPlaneConnectionResponses,
+    AdminReadPlaneConnectionErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const adminRequestPlaneOperation = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRequestPlaneOperationData, ThrowOnError>,
+): RequestResult<
+  AdminRequestPlaneOperationResponses,
+  AdminRequestPlaneOperationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AdminRequestPlaneOperationResponses,
+    AdminRequestPlaneOperationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}/operations',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const adminReadPlaneOperation = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReadPlaneOperationData, ThrowOnError>,
+): RequestResult<AdminReadPlaneOperationResponses, AdminReadPlaneOperationErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    AdminReadPlaneOperationResponses,
+    AdminReadPlaneOperationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}/operations/{operation_id}',
+    ...options,
   });
 
 /**
@@ -541,6 +694,107 @@ export const renameOrganization = <ThrowOnError extends boolean = false>(
       'Content-Type': 'application/json',
       ...options.headers,
     },
+  });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const listPlaneConnections = <ThrowOnError extends boolean = false>(
+  options: Options<ListPlaneConnectionsData, ThrowOnError>,
+): RequestResult<ListPlaneConnectionsResponses, ListPlaneConnectionsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListPlaneConnectionsResponses,
+    ListPlaneConnectionsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/connections/plane', ...options });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const createPlaneConnection = <ThrowOnError extends boolean = false>(
+  options: Options<CreatePlaneConnectionData, ThrowOnError>,
+): RequestResult<CreatePlaneConnectionResponses, CreatePlaneConnectionErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreatePlaneConnectionResponses,
+    CreatePlaneConnectionErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/connections/plane',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const removePlaneConnection = <ThrowOnError extends boolean = false>(
+  options: Options<RemovePlaneConnectionData, ThrowOnError>,
+): RequestResult<RemovePlaneConnectionResponses, RemovePlaneConnectionErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RemovePlaneConnectionResponses,
+    RemovePlaneConnectionErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/connections/plane/{connection_id}',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const readPlaneConnection = <ThrowOnError extends boolean = false>(
+  options: Options<ReadPlaneConnectionData, ThrowOnError>,
+): RequestResult<ReadPlaneConnectionResponses, ReadPlaneConnectionErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ReadPlaneConnectionResponses,
+    ReadPlaneConnectionErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/connections/plane/{connection_id}',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const requestPlaneOperation = <ThrowOnError extends boolean = false>(
+  options: Options<RequestPlaneOperationData, ThrowOnError>,
+): RequestResult<RequestPlaneOperationResponses, RequestPlaneOperationErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    RequestPlaneOperationResponses,
+    RequestPlaneOperationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/connections/plane/{connection_id}/operations',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Maps authorization, protocol, validation and persistence failures to the safe API envelope.
+ */
+export const readPlaneOperation = <ThrowOnError extends boolean = false>(
+  options: Options<ReadPlaneOperationData, ThrowOnError>,
+): RequestResult<ReadPlaneOperationResponses, ReadPlaneOperationErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ReadPlaneOperationResponses,
+    ReadPlaneOperationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/connections/plane/{connection_id}/operations/{operation_id}',
+    ...options,
   });
 
 /**

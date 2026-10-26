@@ -56,3 +56,35 @@ pub trait TicketProvider: Send + Sync {
         effect: ProviderEffectId,
     ) -> BoxFuture<'a, ProviderResult<EffectReceipt>>;
 }
+
+/// Explicit namespace selection; it never promises account-wide enumeration.
+pub trait TicketDiscoveryProvider: Send + Sync {
+    fn list_projects<'a>(
+        &'a self,
+        context: TenantContext,
+        workspace: &'a ResourceScope,
+        page: PageRequest,
+    ) -> BoxFuture<'a, ProviderResult<ProviderPage<crate::connections::DiscoveredProject>>>;
+}
+
+/// Adapter-neutral credential admission. A routing scope cannot create a permit.
+pub struct TicketRequestPermit {
+    pub credential: crate::ProtocolSecret,
+    pub reservation: crate::connections::limiter::Reservation,
+    /// Persisted operation/version/revision binding, not a process-local key.
+    pub continuation_binding: Vec<u8>,
+}
+pub trait TicketRequestAccess: Send + Sync {
+    fn authorize<'a>(
+        &'a self,
+        context: TenantContext,
+        scope: &'a ResourceScope,
+        priority: crate::connections::limiter::RequestPriority,
+    ) -> BoxFuture<'a, Result<TicketRequestPermit, super::ProviderFailure>>;
+    fn observe(
+        &self,
+        reservation: crate::connections::limiter::Reservation,
+        rate: super::RateObservation,
+        throttled: bool,
+    ) -> BoxFuture<'_, Result<(), super::ProviderFailure>>;
+}

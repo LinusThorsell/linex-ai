@@ -19,9 +19,10 @@ pub use authorization::CapabilityCode;
 pub use error::{ErrorCode, PublicError, UnknownErrorCode};
 pub use event::{DomainEvent, DomainEventPayload, TenantEventEnvelope};
 pub use id::{
-    AuditEventId, CorrelationId, DomainEventId, ExecutionId, IdempotencyRecordId, InvalidUuidV7,
-    MembershipId, OAuthAttemptId, OrganizationId, ProjectId, ProjectRoleAssignmentId,
-    ProviderConnectionId, ProviderEffectId, SessionId, TaskId, UserId,
+    AuditEventId, ConnectionOperationId, CorrelationId, CredentialVersionId, DomainEventId,
+    ExecutionId, IdempotencyRecordId, InvalidUuidV7, MembershipId, OAuthAttemptId, OrganizationId,
+    ProjectId, ProjectRoleAssignmentId, ProviderConnectionId, ProviderEffectId, SessionId, TaskId,
+    UserId,
 };
 pub use identity::{
     DisplayName, GitHubLogin, GitHubUserId, IdentityValidationError, NormalizedEmail,

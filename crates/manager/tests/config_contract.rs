@@ -164,6 +164,30 @@ fn runtime_pool_bound_is_the_only_new_database_tuning_setting() {
 }
 
 #[test]
+fn plane_critical_reserve_is_bounded_and_defaults_to_three() {
+    let default =
+        ManagerConfig::load(&MapEnvironment::test(), &MockSecretReader::default()).unwrap();
+    assert_eq!(default.config.defaults.plane_critical_reserve, 3);
+    for (value, valid) in [
+        ("1", true),
+        ("10", true),
+        ("0", false),
+        ("11", false),
+        ("-1", false),
+        ("3.5", false),
+    ] {
+        assert_eq!(
+            ManagerConfig::load(
+                &MapEnvironment::test().with("LINEX_PLANE_CRITICAL_RESERVE", value),
+                &MockSecretReader::default()
+            )
+            .is_ok(),
+            valid
+        );
+    }
+}
+
+#[test]
 fn migration_command_loads_only_both_database_identities() {
     let environment = MapEnvironment::default()
         .with("LINEX_ENVIRONMENT", "production")

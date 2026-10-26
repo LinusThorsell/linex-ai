@@ -4,7 +4,7 @@
   "authority": "tooling/policies/postgres-boundary-policy.json",
   "catalog_references": [
     {
-      "line": 178,
+      "line": 213,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.can_access_organization(uuid)/function": 1
@@ -12,7 +12,7 @@
       "text_sha256": "5783f5add9dfecab0fcd9d2e206655564ac7a248a54e830d36b25741db89eb4c"
     },
     {
-      "line": 182,
+      "line": 217,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -20,7 +20,7 @@
       "text_sha256": "024aa42cde93148df257ec3eb4f4e1534d401be5fcaa2f8d22976bdbce14421e"
     },
     {
-      "line": 186,
+      "line": 221,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_can_access_user(uuid)/function": 1
@@ -28,7 +28,7 @@
       "text_sha256": "f4bf15b466ab7696c0e3be1c09df4f88c5a7509f12bff1d9bf72aa5a03a8afef"
     },
     {
-      "line": 190,
+      "line": 225,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_is_valid()/function": 1
@@ -36,7 +36,7 @@
       "text_sha256": "2654b870a920a8968590446ff891d5c8df2313b2262016a5fc5b683ea80ad36e"
     },
     {
-      "line": 194,
+      "line": 229,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_organization_id()/function": 1
@@ -44,7 +44,7 @@
       "text_sha256": "237023c279d1a6c317418fe4120c0ce297cbd4a828fbd6f53cb12264e90e324c"
     },
     {
-      "line": 198,
+      "line": 233,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_id()/function": 1
@@ -52,7 +52,7 @@
       "text_sha256": "c84df542b82d501a194d558b4e495dd4fa883cedad1b8d517a19b2bee1acaf9a"
     },
     {
-      "line": 202,
+      "line": 237,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 1
@@ -60,7 +60,7 @@
       "text_sha256": "3b942ab494740989eddb71cb99f856fd74b61425e6e68c888ef0cc0bfb3df25f"
     },
     {
-      "line": 206,
+      "line": 241,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_has_project_access(uuid,uuid)/function": 1
@@ -68,7 +68,7 @@
       "text_sha256": "86c13e278b21ba71649a89d5365f2b19da6efe5ee0e2af71e4f3bfb8e38c43b4"
     },
     {
-      "line": 210,
+      "line": 245,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_member(uuid)/function": 1
@@ -76,7 +76,7 @@
       "text_sha256": "4934ce26256dfadf412b2aa455b2794fb4bb2e5b8d75d6dbce0fc61587860296"
     },
     {
-      "line": 214,
+      "line": 249,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_owner(uuid)/function": 1
@@ -84,7 +84,7 @@
       "text_sha256": "78143e6f53284fbe8b7c8faf1f9b332c555a4e8b44ca90067ca3551fee8a7315"
     },
     {
-      "line": 218,
+      "line": 253,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1
@@ -92,7 +92,7 @@
       "text_sha256": "a862fe2d2a0e468ea07d3399708036a094aa97292676a8c09eee737057e48c4c"
     },
     {
-      "line": 505,
+      "line": 540,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -120,15 +120,15 @@
       "text_sha256": "73fadaea7e08bfeeee340f713f8f1e9a7723cb7f52bfd19a58f3122c4d8141be"
     },
     {
-      "line": 711,
+      "line": 757,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 2
       },
-      "text_sha256": "d3b002d50f15d1276bb44e52325be79e069f8b07862b376c7da42d9f4244dfb6"
+      "text_sha256": "16f56f50bccc4fe2a6e42de642402084f8e82b85977825f197df28003376e788"
     },
     {
-      "line": 186,
+      "line": 187,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -146,7 +146,7 @@
       "text_sha256": "b0d2372228ba1a1c5b045d3a0d43c45bc7e98c5a407c8a91b402673906e85fd3"
     },
     {
-      "line": 787,
+      "line": 794,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_organization_id()/function": 4,
@@ -157,7 +157,7 @@
       "text_sha256": "dc5e248f1ae15474a55593e3928f84202aead517ca5066df93a298e10b436e7b"
     },
     {
-      "line": 831,
+      "line": 838,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -165,7 +165,7 @@
       "text_sha256": "1e32e60860b08788bc6f4d1bdbc219cc1f5fc650ef26d8bfe45b7c6e1c831957"
     },
     {
-      "line": 835,
+      "line": 842,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -449,6 +449,98 @@
       "name": "project_role_assignments_context_policy",
       "table": "linex.project_role_assignments",
       "version": 8
+    },
+    {
+      "definition_sha256": "84d7d2a5fda10dcc37e6ddfb10d7d327b7e94ab4b7b82749cb8830313e7e2d66",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_connections_owner",
+      "table": "linex.plane_connections",
+      "version": 9
+    },
+    {
+      "definition_sha256": "8ec0759bbc0a809f7790b0ef9df04e1101b3d84d6ccfa84f246ebf2a8a0ffd46",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_credential_versions_owner",
+      "table": "linex.plane_credential_versions",
+      "version": 9
+    },
+    {
+      "definition_sha256": "c738555e7f1aff00385a9594594891c72aebac279db583b2e6c050443ec5598a",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_connection_operations_owner",
+      "table": "linex.plane_connection_operations",
+      "version": 9
+    },
+    {
+      "definition_sha256": "f8cca713c181f75d4bf77724d4bf94558e49d92badb6f0d0abf1b7c6b9d73ac5",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_discovered_projects_owner",
+      "table": "linex.plane_discovered_projects",
+      "version": 9
+    },
+    {
+      "definition_sha256": "a2d376dc43dc24fd6b4597ad6243cf0fa8407a337282c2fddb825a9df9bb29ec",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_connection_observations_owner",
+      "table": "linex.plane_connection_observations",
+      "version": 9
+    },
+    {
+      "definition_sha256": "6dfffe10fd8124799e611c78e9c393fd81b50d822aa6ae66f90bcf47e4b6e267",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_connection_limits_owner",
+      "table": "linex.plane_connection_limits",
+      "version": 9
+    },
+    {
+      "definition_sha256": "d384ec5cdff619e97b1529f24acdc90b3b28dd5ce83b87394cdf203ccf6bb4c0",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_connection_idempotency_owner",
+      "table": "linex.plane_connection_idempotency",
+      "version": 9
     }
   ],
   "routine_definitions": [
@@ -2170,6 +2262,98 @@
       "name": "project_role_assignments_context_policy",
       "table": "linex.project_role_assignments",
       "version": 8
+    },
+    {
+      "definition_sha256": "84d7d2a5fda10dcc37e6ddfb10d7d327b7e94ab4b7b82749cb8830313e7e2d66",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_connections_owner",
+      "table": "linex.plane_connections",
+      "version": 9
+    },
+    {
+      "definition_sha256": "8ec0759bbc0a809f7790b0ef9df04e1101b3d84d6ccfa84f246ebf2a8a0ffd46",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_credential_versions_owner",
+      "table": "linex.plane_credential_versions",
+      "version": 9
+    },
+    {
+      "definition_sha256": "c738555e7f1aff00385a9594594891c72aebac279db583b2e6c050443ec5598a",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_connection_operations_owner",
+      "table": "linex.plane_connection_operations",
+      "version": 9
+    },
+    {
+      "definition_sha256": "f8cca713c181f75d4bf77724d4bf94558e49d92badb6f0d0abf1b7c6b9d73ac5",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_discovered_projects_owner",
+      "table": "linex.plane_discovered_projects",
+      "version": 9
+    },
+    {
+      "definition_sha256": "a2d376dc43dc24fd6b4597ad6243cf0fa8407a337282c2fddb825a9df9bb29ec",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_connection_observations_owner",
+      "table": "linex.plane_connection_observations",
+      "version": 9
+    },
+    {
+      "definition_sha256": "6dfffe10fd8124799e611c78e9c393fd81b50d822aa6ae66f90bcf47e4b6e267",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_connection_limits_owner",
+      "table": "linex.plane_connection_limits",
+      "version": 9
+    },
+    {
+      "definition_sha256": "d384ec5cdff619e97b1529f24acdc90b3b28dd5ce83b87394cdf203ccf6bb4c0",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000009_plane_connections.sql",
+      "name": "plane_connection_idempotency_owner",
+      "table": "linex.plane_connection_idempotency",
+      "version": 9
     }
   ],
   "rust_call_sites": [],

@@ -73,6 +73,11 @@ export type CreateOrganizationRequest = {
   first_owner_email: string;
 };
 
+export type CreatePlaneConnectionRequest = {
+  display_name: string;
+  workspace_slug: string;
+};
+
 export type CsrfTokenResponse = {
   csrf_token: string;
 };
@@ -163,6 +168,46 @@ export type OrganizationRoleDto = 'owner' | 'member';
 
 export type OrganizationStateDto = 'active' | 'suspended';
 
+export type PlaneConnectionPageResponse = {
+  items: Array<PlaneConnectionResponse>;
+  next_cursor?: string | null;
+};
+
+export type PlaneConnectionResponse = {
+  checked_at?: string | null;
+  created_at: string;
+  display_name: string;
+  health: string;
+  id: string;
+  removed_at?: string | null;
+  retry_at?: string | null;
+  revision: number;
+  workspace_slug: string;
+};
+
+export type PlaneDiscoveredProjectResponse = {
+  id: string;
+  name: string;
+};
+
+export type PlaneOperationKind = 'test' | 'discover';
+
+export type PlaneOperationResponse = {
+  complete: boolean;
+  connection_id: string;
+  connection_url?: string | null;
+  created_at: string;
+  error_code?: string | null;
+  finished_at?: string | null;
+  health: string;
+  id: string;
+  kind: string;
+  projects: Array<PlaneDiscoveredProjectResponse>;
+  retry_at?: string | null;
+  state: string;
+  workspace_slug: string;
+};
+
 export type ProjectRoleAssignmentPageResponse = {
   items: Array<ProjectRoleAssignmentResponse>;
   next_cursor?: string | null;
@@ -184,6 +229,11 @@ export type ProjectRoleDto = 'operator' | 'developer' | 'viewer';
 
 export type RenameOrganizationRequest = {
   display_name: string;
+};
+
+export type RequestPlaneOperationRequest = {
+  kind: PlaneOperationKind;
+  workspace_slug: string;
 };
 
 export type TransitionRequest = {
@@ -214,6 +264,12 @@ export type VerifiedEmailStatusDto = 'available' | 'missing';
 export type ViewerProjectResponse = {
   created_at: string;
   id: string;
+};
+
+export type CreatePlaneConnectionRequestWritable = {
+  api_key: string;
+  display_name: string;
+  workspace_slug: string;
 };
 
 export type AdminConfigurationData = {
@@ -422,6 +478,299 @@ export type RenameAdminOrganizationResponses = {
 
 export type RenameAdminOrganizationResponse =
   RenameAdminOrganizationResponses[keyof RenameAdminOrganizationResponses];
+
+export type AdminListPlaneConnectionsData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/connections/plane';
+};
+
+export type AdminListPlaneConnectionsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminListPlaneConnectionsError =
+  AdminListPlaneConnectionsErrors[keyof AdminListPlaneConnectionsErrors];
+
+export type AdminListPlaneConnectionsResponses = {
+  200: PlaneConnectionPageResponse;
+};
+
+export type AdminListPlaneConnectionsResponse =
+  AdminListPlaneConnectionsResponses[keyof AdminListPlaneConnectionsResponses];
+
+export type AdminCreatePlaneConnectionData = {
+  body: CreatePlaneConnectionRequestWritable;
+  headers: {
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/plane';
+};
+
+export type AdminCreatePlaneConnectionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminCreatePlaneConnectionError =
+  AdminCreatePlaneConnectionErrors[keyof AdminCreatePlaneConnectionErrors];
+
+export type AdminCreatePlaneConnectionResponses = {
+  201: PlaneConnectionResponse;
+};
+
+export type AdminCreatePlaneConnectionResponse =
+  AdminCreatePlaneConnectionResponses[keyof AdminCreatePlaneConnectionResponses];
+
+export type AdminRemovePlaneConnectionData = {
+  body?: never;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}';
+};
+
+export type AdminRemovePlaneConnectionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRemovePlaneConnectionError =
+  AdminRemovePlaneConnectionErrors[keyof AdminRemovePlaneConnectionErrors];
+
+export type AdminRemovePlaneConnectionResponses = {
+  204: void;
+};
+
+export type AdminRemovePlaneConnectionResponse =
+  AdminRemovePlaneConnectionResponses[keyof AdminRemovePlaneConnectionResponses];
+
+export type AdminReadPlaneConnectionData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}';
+};
+
+export type AdminReadPlaneConnectionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReadPlaneConnectionError =
+  AdminReadPlaneConnectionErrors[keyof AdminReadPlaneConnectionErrors];
+
+export type AdminReadPlaneConnectionResponses = {
+  200: PlaneConnectionResponse;
+};
+
+export type AdminReadPlaneConnectionResponse =
+  AdminReadPlaneConnectionResponses[keyof AdminReadPlaneConnectionResponses];
+
+export type AdminRequestPlaneOperationData = {
+  body: RequestPlaneOperationRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}/operations';
+};
+
+export type AdminRequestPlaneOperationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRequestPlaneOperationError =
+  AdminRequestPlaneOperationErrors[keyof AdminRequestPlaneOperationErrors];
+
+export type AdminRequestPlaneOperationResponses = {
+  202: PlaneOperationResponse;
+};
+
+export type AdminRequestPlaneOperationResponse =
+  AdminRequestPlaneOperationResponses[keyof AdminRequestPlaneOperationResponses];
+
+export type AdminReadPlaneOperationData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+    operation_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}/operations/{operation_id}';
+};
+
+export type AdminReadPlaneOperationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReadPlaneOperationError =
+  AdminReadPlaneOperationErrors[keyof AdminReadPlaneOperationErrors];
+
+export type AdminReadPlaneOperationResponses = {
+  200: PlaneOperationResponse;
+};
+
+export type AdminReadPlaneOperationResponse =
+  AdminReadPlaneOperationResponses[keyof AdminReadPlaneOperationResponses];
 
 export type ListAdminMembersData = {
   body?: never;
@@ -1410,6 +1759,285 @@ export type RenameOrganizationResponses = {
 
 export type RenameOrganizationResponse =
   RenameOrganizationResponses[keyof RenameOrganizationResponses];
+
+export type ListPlaneConnectionsData = {
+  body?: never;
+  path: {
+    organization_id: string;
+  };
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/organizations/{organization_id}/connections/plane';
+};
+
+export type ListPlaneConnectionsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListPlaneConnectionsError =
+  ListPlaneConnectionsErrors[keyof ListPlaneConnectionsErrors];
+
+export type ListPlaneConnectionsResponses = {
+  200: PlaneConnectionPageResponse;
+};
+
+export type ListPlaneConnectionsResponse =
+  ListPlaneConnectionsResponses[keyof ListPlaneConnectionsResponses];
+
+export type CreatePlaneConnectionData = {
+  body: CreatePlaneConnectionRequestWritable;
+  headers: {
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/plane';
+};
+
+export type CreatePlaneConnectionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type CreatePlaneConnectionError =
+  CreatePlaneConnectionErrors[keyof CreatePlaneConnectionErrors];
+
+export type CreatePlaneConnectionResponses = {
+  201: PlaneConnectionResponse;
+};
+
+export type CreatePlaneConnectionResponse =
+  CreatePlaneConnectionResponses[keyof CreatePlaneConnectionResponses];
+
+export type RemovePlaneConnectionData = {
+  body?: never;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/plane/{connection_id}';
+};
+
+export type RemovePlaneConnectionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RemovePlaneConnectionError =
+  RemovePlaneConnectionErrors[keyof RemovePlaneConnectionErrors];
+
+export type RemovePlaneConnectionResponses = {
+  204: void;
+};
+
+export type RemovePlaneConnectionResponse =
+  RemovePlaneConnectionResponses[keyof RemovePlaneConnectionResponses];
+
+export type ReadPlaneConnectionData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/plane/{connection_id}';
+};
+
+export type ReadPlaneConnectionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReadPlaneConnectionError = ReadPlaneConnectionErrors[keyof ReadPlaneConnectionErrors];
+
+export type ReadPlaneConnectionResponses = {
+  200: PlaneConnectionResponse;
+};
+
+export type ReadPlaneConnectionResponse =
+  ReadPlaneConnectionResponses[keyof ReadPlaneConnectionResponses];
+
+export type RequestPlaneOperationData = {
+  body: RequestPlaneOperationRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/plane/{connection_id}/operations';
+};
+
+export type RequestPlaneOperationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RequestPlaneOperationError =
+  RequestPlaneOperationErrors[keyof RequestPlaneOperationErrors];
+
+export type RequestPlaneOperationResponses = {
+  202: PlaneOperationResponse;
+};
+
+export type RequestPlaneOperationResponse =
+  RequestPlaneOperationResponses[keyof RequestPlaneOperationResponses];
+
+export type ReadPlaneOperationData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    connection_id: string;
+    operation_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/plane/{connection_id}/operations/{operation_id}';
+};
+
+export type ReadPlaneOperationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReadPlaneOperationError = ReadPlaneOperationErrors[keyof ReadPlaneOperationErrors];
+
+export type ReadPlaneOperationResponses = {
+  200: PlaneOperationResponse;
+};
+
+export type ReadPlaneOperationResponse =
+  ReadPlaneOperationResponses[keyof ReadPlaneOperationResponses];
 
 export type ListMembersData = {
   body?: never;

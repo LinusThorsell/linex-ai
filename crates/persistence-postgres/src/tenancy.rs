@@ -366,7 +366,7 @@ async fn require_member(
     Ok(())
 }
 
-async fn require_owner_for_update(
+pub(crate) async fn require_owner_for_update(
     transaction: &mut Transaction<'_, Postgres>,
     context: OrganizationOwnerContext,
 ) -> Result<(), TenancyFailure> {
@@ -409,7 +409,7 @@ fn scoped_organization(context: PlatformAdminContext) -> Result<OrganizationId, 
     clippy::too_many_arguments,
     reason = "the final audit tuple keeps every security-relevant field explicit at each call site"
 )]
-async fn append_audit(
+pub(crate) async fn append_audit(
     transaction: &mut Transaction<'_, Postgres>,
     actor: UserId,
     effective_scope: &'static str,

@@ -41,6 +41,7 @@ pub const SETTING_NAMES: &[&str] = &[
     DATABASE_MIGRATION_URL,
     DATABASE_MIGRATION_URL_FILE,
     "LINEX_DATABASE_MAX_CONNECTIONS",
+    "LINEX_PLANE_CRITICAL_RESERVE",
     "LINEX_S3_ENDPOINT",
     "LINEX_S3_REGION",
     "LINEX_S3_BUCKET",
@@ -319,6 +320,7 @@ pub struct SessionConfig {
 /// Bounded defaults consumed by later persisted settings/schedulers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlatformDefaults {
+    pub plane_critical_reserve: u32,
     pub artifact_retention_days: u16,
     pub global_concurrency: u16,
     pub project_concurrency: u8,
@@ -409,6 +411,12 @@ impl ManagerConfig {
         let worker = load_worker(&values)?;
         let session = load_session(&values, environment)?;
         let defaults = PlatformDefaults {
+            plane_critical_reserve: parse_bounded(
+                optional(&values, "LINEX_PLANE_CRITICAL_RESERVE").unwrap_or("3"),
+                "LINEX_PLANE_CRITICAL_RESERVE",
+                1,
+                10,
+            )?,
             artifact_retention_days: parse_bounded(
                 optional(&values, "LINEX_DEFAULT_ARTIFACT_RETENTION_DAYS").unwrap_or("30"),
                 "LINEX_DEFAULT_ARTIFACT_RETENTION_DAYS",

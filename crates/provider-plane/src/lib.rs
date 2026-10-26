@@ -1,0 +1,19 @@
+//! Fixed-origin Plane Cloud read/discovery adapter. No endpoint override exists.
+mod http;
+pub use http::PlaneAdapter;
+
+pub struct PlaneFactory;
+impl linex_application::connections::service::TicketDiscoveryFactory for PlaneFactory {
+    fn create(
+        &self,
+        access: std::sync::Arc<dyn linex_application::ports::providers::TicketRequestAccess>,
+    ) -> Result<
+        std::sync::Arc<dyn linex_application::ports::providers::TicketDiscoveryProvider>,
+        linex_application::ports::providers::ProviderFailure,
+    > {
+        PlaneAdapter::new(access).map(|p| {
+            std::sync::Arc::new(p)
+                as std::sync::Arc<dyn linex_application::ports::providers::TicketDiscoveryProvider>
+        })
+    }
+}

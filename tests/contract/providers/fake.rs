@@ -175,7 +175,7 @@ impl State {
                         description: Some(text("synthetic description")),
                         state: WorkItemState::Open,
                         assignees: vec![],
-                        labels: vec![external("trigger")],
+                        labels: vec![data.ticket_label.clone()],
                         observation: ObservationIdentity {
                             delivery_id: Some(external("delivery-a")),
                             resource_version: Some(version("2")),
