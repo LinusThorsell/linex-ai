@@ -26,6 +26,37 @@ Review regressions:
 These corrections change parameterized Rust SQL queries only. They add no schema
 migration and leave migration 9 and frozen migrations 1–8 unchanged.
 
+Manual Playwright MCP follow-up:
+
+- Removal's missing JSON header: the `managerClient` request interceptor restores
+  the existing Manager CSRF contract's required content type on authenticated
+  bodyless mutations after generated-client normalization. The mocked
+  Owner flow asserts the header; `real Manager connection create/remove, native
+validation, mobile banner and favicon` crosses real OAuth/session, CSRF,
+  authorization, encryption and PostgreSQL boundaries without API interception,
+  checks DELETE 204 and confirms removal after reload. Verification:
+  `make test-e2e`.
+- Slug pattern parse errors: both Plane workspace inputs use a Unicode-sets-safe
+  pattern matching the Rust workspace shape. That same real-browser regression
+  covers valid repeated hyphens, invalid leading/trailing hyphens, uppercase,
+  underscores, paths and spaces on both inputs, and asserts no browser errors.
+  Verification: Svelte autofixer, `make lint`, `make test-e2e`.
+- Mobile administration banner overlap: `AdminContextBanner` places its action
+  in normal grid flow below the description. The real-browser regression checks
+  non-overlap and no horizontal overflow at 320, 390, 768 and 1440 pixels, plus
+  keyboard cancellation/confirmation focus and axe. Verification: Svelte
+  autofixer, `make lint`, `make test-e2e`.
+- Missing favicon: the app template references a static SVG icon; the real
+  browser regression fetches it successfully with its SVG content type and
+  checks for console errors. Verification: `make test-e2e`.
+- Chromium's unsupported `web-share` policy warning: retain the empty allowlist
+  required by ADR-0010, document the diagnostic, and assert the actual response
+  still contains `web-share=()`. This is a compatibility warning, not permission
+  to broaden browser capabilities. Verification: `make test-e2e`.
+
+The manual-browser follow-up changes no SQL, schema, grants, API definitions or
+migrations.
+
 | Requirement                                                                                                                                                 | Implementation                                                                                                  | Named regression evidence                                                                                                                                                                                                                                                                                   | Verification target                                                                  |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Owner management; separate audited admin path; no Member/Operator organization permission; tenant/RLS/pool isolation                                        | Connection authority port, current Owner kernel, separate route layer and forced RLS                            | `postgres_m3_2_contract`, `plane_connection_vertical_contract`, existing complete capability matrix, browser role denial                                                                                                                                                                                    | `make test-unit`, `make test-integration`, `make test-e2e`                           |

@@ -491,7 +491,7 @@
                 name="workspace_slug"
                 required
                 maxlength={80}
-                pattern="[a-z0-9][a-z0-9-]*"
+                pattern="[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?"
                 autocomplete="off"
                 spellcheck="false"
                 bind:value={workspaceSlug}
@@ -639,7 +639,7 @@
                   id="plane-discovery-workspace"
                   required
                   maxlength={80}
-                  pattern="[a-z0-9][a-z0-9-]*"
+                  pattern="[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?"
                   bind:value={discoveryWorkspace}
                   disabled={busy}
                   aria-describedby="plane-discovery-help"

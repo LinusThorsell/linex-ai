@@ -132,4 +132,14 @@ duplicate-name selectors, incomplete-page invalidation, prompt key clearing,
 and delayed read/create/operation/CSRF responses across organization and route
 switches. These focused browser cases use generated clients with mocked Manager
 responses; the real API/state boundary is covered by the integration contract.
+An additional browser regression signs in with the local OAuth fixture and
+creates/removes a connection through the real Manager, including CSRF and
+persistence across reloads, with a synthetic key and no Plane provider request.
+It also checks native workspace validation, responsive administrator banners,
+favicon delivery, keyboard focus, accessibility and browser console errors.
 Live Plane qualification remains explicit and optional.
+
+Some Chromium builds report `web-share` as an unrecognized Permissions-Policy
+feature. Both services retain `web-share=()` so browsers implementing Web Share
+receive the restrictive empty allowlist required by ADR-0010. That warning is
+expected on builds without the feature; it does not indicate a failed request.

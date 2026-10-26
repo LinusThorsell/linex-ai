@@ -141,6 +141,7 @@ test('Owner adds, inspects, tests, discovers and removes through the keyboard wi
       return json(route, operation('pending'), 202);
     }
     if (request.method() === 'DELETE') {
+      expect(request.headers()['content-type']).toBe('application/json');
       expect(request.headers()['x-csrf-token']).toBeTruthy();
       expect(request.headers()['if-match']).toBe('"rev-1"');
       rows = rows.filter((item) => item.id !== connectionId);
