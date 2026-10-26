@@ -12,10 +12,12 @@ axum.workspace = true
 base64.workspace = true
 getrandom.workspace = true
 ipnet.workspace = true
+ring.workspace = true
 linex-application = { path = "../application", version = "=0.1.0" }
 linex-domain = { path = "../domain", version = "=0.1.0" }
 linex-persistence-postgres = { path = "../persistence-postgres", version = "=0.1.0" }
 linex-provider-github = { path = "../provider-github", version = "=0.1.0" }
+linex-provider-plane = { path = "../provider-plane", version = "=0.1.0" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true

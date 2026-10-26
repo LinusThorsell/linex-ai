@@ -128,17 +128,20 @@ where
     Ok(())
 }
 
-pub async fn ticket<F: FixtureFactory>(factory: &F) -> ContractResult
+/// M3.2 read/list subset; full Ticket conformance still includes deferred effects.
+pub async fn ticket_reads<F: FixtureFactory>(factory: &F) -> ContractResult
 where
     F::Port: TicketProvider,
 {
-    let Fixture {
-        port,
-        control,
-        data: d,
-    } = factory.fresh();
+    let Fixture { port, data, .. } = factory.fresh();
+    ticket_reads_port(&port, &data).await.map(|_| ())
+}
+
+async fn ticket_reads_port<P: TicketProvider>(
+    port: &P,
+    d: &FixtureData,
+) -> Result<Vec<WorkItem>, ContractViolation> {
     let ctx = d.context(0);
-    let r = d.resource(0, "a");
     let mut expected = vec![];
     for id in ["a", "b", "c"] {
         let row = ok(port.read_work_item(ctx, &d.resource(0, id)).await)?;
@@ -152,7 +155,7 @@ where
             row.value.description == Some(text("synthetic description"))
                 && row.value.state == WorkItemState::Open
                 && row.value.assignees.is_empty()
-                && row.value.labels == vec![external("trigger")],
+                && row.value.labels == vec![d.ticket_label.clone()],
             "work item fields lost"
         );
         require!(
@@ -163,6 +166,21 @@ where
         expected.push(row.value);
     }
     traversal(|p| port.list_work_items(ctx, &d.scopes[0], p), &expected).await?;
+    Ok(expected)
+}
+
+pub async fn ticket<F: FixtureFactory>(factory: &F) -> ContractResult
+where
+    F::Port: TicketProvider,
+{
+    let Fixture {
+        port,
+        control,
+        data: d,
+    } = factory.fresh();
+    let ctx = d.context(0);
+    let r = d.resource(0, "a");
+    let expected = ticket_reads_port(&port, &d).await?;
     let first = ok(port.list_work_items(ctx, &d.scopes[0], page(2, None)).await)?.value;
     let token = first
         .next

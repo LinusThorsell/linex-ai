@@ -1,5 +1,10 @@
 //! Deterministic `OpenAPI` emission from Rust transport contracts.
 
+use crate::http::plane_connections::{
+    CreatePlaneConnectionRequest, PlaneConnectionPageResponse, PlaneConnectionResponse,
+    PlaneDiscoveredProjectResponse, PlaneOperationKind, PlaneOperationResponse,
+    RequestPlaneOperationRequest,
+};
 use utoipa::OpenApi;
 
 use crate::http::{
@@ -72,6 +77,12 @@ use crate::http::{
         ,crate::http::project_roles::change_admin_project_role
         ,crate::http::project_roles::remove_admin_project_role
         ,crate::http::projects::get_project
+        ,crate::http::plane_connections::list_plane_connections
+        ,crate::http::plane_connections::create_plane_connection
+        ,crate::http::plane_connections::read_plane_connection
+        ,crate::http::plane_connections::remove_plane_connection
+        ,crate::http::plane_connections::request_plane_operation
+        ,crate::http::plane_connections::read_plane_operation
     ),
     components(schemas(
         ApiErrorBody,
@@ -112,6 +123,13 @@ use crate::http::{
         ,AddProjectRoleRequest
         ,ChangeProjectRoleRequest
         ,ViewerProjectResponse
+        ,PlaneConnectionResponse
+        ,PlaneConnectionPageResponse
+        ,PlaneOperationResponse
+        ,PlaneDiscoveredProjectResponse
+        ,CreatePlaneConnectionRequest
+        ,RequestPlaneOperationRequest
+        ,PlaneOperationKind
     )),
     tags(
         (name = "health", description = "Manager process and traffic-admission health"),
@@ -132,10 +150,46 @@ struct ManagerApi;
 /// Returns a serialization error if the in-memory contract cannot be encoded.
 pub fn canonical_json() -> Result<String, serde_json::Error> {
     let mut document = serde_json::to_value(ManagerApi::openapi())?;
+    add_plane_administration_contract(&mut document);
     enrich_browser_contract(&mut document);
     let mut output = serde_json::to_string_pretty(&document)?;
     output.push('\n');
     Ok(output)
+}
+
+// The same implemented handlers are mounted under two statically selected
+// authority paths. Derive both contracts from their Rust DTO/handler annotations.
+fn add_plane_administration_contract(document: &mut serde_json::Value) {
+    let Some(paths) = document
+        .get_mut("paths")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    let originals = paths
+        .iter()
+        .filter(|(p, _)| {
+            p.starts_with("/api/v1/organizations/") && p.contains("/connections/plane")
+        })
+        .map(|(p, v)| (p.clone(), v.clone()))
+        .collect::<Vec<_>>();
+    for (path, mut item) in originals {
+        if let Some(operations) = item.as_object_mut() {
+            for operation in operations.values_mut() {
+                if let Some(id) = operation
+                    .get("operationId")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    operation["operationId"] = serde_json::json!(format!("admin_{id}"));
+                }
+                operation["tags"] = serde_json::json!(["platform-administration"]);
+            }
+        }
+        paths.insert(
+            path.replacen("/api/v1/organizations/", "/api/v1/admin/organizations/", 1),
+            item,
+        );
+    }
 }
 
 #[allow(

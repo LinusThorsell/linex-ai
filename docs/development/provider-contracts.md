@@ -1,4 +1,4 @@
-# Provider contracts (M3.1)
+# Provider contracts
 
 The application owns `crates/application/src/ports/providers/`. These are library
 ports, with no product routes, live effects, credentials, SDKs, transport DTOs,
@@ -186,9 +186,37 @@ nix-shell --run 'cargo test -p linex-manager --test provider_diagnostic_safety -
 nix-shell --run 'node --test tests/repository/rust-boundaries.test.mjs tests/repository/postgres-boundary.test.mjs tests/repository/migration-freeze.test.mjs'
 ```
 
-Full handoff results belong to the M3.1 implementation record. Migrations 1–8
-remain permanently frozen and no forward migration is added. The PostgreSQL
-boundary authority/observations are unchanged. No M3.2+ implementation, M4.7
+The M3.1 handoff results belong to its implementation record. That package added
+no forward migration or PostgreSQL boundary-authority/observation changes;
+migrations 1–8 remain permanently frozen. No downstream implementation, M4.7
 walking-skeleton acceptance, live-provider qualification, durable ingestion,
 worker isolation, artifact authorization or independent verification workflow is
 claimed from these library contracts.
+
+## M3.2 Plane adapter qualification
+
+`linex-provider-plane` implements fixed-origin project discovery and work-item
+read/list operations. `TicketDiscoveryProvider` and `TicketRequestAccess` add
+typed workspace discovery and current authorized credential admission. The
+application session owns DB-coordinated admission, fresh authorization and AEAD
+checkout; the adapter owns every HTTP path, header, response shape and cursor.
+
+`suites::ticket_reads` factors the existing read/normalization/bounded traversal
+cases. The original full `suites::ticket` calls the same helper and retains all
+its remaining pagination, failure, effect and adversarial cases. `FixtureData`
+now supplies the expected ticket label as an independent oracle value; the
+original fake retains its synthetic default while Plane supplies a valid
+external UUID. The TLS-backed independent factory lives only in
+`crates/provider-plane/tests/support/protocol.rs` and runs on Tokio. It is
+compiled through a `cfg(test)` module, with no production selector or export.
+
+The exact shared adapter coverage is `ticket_reads`, plus independent TLS
+origin/header/work-item path, redirect/proxy/pagination exfiltration, scope and
+page substitution, normalization, additive-field, denial/missing/throttle,
+oversize/malformed and credential-echo tests. Comments, webhook ingestion and
+other Ticket effects remain unsupported and full Ticket conformance is not
+claimed. Every earlier full-port and deliberately broken fake test remains.
+Run `nix-shell --run 'cargo test -p linex-provider-plane --lib --locked'` for the
+adapter fixture and `make test-unit` for all shared contracts. See
+[the connection guide](plane-connections.md) for integration/browser evidence,
+operational bounds and explicit live-provider qualification scope.

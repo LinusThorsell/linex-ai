@@ -7,6 +7,7 @@ pub mod conditional;
 pub mod error;
 pub mod health;
 pub mod organizations;
+pub mod plane_connections;
 pub mod project_roles;
 pub mod projects;
 pub mod request_context;
@@ -252,6 +253,7 @@ pub fn router_with_auth_and_security(
             .merge(logout_router)
             .merge(organization_router)
             .merge(project_role_router)
+            .merge(plane_router())
             .route_layer(middleware::from_fn_with_state(
                 auth_state.clone(),
                 browser_session::middleware,
@@ -281,6 +283,48 @@ pub fn router_with_auth_and_security(
             request_context_state,
             request_context::oauth_middleware,
         ))
+}
+
+fn plane_router() -> Router<AuthState> {
+    use plane_connections as p;
+    let mut routes = Router::new();
+    for (prefix, mode) in [
+        (
+            "/organizations/{organization_id}/connections/plane",
+            p::AccessPath::Owner,
+        ),
+        (
+            "/admin/organizations/{organization_id}/connections/plane",
+            p::AccessPath::Administrator,
+        ),
+    ] {
+        routes = routes.merge(
+            Router::new()
+                .route(
+                    prefix,
+                    get(p::list_plane_connections)
+                        .post(p::create_plane_connection)
+                        .fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{connection_id}}"),
+                    get(p::read_plane_connection)
+                        .delete(p::remove_plane_connection)
+                        .fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{connection_id}}/operations"),
+                    post(p::request_plane_operation).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{connection_id}}/operations/{{operation_id}}"),
+                    get(p::read_plane_operation).fallback(method_not_allowed),
+                )
+                .layer(Extension(mode))
+                .layer(DefaultBodyLimit::max(8192)),
+        );
+    }
+    routes
 }
 
 async fn api_not_found(Extension(request_id): Extension<CorrelationId>) -> ApiError {

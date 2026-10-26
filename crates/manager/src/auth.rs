@@ -18,6 +18,7 @@ use crate::config::SessionConfig;
 
 #[derive(Clone)]
 pub struct AuthState {
+    pub plane_connections: Option<Arc<linex_application::connections::service::ConnectionService>>,
     pub attempts: Arc<dyn OAuthAttemptStore>,
     pub callback_finalizer: Arc<dyn OAuthCallbackFinalizer>,
     pub completions: Arc<dyn OAuthCompletionStore>,
@@ -89,6 +90,7 @@ impl AuthState {
             let _ = write!(&mut fingerprint, "{byte:02x}");
         }
         Ok(Self {
+            plane_connections: None,
             attempts: persistence.clone(),
             callback_finalizer: persistence.clone(),
             completions: persistence.clone(),

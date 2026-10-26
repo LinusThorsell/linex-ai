@@ -7,6 +7,14 @@ parity/isolation qualification, query-plan audit, raw-byte migration freeze, exp
 fixed-project reset, and clean schema-8 bootstrap all passed. Milestone 3 may now begin in the
 implementation-plan order; migrations 1–8 remain immutable.
 
+M3.2 adds organization Plane connections and the prerequisite AES-256-GCM keyring.
+The local helper generates a mounted 32-byte development encryption key and
+Manager uses schema 9 after the explicit migrator. See
+[Plane connections](plane-connections.md) for workspace selection, write-only
+keys, safe health, durable polling, shared limits, and the M5.1 rotation split.
+Production supplies independent mounted active/previous key material; never copy
+the local synthetic key into a deployment.
+
 ## Supported hosts
 
 The root `shell.nix` supports x86-64 and ARM64 Linux (including NixOS and WSL2 with Nix) and macOS. Nix provides every required command-line package, including OpenSSL and the exact Docker Compose CLI. Docker Engine or another compatible daemon must be running for the local stack, secret scanning, PostgreSQL integration, and Compose/E2E tests; the daemon itself remains a host prerequisite.

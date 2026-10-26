@@ -11,6 +11,20 @@ export const managerClient = createClient({
   credentials: 'include',
 });
 
+managerClient.interceptors.request.use((request) => {
+  // The generated Fetch client removes Content-Type when no body is present.
+  // Restore the Manager's JSON CSRF proof after that normalization, including
+  // for bodyless DELETEs. Reads and requests without a CSRF proof are unchanged.
+  if (
+    request.body === null &&
+    request.headers.has('X-CSRF-Token') &&
+    !['GET', 'HEAD', 'OPTIONS'].includes(request.method)
+  ) {
+    request.headers.set('Content-Type', 'application/json');
+  }
+  return request;
+});
+
 export type SafeApiFailure = {
   code: string;
   message: string;

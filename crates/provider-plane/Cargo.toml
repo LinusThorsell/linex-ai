@@ -1,0 +1,28 @@
+[package]
+name = "linex-provider-plane"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+linex-application = { path = "../application", version = "=0.1.0" }
+linex-domain = { path = "../domain", version = "=0.1.0" }
+reqwest.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+ring.workspace = true
+base64.workspace = true
+url.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tokio-rustls.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

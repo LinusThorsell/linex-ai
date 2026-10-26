@@ -2,6 +2,8 @@ import { env as privateEnvironment } from '$env/dynamic/private';
 import { env as publicEnvironment } from '$env/dynamic/public';
 import type { Handle } from '@sveltejs/kit';
 
+// Some Chromium builds omit Web Share and warn about this valid directive.
+// Keep its empty allowlist for browsers that implement it (ADR-0010).
 const permissionsPolicy =
   'accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), usb=(), web-share=(), xr-spatial-tracking=()';
 const fallbackManagerUrl = 'http://127.0.0.1:8080';

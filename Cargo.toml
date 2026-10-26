@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/application", "crates/domain", "crates/manager", "crates/persistence-postgres", "crates/provider-github"]
+members = ["crates/application", "crates/domain", "crates/manager", "crates/persistence-postgres", "crates/provider-github", "crates/provider-plane"]
 resolver = "3"
 
 [workspace.package]
@@ -19,12 +19,14 @@ proptest = { version = "=1.11.0", default-features = false, features = ["std"] }
 serde = { version = "=1.0.229", default-features = false, features = ["std"] }
 serde_json = { version = "=1.0.151", default-features = false, features = ["std"] }
 reqwest = { version = "=0.13.4", default-features = false, features = ["form", "rustls"] }
+ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
 sha2 = { version = "=0.11.0", default-features = false }
 sqlx = { version = "=0.9.0", default-features = false, features = ["migrate", "postgres", "runtime-tokio", "time", "tls-rustls-ring-native-roots", "uuid"] }
 subtle = { version = "=2.6.1", default-features = false }
 thiserror = { version = "=2.0.20", default-features = false }
 time = { version = "=0.3.55", default-features = false, features = ["formatting", "parsing", "std"] }
 tokio = { version = "=1.53.1", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "=0.26.5", default-features = false, features = ["ring", "tls12"] }
 tower = { version = "=0.5.3", default-features = false, features = ["util"] }
 tower-http = { version = "=0.7.1", default-features = false, features = ["cors", "sensitive-headers"] }
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }

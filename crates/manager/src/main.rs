@@ -1,7 +1,10 @@
 use std::{fmt, sync::Arc};
 
 use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
-use linex_application::{Clock, SystemClock};
+use linex_application::{
+    Clock, SystemClock,
+    connections::{ConnectionRepository, CredentialEncryption},
+};
 use linex_manager::{
     auth::AuthState,
     config::{ConfigError, Environment, GitHubOAuthMode, ManagerConfig, MigrationConfig},
@@ -29,6 +32,7 @@ enum StartupError {
     Serve,
     OpenApi,
     Authentication,
+    Encryption,
     InvalidCommand,
 }
 
@@ -49,6 +53,7 @@ impl fmt::Display for StartupError {
             Self::Serve => formatter.write_str("HTTP server stopped unexpectedly"),
             Self::OpenApi => formatter.write_str("OpenAPI generation failed"),
             Self::Authentication => formatter.write_str("authentication service could not start"),
+            Self::Encryption => formatter.write_str("credential encryption keyring unavailable"),
             Self::InvalidCommand => {
                 formatter.write_str("expected command: serve, migrate, or openapi")
             }
@@ -123,14 +128,53 @@ async fn serve() -> Result<(), StartupError> {
     } else {
         None
     };
+    let keyring = loaded
+        .config
+        .encryption
+        .as_ref()
+        .map(linex_manager::encryption::Keyring::from_config)
+        .transpose()
+        .map_err(|_| StartupError::Encryption)?
+        .map(Arc::new);
+    let key_versions = keyring.as_ref().map_or_else(Vec::new, |k| k.key_versions());
+    if let Some(p) = &persistence
+        && p.readiness().await == linex_persistence_postgres::ReadinessState::Ready
+    {
+        let required = p
+            .required_key_versions()
+            .await
+            .map_err(|_| StartupError::Encryption)?;
+        if !required.iter().all(|v| key_versions.contains(v)) {
+            return Err(StartupError::Encryption);
+        }
+    }
     let database_probe: Arc<dyn ReadinessProbe> = persistence.as_ref().map_or_else(
         || Arc::new(UnavailableDatabaseProbe) as Arc<dyn ReadinessProbe>,
         |persistence| {
-            Arc::new(PostgresReadinessProbe::from_shared(persistence.clone()))
-                as Arc<dyn ReadinessProbe>
+            Arc::new(
+                PostgresReadinessProbe::from_shared(persistence.clone())
+                    .with_key_versions(key_versions.clone()),
+            ) as Arc<dyn ReadinessProbe>
         },
     );
-    let auth_state = authentication_state(&loaded.config, persistence)?;
+    let mut auth_state = authentication_state(&loaded.config, persistence.clone())?;
+    if let (Some(auth), Some(persistence), Some(encryption)) =
+        (&mut auth_state, persistence, keyring)
+    {
+        auth.plane_connections = Some(Arc::new(
+            linex_application::connections::service::ConnectionService {
+                repository: persistence.clone(),
+                gate: persistence,
+                encryption,
+                factory: Arc::new(linex_provider_plane::PlaneFactory),
+                policy: linex_provider_plane::PlaneAdapter::rate_policy(
+                    loaded.config.defaults.plane_critical_reserve,
+                )
+                .map_err(|_| StartupError::Encryption)?,
+                random: Arc::new(linex_manager::auth::OsSecureRandom),
+            },
+        ));
+    }
     let proxy_policy = ProxyPolicy::new(loaded.config.runtime.trusted_proxy_cidrs.clone());
     let browser_security = if loaded.config.runtime.environment.is_production() {
         BrowserSecurityPolicy::production()

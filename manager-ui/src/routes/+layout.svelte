@@ -41,6 +41,20 @@
       ];
     }
 
+    const planeConnections = pathname.match(/^\/organizations\/([^/]+)\/connections\/plane$/);
+    if (planeConnections) {
+      return [
+        { label: 'Your organizations', href: resolve('/organizations') },
+        {
+          label: breadcrumbLabels.get(pathname) ?? 'Organization',
+          href: resolve('/organizations/[organization_id]', {
+            organization_id: planeConnections[1],
+          }),
+        },
+        { label: 'Plane connections' },
+      ];
+    }
+
     const organization = pathname.match(/^\/organizations\/([^/]+)$/);
     if (organization) {
       return [

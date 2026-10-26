@@ -110,7 +110,7 @@ function validateSecret(path) {
 function createSecret(name, value) {
   const path = join(secretDir, name);
   try {
-    writeFileSync(path, `${value}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    writeFileSync(path, Buffer.isBuffer(value) ? value : `${value}\n`, { mode: 0o600, flag: 'wx' });
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
   }
@@ -136,6 +136,7 @@ function ensureSecrets() {
   createSecret('s3_access_key', `LINEXLOCAL${randomBytes(8).toString('hex').toUpperCase()}`);
   createSecret('s3_secret_key', randomBytes(36).toString('base64url'));
   createSecret('github_oauth_client_secret', `oauth_${randomBytes(32).toString('base64url')}`);
+  createSecret('encryption_active_key', randomBytes(32));
 
   const migration = readFileSync(join(secretDir, 'postgres_migration_password'), 'utf8').trimEnd();
   const runtime = readFileSync(join(secretDir, 'postgres_runtime_password'), 'utf8').trimEnd();

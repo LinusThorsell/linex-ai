@@ -199,3 +199,11 @@ uuid_v7_id!(
     /// Identifies one intended Linex provider effect, independently of its attempts.
     ProviderEffectId
 );
+uuid_v7_id!(
+    /// Identifies one immutable encrypted credential version.
+    CredentialVersionId
+);
+uuid_v7_id!(
+    /// Identifies one bounded, durable provider connection check.
+    ConnectionOperationId
+);

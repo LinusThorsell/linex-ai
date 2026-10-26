@@ -112,6 +112,15 @@
     }
   },
   "rustDependencies": {
+    "ring": {
+      "version": "0.17.14",
+      "license": "Apache-2.0 AND ISC",
+      "repository": "https://github.com/briansmith/ring",
+      "defaultFeatures": false,
+      "features": ["alloc"],
+      "crates": ["linex-manager", "linex-provider-plane"],
+      "kind": "normal"
+    },
     "axum": {
       "version": "0.8.9",
       "license": "MIT",
@@ -120,9 +129,10 @@
       "features": ["http1", "json", "matched-path", "query", "tokio"],
       "kind": "normal",
       "kinds": {
-        "linex-provider-github": "dev"
+        "linex-provider-github": "dev",
+        "linex-provider-plane": "dev"
       },
-      "crates": ["linex-manager", "linex-provider-github"]
+      "crates": ["linex-manager", "linex-provider-github", "linex-provider-plane"]
     },
     "base64": {
       "version": "0.22.1",
@@ -131,7 +141,7 @@
       "defaultFeatures": false,
       "features": ["alloc"],
       "kind": "normal",
-      "crates": ["linex-manager"]
+      "crates": ["linex-manager", "linex-provider-plane"]
     },
     "getrandom": {
       "version": "0.4.3",
@@ -178,14 +188,16 @@
       "featureSets": {
         "linex-manager": ["derive", "std"],
         "linex-persistence-postgres": ["derive", "std"],
-        "linex-provider-github": ["derive", "std"]
+        "linex-provider-github": ["derive", "std"],
+        "linex-provider-plane": ["derive", "std"]
       },
       "kind": "normal",
       "crates": [
         "linex-domain",
         "linex-manager",
         "linex-persistence-postgres",
-        "linex-provider-github"
+        "linex-provider-github",
+        "linex-provider-plane"
       ]
     },
     "serde_json": {
@@ -198,14 +210,16 @@
       "kinds": {
         "linex-manager": "normal",
         "linex-persistence-postgres": "normal",
-        "linex-provider-github": "normal"
+        "linex-provider-github": "normal",
+        "linex-provider-plane": "normal"
       },
       "crates": [
         "linex-application",
         "linex-domain",
         "linex-manager",
         "linex-persistence-postgres",
-        "linex-provider-github"
+        "linex-provider-github",
+        "linex-provider-plane"
       ]
     },
     "reqwest": {
@@ -215,7 +229,7 @@
       "defaultFeatures": false,
       "features": ["form", "rustls"],
       "kind": "normal",
-      "crates": ["linex-provider-github"]
+      "crates": ["linex-provider-github", "linex-provider-plane"]
     },
     "sha2": {
       "version": "0.11.0",
@@ -224,8 +238,16 @@
       "defaultFeatures": false,
       "features": [],
       "kind": "normal",
-      "crates": ["linex-application", "linex-manager", "linex-persistence-postgres"],
-      "kinds": { "linex-application": "dev" }
+      "crates": [
+        "linex-application",
+        "linex-manager",
+        "linex-persistence-postgres",
+        "linex-provider-plane"
+      ],
+      "kinds": {
+        "linex-application": "dev",
+        "linex-provider-plane": "dev"
+      }
     },
     "subtle": {
       "version": "2.6.1",
@@ -277,7 +299,33 @@
       "defaultFeatures": false,
       "features": ["macros", "net", "rt-multi-thread", "signal", "sync", "time"],
       "kind": "normal",
-      "crates": ["linex-manager", "linex-persistence-postgres", "linex-provider-github"]
+      "crates": [
+        "linex-manager",
+        "linex-persistence-postgres",
+        "linex-provider-github",
+        "linex-provider-plane"
+      ],
+      "featureSets": {
+        "linex-manager": ["macros", "net", "rt-multi-thread", "signal", "sync", "time"],
+        "linex-persistence-postgres": [
+          "macros",
+          "net",
+          "rt-multi-thread",
+          "signal",
+          "sync",
+          "time"
+        ],
+        "linex-provider-github": ["macros", "net", "rt-multi-thread", "signal", "sync", "time"],
+        "linex-provider-plane": [
+          "macros",
+          "net",
+          "rt-multi-thread",
+          "signal",
+          "sync",
+          "time",
+          "io-util"
+        ]
+      }
     },
     "tower": {
       "version": "0.5.3",
@@ -340,7 +388,7 @@
       "defaultFeatures": false,
       "features": ["std"],
       "kind": "normal",
-      "crates": ["linex-manager", "linex-provider-github"]
+      "crates": ["linex-manager", "linex-provider-github", "linex-provider-plane"]
     },
     "utoipa": {
       "version": "5.5.0",
@@ -367,7 +415,21 @@
       "defaultFeatures": false,
       "features": ["alloc"],
       "kind": "normal",
-      "crates": ["linex-application", "linex-manager", "linex-provider-github"]
+      "crates": [
+        "linex-application",
+        "linex-manager",
+        "linex-provider-github",
+        "linex-provider-plane"
+      ]
+    },
+    "tokio-rustls": {
+      "version": "0.26.5",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rustls/tokio-rustls",
+      "defaultFeatures": false,
+      "features": ["ring", "tls12"],
+      "kind": "dev",
+      "crates": ["linex-provider-plane"]
     }
   },
   "npmDependencies": {

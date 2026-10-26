@@ -45,9 +45,10 @@
 | `LINEX_HETZNER_DEFAULT_IMAGE`              | Typed, deferred                  | Bounded identifier; required with Hetzner family                                                     |
 | `LINEX_HETZNER_NETWORK_IDS`                | Typed, deferred                  | Nonempty, unique positive numeric-ID list                                                            |
 | `LINEX_HETZNER_FIREWALL_IDS`               | Typed, deferred                  | Nonempty, unique positive numeric-ID list                                                            |
-| `LINEX_ENCRYPTION_ACTIVE_KEY_VERSION`      | Production required              | Bounded version identifier; M5.1 owns cryptographic use                                              |
-| `LINEX_ENCRYPTION_ACTIVE_KEY_FILE`         | Production required              | Bounded binary key file; no inline form                                                              |
-| `LINEX_ENCRYPTION_PREVIOUS_KEY_FILES`      | Typed, deferred                  | Up to 32 `version=path` entries and 64 KiB aggregate; M5.1                                           |
+| `LINEX_ENCRYPTION_ACTIVE_KEY_VERSION`      | Production required              | Active AEAD key version; M3.2 supplies the reusable foundation, M5.1 owns administrative rotation    |
+| `LINEX_ENCRYPTION_ACTIVE_KEY_FILE`         | Production required              | Exactly 32 binary bytes for AES-256-GCM; file-only input                                             |
+| `LINEX_ENCRYPTION_PREVIOUS_KEY_FILES`      | Active M3.2 keyring              | Up to 32 `version=path` entries, each exactly 32 bytes; retained referenced versions remain required |
+| `LINEX_PLANE_CRITICAL_RESERVE`             | Active M3.2 limiter              | Default 3, range 1–10; routine Plane discovery cannot consume this shared reserve                    |
 | `LINEX_PLATFORM_ADMIN_GITHUB_IDS`          | Active M2.3 authority            | 1–32 unique positive signed-64-bit GitHub IDs; production requires at least one                      |
 | `LINEX_CODEX_CLI_VERSION`                  | Typed, deferred                  | Complete with update source; M3/M6                                                                   |
 | `LINEX_CODEX_CLI_UPDATE_SOURCE`            | Typed, deferred                  | HTTP(S) URL, HTTPS in production; complete with CLI version                                          |
@@ -117,7 +118,7 @@ mode, endpoint overrides and unknown `LINEX_` settings. See
 
 Text credentials and database URLs support an inline setting or an explicit `_FILE` alternative. Supplying both fails with `conflicting_sources`; no precedence rule exists. Multiline GitHub private keys and encryption keys have file-only inputs.
 
-The local Compose helper generates distinct operator, migration, runtime, S3, and GitHub OAuth fake values under `.local/compose/secrets/` with owner-only permissions. These are synthetic development inputs, remain stable across `make stop`/`make dev`, and are destroyed only by the explicitly confirmed reset. Compose mounts the runtime URL and only the synthetic OAuth client secret into Manager; only the one-shot migrator receives both database URLs. The local files are not production examples and must never be copied into `.env.example`, shell arguments, logs, CI secrets, or image layers.
+The local Compose helper generates distinct operator, migration, runtime, S3, GitHub OAuth fake, and 32-byte encryption values under `.local/compose/secrets/` with owner-only permissions. These are synthetic development inputs, remain stable across `make stop`/`make dev`, and are destroyed only by the explicitly confirmed reset. Compose mounts the runtime URL, synthetic OAuth client secret, and active encryption key into Manager; only the one-shot migrator receives both database URLs. The local files are not production examples and must never be copied into `.env.example`, shell arguments, logs, CI secrets, or image layers.
 
 Every secret file must be a readable regular file, is type-checked before and after opening, and is read through a 64 KiB bound. Reading stops after 64 KiB plus one byte so oversized input can be detected without unbounded allocation. Text files may have one terminal LF or CRLF removed; binary key files are preserved byte-for-byte. Empty, oversized, unreadable, NUL-containing, and invalid UTF-8 text inputs fail with only the setting name and a stable category. Previous encryption keys are additionally limited to 32 entries and 64 KiB total.
 

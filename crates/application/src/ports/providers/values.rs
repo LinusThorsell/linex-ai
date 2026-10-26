@@ -105,6 +105,7 @@ pub enum ProviderKind {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Operation {
+    TicketProjects,
     TicketList,
     TicketRead,
     TicketComment,

@@ -44,6 +44,14 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "/api/v1/organizations/{organization_id}".to_owned(),
             "/api/v1/organizations/{organization_id}/members".to_owned(),
             "/api/v1/organizations/{organization_id}/members/{membership_id}".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/plane".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/plane/{connection_id}".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/plane/{connection_id}/operations".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/plane/{connection_id}/operations/{operation_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/plane".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}/operations".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}/operations/{operation_id}".to_owned(),
             "/api/v1/projects/{project_id}".to_owned(),
             "/api/v1/projects/{project_id}/roles".to_owned(),
             "/api/v1/projects/{project_id}/roles/{assignment_id}".to_owned(),
@@ -205,4 +213,57 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             .is_none()
     );
     assert!(!first.contains("LINEX_TEST_SECRET"));
+}
+
+#[test]
+fn plane_contract_is_write_only_query_scoped_and_conditionally_mutated() {
+    let document: Value = serde_json::from_str(&openapi::canonical_json().unwrap()).unwrap();
+    assert_eq!(
+        document["components"]["schemas"]["CreatePlaneConnectionRequest"]["properties"]["api_key"]
+            ["writeOnly"],
+        true
+    );
+    for schema in ["PlaneConnectionResponse", "PlaneOperationResponse"] {
+        for forbidden in ["api_key", "ciphertext", "nonce", "key_version"] {
+            assert!(
+                document["components"]["schemas"][schema]["properties"]
+                    .get(forbidden)
+                    .is_none()
+            );
+        }
+    }
+    for prefix in [
+        "/api/v1/organizations/{organization_id}/connections/plane",
+        "/api/v1/admin/organizations/{organization_id}/connections/plane",
+    ] {
+        let query = document["paths"][prefix]["get"]["parameters"]
+            .as_array()
+            .unwrap();
+        for name in ["cursor", "limit"] {
+            assert!(
+                query
+                    .iter()
+                    .any(|p| p["name"] == name && p["in"] == "query")
+            );
+        }
+        let operation = format!("{prefix}/{{connection_id}}/operations");
+        let headers = document["paths"][&operation]["post"]["parameters"]
+            .as_array()
+            .unwrap();
+        for name in ["If-Match", "Idempotency-Key", "X-CSRF-Token"] {
+            assert!(
+                headers
+                    .iter()
+                    .any(|p| p["name"] == name && p["in"] == "header")
+            );
+        }
+        assert!(
+            document["paths"][&operation]["post"]["responses"]
+                .get("202")
+                .is_some()
+        );
+        if prefix.contains("/admin/") {
+            assert!(headers.iter().any(|p| p["name"] == "X-Linex-Admin-Reason"));
+        }
+    }
 }

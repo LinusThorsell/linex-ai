@@ -11,6 +11,7 @@ const expectedWorkspace = new Set([
   'linex-manager',
   'linex-persistence-postgres',
   'linex-provider-github',
+  'linex-provider-plane',
 ]);
 const expectedCrateDirectories = [
   'application',
@@ -18,6 +19,7 @@ const expectedCrateDirectories = [
   'manager',
   'persistence-postgres',
   'provider-github',
+  'provider-plane',
 ];
 const cratesIoSource = 'registry+https://github.com/rust-lang/crates.io-index';
 const forbiddenDependencyNames = new Set([
@@ -263,6 +265,7 @@ function expectedDependenciesFor(crateName) {
       'linex-domain',
       'linex-persistence-postgres',
       'linex-provider-github',
+      'linex-provider-plane',
     ]) {
       expected.push({
         name,
@@ -286,7 +289,7 @@ function expectedDependenciesFor(crateName) {
       });
     }
   }
-  if (crateName === 'linex-provider-github') {
+  if (['linex-provider-github', 'linex-provider-plane'].includes(crateName)) {
     for (const name of ['linex-application', 'linex-domain']) {
       expected.push({
         name,

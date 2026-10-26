@@ -9,7 +9,12 @@
   let {
     organizations,
     currentId,
-  }: { organizations: CurrentOrganizationResponse[]; currentId?: string } = $props();
+    destination = 'organization',
+  }: {
+    organizations: CurrentOrganizationResponse[];
+    currentId?: string;
+    destination?: 'organization' | 'plane';
+  } = $props();
 
   function organizationOptionLabel(organization: CurrentOrganizationResponse): string {
     return `${organization.display_name} · ${organization.id.slice(-8)}`;
@@ -18,7 +23,13 @@
   async function switchOrganization(event: Event) {
     const organizationId = (event.currentTarget as HTMLSelectElement).value;
     if (!organizationId || organizationId === currentId) return;
-    await goto(resolve('/organizations/[organization_id]', { organization_id: organizationId }), {
+    const href =
+      destination === 'plane'
+        ? resolve('/organizations/[organization_id]/connections/plane', {
+            organization_id: organizationId,
+          })
+        : resolve('/organizations/[organization_id]', { organization_id: organizationId });
+    await goto(href, {
       invalidateAll: true,
     });
   }

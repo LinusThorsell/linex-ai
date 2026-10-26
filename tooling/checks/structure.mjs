@@ -138,7 +138,7 @@ for (const path of deferredDirectories) {
 const cargo = readFileSync(`${root}/Cargo.toml`, 'utf8');
 assert(
   cargo.includes(
-    'members = ["crates/application", "crates/domain", "crates/manager", "crates/persistence-postgres", "crates/provider-github"]',
+    'members = ["crates/application", "crates/domain", "crates/manager", "crates/persistence-postgres", "crates/provider-github", "crates/provider-plane"]',
   ),
   'M2.5 Cargo workspace must contain exactly the approved application, domain, manager, persistence, and GitHub-provider crates',
 );
@@ -150,6 +150,7 @@ for (const crate of [
   'manager',
   'persistence-postgres',
   'provider-github',
+  'provider-plane',
 ]) {
   const manifest = readFileSync(`${root}/crates/${crate}/Cargo.toml`, 'utf8');
   assert(manifest.includes('edition.workspace = true'), `${crate} must inherit the Rust edition`);

@@ -398,6 +398,7 @@ pub(crate) fn conditional_error(error: ConditionalError, request_id: Correlation
 
 pub(crate) fn tenancy_error(error: TenancyFailure, request_id: CorrelationId) -> ApiError {
     let code = match error {
+        TenancyFailure::InvalidInput => ErrorCode::InvalidRequest,
         TenancyFailure::Forbidden => ErrorCode::Forbidden,
         TenancyFailure::NotFound => ErrorCode::NotFound,
         TenancyFailure::OrganizationSuspended => ErrorCode::OrganizationSuspended,
@@ -439,7 +440,7 @@ async fn member_context(
         .map_err(|error| tenancy_error(error, request_id))
 }
 
-async fn owner_context(
+pub(crate) async fn owner_context(
     state: &AuthState,
     browser: &AuthenticatedBrowser,
     request_id: CorrelationId,

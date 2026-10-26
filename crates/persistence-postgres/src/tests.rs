@@ -1,5 +1,1052 @@
 use std::{borrow::Cow, collections::BTreeSet, future::Future, sync::Arc, time::Duration};
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one serialized fixture proves the coupled M3.2 database boundaries"
+)]
+async fn postgres_m3_2_contract() {
+    use linex_application::{
+        connections::limiter::{Admission, ConnectionRequestGate, RatePolicy, RequestPriority},
+        connections::{
+            ConnectionAuthority, ConnectionHealth, ConnectionMetadata, ConnectionOperationKind,
+            ConnectionRepository, CreateConnection, DiscoveredProject, EncryptedCredential,
+        },
+    };
+    use linex_domain::{CredentialVersionId, ProviderConnectionId};
+    let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
+    let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
+    reset_schema(&migration_url).await;
+    migrate(&runtime_url, &migration_url).await;
+    let first = Arc::new(
+        PostgresPersistence::connect_lazy(
+            runtime_options(&runtime_url),
+            RuntimePoolConfig::new(4).unwrap(),
+        )
+        .unwrap(),
+    );
+    let second = Arc::new(
+        PostgresPersistence::connect_lazy(
+            runtime_options(&runtime_url),
+            RuntimePoolConfig::new(4).unwrap(),
+        )
+        .unwrap(),
+    );
+    let mut identities = Vec::new();
+    for (id, login, email) in [
+        (30_001, "plane-admin", "plane-admin@example.invalid"),
+        (30_002, "plane-owner", "plane-owner@example.invalid"),
+        (30_003, "plane-other", "plane-other@example.invalid"),
+        (30_004, "plane-member", "plane-member@example.invalid"),
+    ] {
+        identities.push(
+            first
+                .resolve_and_refresh(provider_identity(id, login, Some((email, true))))
+                .await
+                .unwrap(),
+        );
+    }
+    let admin_user = AuthenticatedUserContext::from_authenticated_session(
+        identities[0].user_id,
+        CorrelationId::generate(),
+    );
+    let admin = authorize_platform_administrator(
+        admin_user,
+        &identities[0],
+        &BTreeSet::from([30_001]),
+        PlatformScope::Global,
+    )
+    .unwrap();
+    let alpha = OrganizationId::generate();
+    let beta = OrganizationId::generate();
+    for (org, email, key) in [
+        (alpha, "plane-owner@example.invalid", 201),
+        (beta, "plane-other@example.invalid", 202),
+    ] {
+        first
+            .create_organization(
+                admin,
+                CreateOrganizationCommand {
+                    organization_id: org,
+                    display_name: OrganizationName::new("Duplicate name").unwrap(),
+                    first_membership_id: MembershipId::generate(),
+                    first_owner_email: NormalizedEmail::new(email).unwrap(),
+                    idempotency: test_idempotency(key),
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let owner_user = AuthenticatedUserContext::from_authenticated_session(
+        identities[1].user_id,
+        CorrelationId::generate(),
+    );
+    let other_user = AuthenticatedUserContext::from_authenticated_session(
+        identities[2].user_id,
+        CorrelationId::generate(),
+    );
+    let owner = authorize_organization_owner(
+        authorize_organization_member(
+            owner_user,
+            alpha,
+            first
+                .membership_authorization(owner_user, alpha)
+                .await
+                .unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let other = authorize_organization_owner(
+        authorize_organization_member(
+            other_user,
+            beta,
+            first
+                .membership_authorization(other_user, beta)
+                .await
+                .unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let authority = ConnectionAuthority::Owner(owner);
+    let other_authority = ConnectionAuthority::Owner(other);
+    let id = ProviderConnectionId::generate();
+    let version_id = CredentialVersionId::generate();
+    let command = |connection_id, version, nonce, key| CreateConnection {
+        id: connection_id,
+        version_id: version,
+        metadata: ConnectionMetadata::new("  Shared tracker  ", "team-a".to_owned()).unwrap(),
+        envelope: EncryptedCredential {
+            algorithm: "AES-256-GCM".to_owned(),
+            key_version: "test-key-v1".to_owned(),
+            nonce: vec![nonce; 12],
+            ciphertext: vec![0xA7; 48],
+        },
+        idempotency: test_idempotency(key),
+    };
+    let created = ConnectionRepository::create(
+        first.as_ref(),
+        authority.clone(),
+        command(id, version_id, 1, 203),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.display_name, "Shared tracker");
+    assert_eq!(created.health, ConnectionHealth::Unchecked);
+    let replay = ConnectionRepository::create(
+        second.as_ref(),
+        authority.clone(),
+        command(
+            ProviderConnectionId::generate(),
+            CredentialVersionId::generate(),
+            2,
+            203,
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay.id, id);
+    let mut changed = command(
+        ProviderConnectionId::generate(),
+        CredentialVersionId::generate(),
+        3,
+        203,
+    );
+    changed.idempotency.request_fingerprint = [0; 32];
+    assert!(matches!(
+        ConnectionRepository::create(first.as_ref(), authority.clone(), changed).await,
+        Err(TenancyFailure::IdempotencyKeyReused)
+    ));
+    assert!(matches!(
+        first.read(other_authority.clone(), id).await,
+        Err(TenancyFailure::NotFound)
+    ));
+    assert!(
+        first
+            .list(other_authority.clone(), None, 25)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(matches!(
+        first
+            .remove(authority.clone(), id, Revision::new(2).unwrap())
+            .await,
+        Err(TenancyFailure::RevisionConflict)
+    ));
+    assert_eq!(
+        first.required_key_versions().await.unwrap(),
+        vec!["test-key-v1"]
+    );
+
+    let mut immutable = crate::context::begin_member(first.test_pool(), owner.member())
+        .await
+        .unwrap();
+    assert!(sqlx::query("UPDATE linex.plane_credential_versions SET ciphertext=$1 WHERE organization_id=$2 AND connection_id=$3").bind(vec![0_u8;48]).bind(alpha.as_uuid()).bind(id.as_uuid()).execute(&mut *immutable).await.is_err());
+    immutable.rollback().await.unwrap();
+
+    let mut invalid_id = crate::context::begin_member(first.test_pool(), owner.member())
+        .await
+        .unwrap();
+    let invalid = sqlx::query("INSERT INTO linex.plane_connections (id,organization_id,display_name,workspace_slug,revision,current_version_id,check_sequence,created_at) VALUES ('00000000-0000-0000-0000-000000000000',$1,'Invalid UUID','team-a',1,$2,0,clock_timestamp())")
+        .bind(alpha.as_uuid()).bind(CredentialVersionId::generate().as_uuid()).execute(&mut *invalid_id).await.unwrap_err();
+    assert_eq!(
+        invalid
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .as_deref(),
+        Some("23514")
+    );
+    invalid_id.rollback().await.unwrap();
+
+    let operation = first
+        .request_operation(
+            authority.clone(),
+            id,
+            created.revision,
+            ConnectionOperationKind::Discover,
+            "team-a".to_owned(),
+            test_idempotency(204),
+        )
+        .await
+        .unwrap();
+    let replay = second
+        .request_operation(
+            authority.clone(),
+            id,
+            created.revision,
+            ConnectionOperationKind::Discover,
+            "team-a".to_owned(),
+            test_idempotency(204),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay.id, operation.id);
+    let lease = ConnectionRepository::claim(first.as_ref(), authority.clone(), id, operation.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        ConnectionRepository::claim(second.as_ref(), authority.clone(), id, operation.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        first
+            .credential(authority.clone(), lease.clone())
+            .await
+            .unwrap()
+            .ciphertext,
+        vec![0xA7; 48]
+    );
+    let policy = RatePolicy::new(8, 2, 60).unwrap();
+    let mut callers = Vec::new();
+    for index in 0..12 {
+        let pool = if index % 2 == 0 {
+            first.clone()
+        } else {
+            second.clone()
+        };
+        let auth = authority.clone();
+        let lease = lease.clone();
+        callers.push(tokio::spawn(async move {
+            pool.reserve(auth, lease, policy, RequestPriority::Routine)
+                .await
+                .unwrap()
+        }));
+    }
+    let mut admitted = 0;
+    for caller in callers {
+        admitted += usize::from(matches!(caller.await.unwrap(), Admission::Reserved(_)));
+    }
+    assert_eq!(admitted, 6, "separate pools must reserve each token once");
+    for _ in 0..2 {
+        assert!(matches!(
+            second
+                .reserve(
+                    authority.clone(),
+                    lease.clone(),
+                    policy,
+                    RequestPriority::Critical
+                )
+                .await
+                .unwrap(),
+            Admission::Reserved(_)
+        ));
+    }
+    assert!(matches!(
+        first
+            .reserve(
+                authority.clone(),
+                lease.clone(),
+                policy,
+                RequestPriority::Critical
+            )
+            .await
+            .unwrap(),
+        Admission::WaitUntil(_)
+    ));
+
+    let observed = linex_application::ports::providers::RateObservation {
+        remaining: Some(0),
+        reset_at: None,
+        retry_after_seconds: Some(120),
+    };
+    first
+        .observe(
+            authority.clone(),
+            lease.clone(),
+            linex_application::connections::limiter::Reservation { generation: 1 },
+            observed,
+            true,
+        )
+        .await
+        .unwrap();
+    second
+        .observe(
+            authority.clone(),
+            lease.clone(),
+            linex_application::connections::limiter::Reservation { generation: 1 },
+            linex_application::ports::providers::RateObservation {
+                remaining: Some(60),
+                reset_at: None,
+                retry_after_seconds: Some(1),
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    let restarted = PostgresPersistence::connect_lazy(
+        runtime_options(&runtime_url),
+        RuntimePoolConfig::new(1).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        restarted
+            .reserve(
+                authority.clone(),
+                lease.clone(),
+                policy,
+                RequestPriority::Critical
+            )
+            .await
+            .unwrap(),
+        Admission::WaitUntil(_)
+    ));
+    restarted.close().await;
+
+    // Expired leases recover on another pool and fence every older credential checkout.
+    let recovery = first
+        .request_operation(
+            authority.clone(),
+            id,
+            created.revision,
+            ConnectionOperationKind::Test,
+            "team-a".to_owned(),
+            test_idempotency(210),
+        )
+        .await
+        .unwrap();
+    let expired = ConnectionRepository::claim(first.as_ref(), authority.clone(), id, recovery.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut expire = migration_connection(&migration_url).await;
+    expire
+        .execute("ALTER TABLE linex.plane_connection_operations DISABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE linex.plane_connection_operations SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1").bind(recovery.id.as_uuid()).execute(&mut expire).await.unwrap();
+    expire
+        .execute("ALTER TABLE linex.plane_connection_operations ENABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    drop(expire);
+    let recovered =
+        ConnectionRepository::claim(second.as_ref(), authority.clone(), id, recovery.id)
+            .await
+            .unwrap()
+            .unwrap();
+    assert!(recovered.fence > expired.fence);
+    assert_eq!(recovered.attempt, 2);
+    assert!(matches!(
+        first.credential(authority.clone(), expired).await,
+        Err(TenancyFailure::Forbidden)
+    ));
+    second
+        .complete(
+            authority.clone(),
+            recovered,
+            ConnectionHealth::Healthy,
+            Vec::new(),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+
+    // A crashed final attempt becomes an independently recorded unavailable check.
+    let exhausted = first
+        .request_operation(
+            authority.clone(),
+            id,
+            created.revision,
+            ConnectionOperationKind::Test,
+            "team-a".to_owned(),
+            test_idempotency(211),
+        )
+        .await
+        .unwrap();
+    let exhausted_lease =
+        ConnectionRepository::claim(first.as_ref(), authority.clone(), id, exhausted.id)
+            .await
+            .unwrap()
+            .unwrap();
+    let mut fixture = migration_connection(&migration_url).await;
+    fixture
+        .execute("ALTER TABLE linex.plane_connection_operations DISABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE linex.plane_connection_operations SET attempts=4,lease_until=clock_timestamp()-interval '1 second' WHERE id=$1")
+        .bind(exhausted.id.as_uuid()).execute(&mut fixture).await.unwrap();
+    fixture
+        .execute("ALTER TABLE linex.plane_connection_operations ENABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    drop(fixture);
+    assert!(
+        ConnectionRepository::claim(second.as_ref(), authority.clone(), id, exhausted.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let failed = first
+        .operation(authority.clone(), id, exhausted.id)
+        .await
+        .unwrap();
+    assert_eq!(failed.health, ConnectionHealth::Unavailable);
+    assert_eq!(
+        first.read(authority.clone(), id).await.unwrap().health,
+        ConnectionHealth::Unavailable
+    );
+    assert!(matches!(
+        first.credential(authority.clone(), exhausted_lease).await,
+        Err(TenancyFailure::Forbidden)
+    ));
+
+    // Exhausted automatic retries still expose the authoritative throttle deadline.
+    let throttled = first
+        .request_operation(
+            authority.clone(),
+            id,
+            created.revision,
+            ConnectionOperationKind::Test,
+            "team-a".to_owned(),
+            test_idempotency(212),
+        )
+        .await
+        .unwrap();
+    let throttle_lease =
+        ConnectionRepository::claim(first.as_ref(), authority.clone(), id, throttled.id)
+            .await
+            .unwrap()
+            .unwrap();
+    second
+        .complete(
+            authority.clone(),
+            throttle_lease,
+            ConnectionHealth::RateLimited,
+            Vec::new(),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    let failed = first
+        .operation(authority.clone(), id, throttled.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        failed.state,
+        linex_application::connections::ConnectionOperationState::Failed
+    );
+    assert!(failed.retry_at.is_some());
+    let health = first.read(authority.clone(), id).await.unwrap();
+    assert_eq!(health.health, ConnectionHealth::RateLimited);
+    assert_eq!(health.retry_at, failed.retry_at);
+
+    // A newer completed check remains current even if an older request finishes last.
+    let newer = first
+        .request_operation(
+            authority.clone(),
+            id,
+            created.revision,
+            ConnectionOperationKind::Test,
+            "team-a".to_owned(),
+            test_idempotency(205),
+        )
+        .await
+        .unwrap();
+    let newer_lease = ConnectionRepository::claim(second.as_ref(), authority.clone(), id, newer.id)
+        .await
+        .unwrap()
+        .unwrap();
+    second
+        .complete(
+            authority.clone(),
+            newer_lease,
+            ConnectionHealth::Denied,
+            Vec::new(),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    first
+        .complete(
+            authority.clone(),
+            lease.clone(),
+            ConnectionHealth::Healthy,
+            vec![DiscoveredProject {
+                id: "a54496f6-df5a-4f4f-a5a8-907d1a1290a1".to_owned(),
+                name: "Duplicate project".to_owned(),
+            }],
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        first.read(authority.clone(), id).await.unwrap().health,
+        ConnectionHealth::Denied
+    );
+    assert!(
+        first
+            .operation(authority.clone(), id, operation.id)
+            .await
+            .unwrap()
+            .complete
+    );
+    assert!(matches!(
+        first
+            .complete(
+                authority.clone(),
+                lease,
+                ConnectionHealth::Healthy,
+                Vec::new(),
+                true,
+                None
+            )
+            .await,
+        Err(TenancyFailure::Forbidden)
+    ));
+
+    let pending = first
+        .request_operation(
+            authority.clone(),
+            id,
+            created.revision,
+            ConnectionOperationKind::Test,
+            "team-a".to_owned(),
+            test_idempotency(206),
+        )
+        .await
+        .unwrap();
+    let delayed = ConnectionRepository::claim(first.as_ref(), authority.clone(), id, pending.id)
+        .await
+        .unwrap()
+        .unwrap();
+    first
+        .remove(authority.clone(), id, created.revision)
+        .await
+        .unwrap();
+    assert!(matches!(
+        second.credential(authority.clone(), delayed.clone()).await,
+        Err(TenancyFailure::Forbidden)
+    ));
+    assert!(matches!(
+        second
+            .complete(
+                authority.clone(),
+                delayed,
+                ConnectionHealth::Healthy,
+                Vec::new(),
+                false,
+                None
+            )
+            .await,
+        Err(TenancyFailure::Forbidden)
+    ));
+    assert!(
+        first
+            .list(authority.clone(), None, 25)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(matches!(
+        first.read(authority.clone(), id).await,
+        Err(TenancyFailure::NotFound)
+    ));
+    assert_eq!(
+        first
+            .operation(authority.clone(), id, pending.id)
+            .await
+            .unwrap()
+            .state,
+        linex_application::connections::ConnectionOperationState::Canceled
+    );
+
+    // Forced RLS rejects cross-tenant IDs and clears pooled transaction context.
+    let mut cross = crate::context::begin_member(first.test_pool(), other.member())
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM linex.plane_credential_versions WHERE connection_id=$1",
+    )
+    .bind(id.as_uuid())
+    .fetch_one(&mut *cross)
+    .await
+    .unwrap();
+    assert_eq!(count, 0);
+    cross.rollback().await.unwrap();
+    let mut missing = first.test_pool().begin().await.unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM linex.plane_connections")
+        .fetch_one(&mut *missing)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    missing.rollback().await.unwrap();
+
+    // Exact expired-key replacement works independently of unrelated expired backlog.
+    let mut fixture = migration_connection(&migration_url).await;
+    fixture
+        .execute("ALTER TABLE linex.plane_connection_idempotency DISABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE linex.plane_connection_idempotency SET expires_at=clock_timestamp()-interval '1 second' WHERE organization_id=$1")
+        .bind(alpha.as_uuid()).execute(&mut fixture).await.unwrap();
+    fixture
+        .execute("ALTER TABLE linex.plane_connection_idempotency ENABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    drop(fixture);
+    let replacement = || {
+        let mut input = command(
+            ProviderConnectionId::generate(),
+            CredentialVersionId::generate(),
+            5,
+            203,
+        );
+        input.idempotency.request_fingerprint = [0xCF; 32];
+        input
+    };
+    let (one, two) = tokio::join!(
+        ConnectionRepository::create(first.as_ref(), authority.clone(), replacement()),
+        ConnectionRepository::create(second.as_ref(), authority.clone(), replacement())
+    );
+    let one = one.unwrap();
+    assert_eq!(one.id, two.unwrap().id);
+    assert_ne!(one.id, id);
+    assert_health_is_workspace_scoped(&first, &second, owner, one.id).await;
+    assert_abandoned_checks_release_admission(&first, &second, owner, one.id, &migration_url).await;
+    assert_plane_query_plans(&first, owner, one.id, &migration_url).await;
+
+    // Revoking current Owner authority before delayed use prevents credential checkout.
+    let revocable = ConnectionRepository::create(
+        first.as_ref(),
+        authority.clone(),
+        command(
+            ProviderConnectionId::generate(),
+            CredentialVersionId::generate(),
+            4,
+            207,
+        ),
+    )
+    .await
+    .unwrap();
+    let op = first
+        .request_operation(
+            authority.clone(),
+            revocable.id,
+            revocable.revision,
+            ConnectionOperationKind::Test,
+            "team-a".to_owned(),
+            test_idempotency(208),
+        )
+        .await
+        .unwrap();
+    let delayed =
+        ConnectionRepository::claim(first.as_ref(), authority.clone(), revocable.id, op.id)
+            .await
+            .unwrap()
+            .unwrap();
+    let admin_alpha = authorize_platform_administrator(
+        admin_user,
+        &identities[0],
+        &BTreeSet::from([30_001]),
+        PlatformScope::Organization(alpha),
+    )
+    .unwrap();
+    first
+        .add_membership_as_admin(
+            admin_alpha,
+            &AdministrativeReason::new("Add another Owner for revocation proof").unwrap(),
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new("plane-member@example.invalid").unwrap(),
+                role: OrganizationRole::Owner,
+                idempotency: test_idempotency(209),
+            },
+        )
+        .await
+        .unwrap();
+    first
+        .change_membership_as_admin(
+            admin_alpha,
+            &AdministrativeReason::new("Revoke delayed check authority").unwrap(),
+            owner.membership_id(),
+            Revision::new(1).unwrap(),
+            OrganizationRole::Member,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        second.credential(authority, delayed).await,
+        Err(TenancyFailure::Forbidden)
+    ));
+    let admin_access = ConnectionAuthority::Administrator {
+        context: admin_alpha,
+        reason: AdministrativeReason::new("Inspect connection for support").unwrap(),
+    };
+    assert!(first.read(admin_access.clone(), revocable.id).await.is_ok());
+    assert_eq!(
+        first
+            .operation(admin_access, revocable.id, op.id)
+            .await
+            .unwrap()
+            .state,
+        linex_application::connections::ConnectionOperationState::Canceled
+    );
+    let mut audit = migration_connection(&migration_url).await;
+    // Fixture-only owner inspection, restored before readiness checks.
+    sqlx::query("ALTER TABLE linex.audit_events DISABLE ROW LEVEL SECURITY")
+        .execute(&mut audit)
+        .await
+        .unwrap();
+    let audit_count:i64=sqlx::query_scalar("SELECT count(*) FROM linex.audit_events WHERE action='connection.admin_access' AND organization_id=$1").bind(alpha.as_uuid()).fetch_one(&mut audit).await.unwrap();
+    assert!(audit_count > 0);
+    let denied_count:i64=sqlx::query_scalar("SELECT count(*) FROM linex.audit_events WHERE action='connection.check_forbidden' AND target_id=$1 AND after_state->>'result'='forbidden'").bind(op.id.as_uuid()).fetch_one(&mut audit).await.unwrap();
+    assert_eq!(denied_count, 1);
+    sqlx::query("ALTER TABLE linex.audit_events ENABLE ROW LEVEL SECURITY")
+        .execute(&mut audit)
+        .await
+        .unwrap();
+    first.close().await;
+    second.close().await;
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one coupled scenario proves abandoned admission, races, fencing and audit history"
+)]
+async fn assert_abandoned_checks_release_admission(
+    first: &PostgresPersistence,
+    second: &PostgresPersistence,
+    owner: linex_application::OrganizationOwnerContext,
+    id: linex_domain::ProviderConnectionId,
+    migration_url: &str,
+) {
+    use linex_application::connections::{
+        ConnectionAuthority, ConnectionHealth, ConnectionOperationKind, ConnectionOperationState,
+        ConnectionRepository,
+    };
+    let authority = ConnectionAuthority::Owner(owner);
+    let mut operations = Vec::new();
+    let baseline = first.read(authority.clone(), id).await.unwrap();
+    let mut stale_lease = None;
+    for key in 220..224 {
+        let op = first
+            .request_operation(
+                authority.clone(),
+                id,
+                Revision::new(1).unwrap(),
+                ConnectionOperationKind::Test,
+                "team-a".to_owned(),
+                test_idempotency(key),
+            )
+            .await
+            .unwrap();
+        if key != 223 {
+            let lease = ConnectionRepository::claim(first, authority.clone(), id, op.id)
+                .await
+                .unwrap()
+                .unwrap();
+            if key == 222 {
+                stale_lease = Some(lease);
+            } else {
+                first
+                    .complete(
+                        authority.clone(),
+                        lease,
+                        ConnectionHealth::Unavailable,
+                        Vec::new(),
+                        false,
+                        Some(60),
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+        operations.push(op);
+    }
+    assert!(matches!(
+        second
+            .request_operation(
+                authority.clone(),
+                id,
+                Revision::new(1).unwrap(),
+                ConnectionOperationKind::Test,
+                "team-a".to_owned(),
+                test_idempotency(224)
+            )
+            .await,
+        Err(TenancyFailure::InvalidTransition)
+    ));
+    // Database-observed fixture time avoids sleeps. Cover abandoned retry,
+    // crashed running lease and never-polled initial request together.
+    let mut tx = migration_connection(migration_url).await;
+    tx.execute("ALTER TABLE linex.plane_connection_operations DISABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE linex.plane_connection_operations SET created_at=clock_timestamp()-interval '5 minutes',lease_until=CASE WHEN lease_until IS NULL THEN NULL ELSE clock_timestamp()-interval '2 minutes' END,retry_at=CASE WHEN retry_at IS NULL THEN NULL ELSE clock_timestamp()-interval '2 minutes' END WHERE organization_id=$1 AND connection_id=$2 AND state IN ('pending','running')")
+        .bind(owner.member().organization_id().as_uuid()).bind(id.as_uuid()).execute(&mut tx).await.unwrap();
+    tx.execute("ALTER TABLE linex.plane_connection_operations ENABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    drop(tx);
+    // Two replicas race to admit replacements without any old operation ID.
+    let (one, two) = tokio::join!(
+        first.request_operation(
+            authority.clone(),
+            id,
+            Revision::new(1).unwrap(),
+            ConnectionOperationKind::Test,
+            "team-a".to_owned(),
+            test_idempotency(224)
+        ),
+        second.request_operation(
+            authority.clone(),
+            id,
+            Revision::new(1).unwrap(),
+            ConnectionOperationKind::Test,
+            "team-a".to_owned(),
+            test_idempotency(225)
+        )
+    );
+    for op in operations {
+        let canceled = first.operation(authority.clone(), id, op.id).await.unwrap();
+        assert_eq!(canceled.state, ConnectionOperationState::Canceled);
+        assert!(canceled.finished_at.is_some());
+        assert!(canceled.retry_at.is_none());
+    }
+    // An exact replay preserves the original canceled operation.
+    let replay = second
+        .request_operation(
+            authority.clone(),
+            id,
+            Revision::new(1).unwrap(),
+            ConnectionOperationKind::Test,
+            "team-a".to_owned(),
+            test_idempotency(220),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay.state, ConnectionOperationState::Canceled);
+    let stale = stale_lease.unwrap();
+    assert!(matches!(
+        first.credential(authority.clone(), stale.clone()).await,
+        Err(TenancyFailure::Forbidden)
+    ));
+    assert!(matches!(
+        first
+            .complete(
+                authority.clone(),
+                stale,
+                ConnectionHealth::Healthy,
+                Vec::new(),
+                false,
+                None
+            )
+            .await,
+        Err(TenancyFailure::Forbidden)
+    ));
+    let after = first.read(authority.clone(), id).await.unwrap();
+    assert_eq!(after.health, baseline.health);
+    assert_eq!(after.checked_at, baseline.checked_at);
+    let mut audit = migration_connection(migration_url).await;
+    audit
+        .execute("ALTER TABLE linex.audit_events DISABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    let audits: i64 = sqlx::query_scalar("SELECT count(*) FROM linex.audit_events WHERE organization_id=$1 AND action='connection.check_abandoned'").bind(owner.member().organization_id().as_uuid()).fetch_one(&mut audit).await.unwrap();
+    assert_eq!(audits, 4);
+    audit
+        .execute("ALTER TABLE linex.audit_events ENABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    drop(audit);
+    for op in [one.unwrap(), two.unwrap()] {
+        let lease = ConnectionRepository::claim(second, authority.clone(), id, op.id)
+            .await
+            .unwrap()
+            .unwrap();
+        second
+            .complete(
+                authority.clone(),
+                lease,
+                ConnectionHealth::Healthy,
+                Vec::new(),
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+    }
+}
+
+async fn assert_health_is_workspace_scoped(
+    first: &PostgresPersistence,
+    second: &PostgresPersistence,
+    owner: linex_application::OrganizationOwnerContext,
+    id: linex_domain::ProviderConnectionId,
+) {
+    use linex_application::connections::{
+        ConnectionAuthority, ConnectionHealth, ConnectionOperationKind, ConnectionRepository,
+    };
+    let authority = ConnectionAuthority::Owner(owner);
+    // Both successes and failures for B must leave A's health/times untouched.
+    for (key, workspace, health) in [
+        (226, "team-b", ConnectionHealth::Healthy),
+        (227, "team-a", ConnectionHealth::Missing),
+        (228, "team-b", ConnectionHealth::Healthy),
+        (229, "team-a", ConnectionHealth::Healthy),
+        (230, "team-b", ConnectionHealth::Missing),
+    ] {
+        let baseline = first.read(authority.clone(), id).await.unwrap();
+        let op = first
+            .request_operation(
+                authority.clone(),
+                id,
+                baseline.revision,
+                ConnectionOperationKind::Test,
+                workspace.to_owned(),
+                test_idempotency(key),
+            )
+            .await
+            .unwrap();
+        let lease = ConnectionRepository::claim(second, authority.clone(), id, op.id)
+            .await
+            .unwrap()
+            .unwrap();
+        second
+            .complete(authority.clone(), lease, health, Vec::new(), false, None)
+            .await
+            .unwrap();
+        let result = first.operation(authority.clone(), id, op.id).await.unwrap();
+        assert_eq!(result.workspace_slug, workspace);
+        assert_eq!(result.health, health);
+        if workspace == "team-a" {
+            assert_eq!(
+                first.read(authority.clone(), id).await.unwrap().health,
+                health
+            );
+            continue;
+        }
+        for connection in [
+            first.read(authority.clone(), id).await.unwrap(),
+            first
+                .list(authority.clone(), None, 25)
+                .await
+                .unwrap()
+                .items
+                .into_iter()
+                .find(|c| c.id == id)
+                .unwrap(),
+        ] {
+            assert_eq!(connection.workspace_slug, "team-a");
+            assert_eq!(connection.health, baseline.health);
+            assert_eq!(connection.checked_at, baseline.checked_at);
+            assert_eq!(connection.retry_at, baseline.retry_at);
+        }
+    }
+}
+
+async fn assert_plane_query_plans(
+    persistence: &PostgresPersistence,
+    owner: linex_application::OrganizationOwnerContext,
+    connection_id: linex_domain::ProviderConnectionId,
+    migration_url: &str,
+) {
+    let org = owner.member().organization_id();
+    let mut fixture = crate::context::begin_member(persistence.test_pool(), owner.member())
+        .await
+        .unwrap();
+    // Representative histories and a full organization page, under the runtime role.
+    sqlx::query("WITH connections AS (INSERT INTO linex.plane_connections (id,organization_id,display_name,workspace_slug,revision,current_version_id,check_sequence,created_at) SELECT uuidv7(),$1,'Plan fixture','team-a',1,uuidv7(),0,clock_timestamp() FROM generate_series(1,2000) RETURNING id,current_version_id) INSERT INTO linex.plane_credential_versions (id,organization_id,connection_id,credential_type,algorithm,key_version,nonce,ciphertext,created_at) SELECT current_version_id,$1,id,'ticket_api_key','AES-256-GCM','test-key-v1',substring(uuid_send(id) FROM 5 FOR 12),decode(repeat('ab',48),'hex'),clock_timestamp() FROM connections")
+        .bind(org.as_uuid()).execute(&mut *fixture).await.unwrap();
+    sqlx::query("WITH operations AS (INSERT INTO linex.plane_connection_operations (id,organization_id,connection_id,credential_version_id,connection_revision,sequence,actor_user_id,administrative,kind,workspace_slug,state,fence,attempts,health,complete,created_at,finished_at) SELECT uuidv7(),$1,$2,c.current_version_id,1,10000+n,$3,false,'test','team-a','succeeded',1,1,'healthy',false,clock_timestamp(),clock_timestamp() FROM linex.plane_connections c CROSS JOIN generate_series(1,2000) n WHERE c.organization_id=$1 AND c.id=$2 RETURNING *) INSERT INTO linex.plane_connection_observations (organization_id,connection_id,operation_id,credential_version_id,connection_revision,sequence,health,checked_at) SELECT organization_id,connection_id,id,credential_version_id,connection_revision,sequence,health,clock_timestamp() FROM operations")
+        .bind(org.as_uuid()).bind(connection_id.as_uuid()).bind(owner.user_id().as_uuid()).execute(&mut *fixture).await.unwrap();
+    sqlx::query("INSERT INTO linex.plane_connection_limits (organization_id,connection_id,remaining,resets_at,blocked_until,generation) SELECT organization_id,id,60,clock_timestamp()+interval '1 minute',clock_timestamp(),1 FROM linex.plane_connections WHERE organization_id=$1 ON CONFLICT DO NOTHING")
+        .bind(org.as_uuid()).execute(&mut *fixture).await.unwrap();
+    fixture.commit().await.unwrap();
+    let mut statistics = migration_connection(migration_url).await;
+    for statement in [
+        "ANALYZE linex.plane_connections",
+        "ANALYZE linex.plane_connection_observations",
+        "ANALYZE linex.plane_connection_operations",
+        "ANALYZE linex.plane_connection_limits",
+    ] {
+        statistics.execute(statement).await.unwrap();
+    }
+    drop(statistics);
+    let mut tx = crate::context::begin_member(persistence.test_pool(), owner.member())
+        .await
+        .unwrap();
+    let page = sqlx::query_scalar::<_,String>("EXPLAIN (FORMAT TEXT) SELECT id FROM linex.plane_connections WHERE organization_id=$1 AND removed_at IS NULL AND id>$2 ORDER BY id LIMIT 26")
+        .bind(org.as_uuid()).bind(connection_id.as_uuid()).fetch_all(&mut *tx).await.unwrap().join("\n");
+    // PostgreSQL may prefer the primary key when almost every row belongs to
+    // this tenant. Either ordered index keeps the keyset page bounded.
+    assert!(
+        page.contains("Index Scan") || page.contains("Index Only Scan"),
+        "{page}"
+    );
+    assert!(
+        page.contains("Index Cond:") && page.contains("id >") && page.contains("Limit"),
+        "{page}"
+    );
+    assert!(!page.contains("Seq Scan on plane_connections"), "{page}");
+    let health = sqlx::query_scalar::<_,String>("EXPLAIN (FORMAT TEXT) SELECT h.health FROM linex.plane_connection_observations h JOIN linex.plane_connection_operations o ON o.organization_id=h.organization_id AND o.connection_id=h.connection_id AND o.id=h.operation_id WHERE h.organization_id=$1 AND h.connection_id=$2 AND h.connection_revision=1 AND h.credential_version_id=(SELECT current_version_id FROM linex.plane_connections WHERE organization_id=$1 AND id=$2) AND o.workspace_slug='team-a' ORDER BY h.sequence DESC LIMIT 1")
+        .bind(org.as_uuid()).bind(connection_id.as_uuid()).fetch_all(&mut *tx).await.unwrap().join("\n");
+    assert!(
+        health.contains("plane_connection_observations_latest"),
+        "{health}"
+    );
+    let limiter = sqlx::query_scalar::<_,String>("EXPLAIN (FORMAT TEXT) SELECT remaining FROM linex.plane_connection_limits WHERE organization_id=$1 AND connection_id=$2 FOR UPDATE")
+        .bind(org.as_uuid()).bind(connection_id.as_uuid()).fetch_all(&mut *tx).await.unwrap().join("\n");
+    assert!(
+        limiter.contains("plane_connection_limits_pkey"),
+        "{limiter}"
+    );
+    assert!(limiter.contains("LockRows"), "{limiter}");
+    tx.rollback().await.unwrap();
+}
+
 use linex_application::{
     AcceptedAuthorization, AddMembershipCommand, AddProjectRoleCommand, AuthFailure,
     AuthenticatedUserContext, AuthorizationBasis, CleanupBatchSize, CreateOrganizationCommand,
@@ -621,7 +1668,7 @@ async fn postgres_m2_2_contract() {
 
     // Every exact current-baseline prefix must upgrade through the same
     // embedded forward-only path; no prefix needs history repair.
-    for through in 1..=7 {
+    for through in 1..=8 {
         reset_schema(&migration_url).await;
         let mut prefix_connection = migration_connection(&migration_url).await;
         embedded_migrator()
@@ -636,7 +1683,7 @@ async fn postgres_m2_2_contract() {
                 .fetch_all(&mut upgraded_connection)
                 .await
                 .unwrap();
-        assert_eq!(upgraded_versions, [1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(upgraded_versions, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
 
     // Every distinguishable valid prefix from the abandoned 83647b5 history
@@ -2749,7 +3796,7 @@ async fn postgres_m2_2_contract() {
         "UPDATE linex._sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
         "DELETE FROM linex._sqlx_migrations WHERE version = 1",
         "UPDATE linex._sqlx_migrations SET checksum = decode('77231ea9ae3160a549ca31b93b8696fa727522b1b0611ad23fc4e96cf42156e270c57e267a07a0d3285206f8e0193ca4', 'hex') WHERE version = 3",
-        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (9, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
+        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (10, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
     ] {
         reset_schema(&migration_url).await;
         migrate(&runtime_url, &migration_url).await;
@@ -2846,7 +3893,7 @@ async fn postgres_m2_2_contract() {
             .fetch_all(&mut connection)
             .await
             .unwrap();
-    assert_eq!(applied_versions, [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(applied_versions, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
     // A deliberately slow SQLx migration proves advisory-lock serialization.
     connection
@@ -6034,7 +7081,7 @@ async fn postgres_m2_5_contract() {
     .fetch_one(&mut upgraded)
     .await
     .unwrap();
-    assert_eq!(upgrade_state, (1, 1, 14));
+    assert_eq!(upgrade_state, (1, 1, 21));
     drop(upgraded);
 
     reset_schema(&migration_url).await;

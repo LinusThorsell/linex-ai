@@ -101,6 +101,7 @@ impl BrowserBackend {
 
     fn auth_state(self: &Arc<Self>, secure: bool) -> AuthState {
         AuthState {
+            plane_connections: None,
             platform_admin_allowlist_fingerprint: Arc::from("test-fingerprint"),
             user_self_tenancy: None,
             tenant_organizations: None,

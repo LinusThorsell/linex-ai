@@ -883,6 +883,72 @@ The implementation self-review retained these closure links:
 | Stable receipts must not imply native idempotency, and an uncertain create must not be retried to discover success | Explicit deduplication observations; independent compute-action, invocation, comment and exact-object reads | `non_idempotent_providers_do_not_promise_exactly_once_effects` plus all five conformance suites             | `make test-unit`: pass     |
 | Fixture-supplied observations must not return foreign resource content                                             | Ticket/collaboration binding validation before returning normalized observations                            | Foreign-observation `InvalidData` cases in `ticket_provider_conformance` and `git_provider_conformance`     | `make test-unit`: pass     |
 
+### M3.2 implementation record — complete
+
+M3.2 implements Owner Plane connection management, workspace-scoped discovery,
+safe version-bound health, and work-item read/list support. The application owns
+typed connection authority, current credential checkout, retry/lifecycle policy,
+durable bounded checks and limiter policy; the Plane adapter owns fixed-origin
+HTTP and normalization; PostgreSQL owns forced-RLS state, immutable envelopes
+and observations, leases/fences and atomic shared admission. The generated API
+and Owner screen include add/inspect/test/discover/remove, safe errors,
+optimistic concurrency, idempotency, keyboard/axe and tenant-switch guards.
+
+[ADR-0017](adr/0017-plane-connections-and-encryption-prerequisite.md) records
+implementation choices within the approved specification without claiming
+separate owner approval. M3.2 delivers the minimum reusable AES-256-GCM/keyring
+prerequisite now. M5.1 retains resumable administrative rotation, CAS
+re-encryption, retirement and backup-age proof; it must reuse this envelope.
+SQL changes are exclusively `00000000000009_plane_connections.sql`. Migrations
+1–8 and the fixed ADR-0016 authority remain unchanged. Exact schema-9
+column/constraint/index/ACL/policy/readiness checks extend the existing catalog;
+there is no new routine, trigger or RLS-helper exception.
+
+The [connection guide](development/plane-connections.md) and M3.2 traceability
+matrix map scope, protocol sources, configuration, bounds and acceptance tests.
+The TLS adapter runs the factored M3.1 Ticket read/list subset through an
+independent factory/oracle, while all existing full conformance and adversarial
+tests remain. Full Ticket effect conformance is not claimed. The PostgreSQL
+harness includes the real-session/application/AEAD/RLS HTTP vertical test; its
+provider fixture remains test-only. Browser cases use the generated client with
+mocked HTTP responses and retain explicit coverage limits.
+
+Implementation self-review findings and closure evidence:
+
+| Finding                                                                                 | Implementation                                                                             | Regression                                                                               | Verification                              |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Discovery list query fields initially generated as path parameters                      | Explicit `IntoParams(Query)`                                                               | `plane_contract_is_write_only_query_scoped_and_conditionally_mutated`                    | `make test-unit`, `make generate-check`   |
+| Empty pre-migration database initially stopped liveness during key-reference inspection | Check references at startup only after schema qualification; readiness always fails closed | Empty-schema liveness/readiness integration scenario and vertical missing-key probe      | `make test-integration`                   |
+| New UUID checks had to reject nil/non-version UUIDs rather than accept SQL NULL         | `IS NOT DISTINCT FROM 7` on new internal ID columns                                        | Exact schema-9 constraint contract and existing UUID negative coverage                   | `make test-integration`                   |
+| Operation kind changes must conflict under one endpoint’s idempotency key               | Shared `connection.check` scope and normalized kind/workspace/revision/reason fingerprint  | `plane_connection_vertical_contract` kind-substitution conflict                          | `make test-integration`                   |
+| Encoded provider key echoes must never become resource names                            | Reject raw and parsed JSON credential echoes                                               | `redirects_denial_missing_throttle_malformed_oversized_and_key_echo_are_safe`            | `make test-unit`                          |
+| Revoked Owner checks must stop safely and release pending-operation capacity            | Fresh checkout denial and current-authority poll cancellation with forbidden audit         | `delayed_connection_authority_requires_a_current_active_owner`, `postgres_m3_2_contract` | `make test-unit`, `make test-integration` |
+
+M3.2 is complete as of 2026-10-26. The final root-Nix-shell runs passed
+`make fmt`, `make lint`, `make test-unit`, `make test-integration`,
+`make compose-smoke`, `make generate`, `make generate-check`, `make test-e2e`,
+`make check-versions`, `make check-license`, `make check-targets`,
+`make check-secrets`, and `make compose-smoke-failure`; `git diff --check` passed.
+All four changed Svelte components passed the required autofixer with no issues
+or suggestions. The unit target includes seven actual-adapter TLS cases, every
+existing provider conformance/adversarial case and 135 repository-policy cases.
+Integration includes clean and every supported prefix upgrade, exact schema-9
+catalog/ACL/helper checks, separate-pool concurrency, 2,000-row indexed query
+plans, final-attempt expiry, terminal throttle retry metadata, expired-key
+replacement, and a database-wide raw/hex secret-canary scan after the real
+HTTP/application/AEAD/RLS vertical contract. The full 19-case browser suite
+passed; one earlier run timed out in the existing multi-page administration
+case while other Compose checks ran, then passed without changing that case.
+No required check was skipped and no M3.2 acceptance gap remains. Live-provider
+qualification was not run; it remains explicit and optional.
+
+M3.3–M3.6 and the remainder of Milestone 3 remain incomplete. Project
+mapping/lifecycle, settings, setup/labels/webhooks, identity commands, general
+orchestration and administrative encryption rotation retain their assigned
+packages. The project-authorized health port has no organization-level Operator
+permission or fabricated project mapping. Live-provider qualification remains
+explicit and optional.
+
 ## Milestone 4 — Tasks and durable orchestration
 
 | Package                                                       | Relevant spec                                       | Dependencies     | Concrete deliverables                                                                                                                                                                                                                                                                                                                                                                                                                       | Required tests                                                                                                                                                                                                                                                                                                                                  | Completion criteria                                                                                                                                                                                                                                                                                                                      | Security implications                                                                                                                                                                                         |

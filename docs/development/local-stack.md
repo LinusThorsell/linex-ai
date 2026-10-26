@@ -6,6 +6,12 @@ M1.5 provides the one-command development stack, M2.1 adds a behavioral GitHub O
 make dev
 ```
 
+M3.2 uses schema 9 and mounts a locally generated 32-byte AES-256-GCM key into
+Manager. Keep that key alongside the preserved development database across
+restarts. The availability-only Plane stub does not implement connection
+discovery; Plane protocol qualification uses test-only TLS fixtures. See
+[Plane connections](plane-connections.md) for the implemented flow and scope.
+
 The command requires Docker Engine and the exact Docker Compose version supplied by `shell.nix`. It renders the checked-in configuration before creating local inputs, generates synthetic credentials under ignored `.local/compose/secrets/` with mode `0600`, builds the pinned development images, starts in detached mode, and waits for every essential long-running and one-shot service. It fails rather than skipping if Docker or Compose is unavailable.
 
 The direct endpoints are:

@@ -105,6 +105,41 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
         "dd79c9ee2b940bc50c7ad2b4ddc871a48e05a1f46c8cf6643f6eb4becd6f15caa24d9492b1710090e238c41c5dd023df",
     ),
     (
+        "plane_connection_idempotency",
+        "plane_connection_idempotency_owner",
+        "d9a2bb0163bbfba0ccbf1e22778055e7c42e813732375eaa6df6a3bccf348f8aa2e57d0c4a8e10615bc83ce33c077a1b",
+    ),
+    (
+        "plane_connection_limits",
+        "plane_connection_limits_owner",
+        "a478dbfdd83fb3060620e6717f72d8b8584d1ed29620f44dd73898bd4a232eaf8fe4c62cd6d7cda6e2f90c56f6e1195e",
+    ),
+    (
+        "plane_connection_observations",
+        "plane_connection_observations_owner",
+        "772b225363c1378dcb9108f8f7f2956ce4848dfb2b050f0c031bc628566ed4a95276e8248556a2ef45f4e9967712acd8",
+    ),
+    (
+        "plane_connection_operations",
+        "plane_connection_operations_owner",
+        "3943b2bd23a553fe09fc3c191b9818b7a5794235753fce79ba5dc799fe826d599b203107b1ddac47b1a0bb3d9cbff967",
+    ),
+    (
+        "plane_connections",
+        "plane_connections_owner",
+        "667f9e9989f74eac6d2db282842768b7ed7c60a45cf7f27ba37258841e687f0ac98a450254c4e058143182a0593991fb",
+    ),
+    (
+        "plane_credential_versions",
+        "plane_credential_versions_owner",
+        "6cb3dc3b1636efd9a6e24d4b468e8974ae90f461ea502827063025805f5c08ef51da4ee2b757432cf988aceef8a2ffb6",
+    ),
+    (
+        "plane_discovered_projects",
+        "plane_discovered_projects_owner",
+        "c050e6bd8649150432cabd16ed6bfff7bc85a94b0dfe300ae48980459841bc25a7f720d9edd040d5453dd1f415de19e6",
+    ),
+    (
         "platform_idempotency_records",
         "platform_idempotency_cleanup_lock_policy",
         "b8d8e93be3fffc2d768878da107be879609ce03443ef74682db1b208eadb75099a0619368f5eefc4888b3d76e7d1c416",
@@ -608,7 +643,7 @@ async fn verify_acl_contract(
              CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE( \
                  namespace.nspacl, pg_catalog.acldefault('n', namespace.nspowner))) acl \
              WHERE namespace.nspname = 'linex' AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 45 \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 62 \
                  AND bool_and(acl.grantee = class.relowner \
                      OR (acl.grantee = capability.oid AND NOT acl.is_grantable AND ( \
                          (class.relname = 'organizations' AND acl.privilege_type IN \
@@ -635,6 +670,14 @@ async fn verify_acl_contract(
                          OR (class.relname IN ('platform_idempotency_records', \
                                  'organization_idempotency_records') \
                              AND acl.privilege_type IN ('SELECT', 'INSERT', 'DELETE')) \
+                         OR (class.relname = 'credential_key_references' AND acl.privilege_type IN ('INSERT', 'SELECT')) \
+                         OR (class.relname = 'plane_connection_idempotency' AND acl.privilege_type IN ('DELETE', 'INSERT', 'SELECT')) \
+                         OR (class.relname = 'plane_connection_limits' AND acl.privilege_type IN ('INSERT', 'SELECT')) \
+                         OR (class.relname = 'plane_connection_observations' AND acl.privilege_type IN ('INSERT', 'SELECT')) \
+                         OR (class.relname = 'plane_connection_operations' AND acl.privilege_type IN ('INSERT', 'SELECT')) \
+                         OR (class.relname = 'plane_connections' AND acl.privilege_type IN ('INSERT', 'SELECT')) \
+                         OR (class.relname = 'plane_credential_versions' AND acl.privilege_type IN ('INSERT', 'SELECT')) \
+                         OR (class.relname = 'plane_discovered_projects' AND acl.privilege_type IN ('INSERT', 'SELECT')) \
                          OR (class.relname = '_sqlx_migrations' \
                              AND acl.privilege_type = 'SELECT')))) \
              FROM pg_catalog.pg_class class \
@@ -645,13 +688,16 @@ async fn verify_acl_contract(
              WHERE namespace.nspname = 'linex' \
                  AND class.relkind IN ('r', 'v', 'm', 'p', 'f') \
                  AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) = 6 AND bool_and( \
+         AND (SELECT count(*) = 21 AND bool_and( \
                  ((class.relname = 'users' \
                        AND attribute.attname IN (\
                            'lifecycle_state', 'revision', 'updated_at', 'suspended_at')) \
                   OR (class.relname IN ('platform_idempotency_records', \
                           'organization_idempotency_records') \
-                       AND attribute.attname = 'id')) \
+                       AND attribute.attname = 'id') \
+                  OR (class.relname = 'plane_connection_limits' AND attribute.attname IN ('blocked_until', 'generation', 'remaining', 'resets_at')) \
+                  OR (class.relname = 'plane_connection_operations' AND attribute.attname IN ('attempts', 'complete', 'fence', 'finished_at', 'health', 'lease_until', 'retry_at', 'state')) \
+                  OR (class.relname = 'plane_connections' AND attribute.attname IN ('check_sequence', 'removed_at', 'revision'))) \
                  AND acl.grantee = capability.oid \
                  AND acl.privilege_type = 'UPDATE' AND NOT acl.is_grantable) \
              FROM pg_catalog.pg_attribute attribute \
@@ -709,14 +755,15 @@ async fn verify_acl_contract(
 async fn verify_structure(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let structure: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 63 AND bool_and( \
+         (SELECT count(*) = 97 AND bool_and( \
                  (class.relkind = 'r' AND class.relname IN (\
                      '_sqlx_migrations', 'users', 'organizations', 'github_identities', \
                      'github_verified_emails', 'oauth_authorization_attempts', \
                      'oauth_completion_results', 'sessions', 'oauth_rate_limit_buckets', \
                      'organization_memberships', 'audit_events', \
                      'platform_idempotency_records', 'organization_idempotency_records', \
-                     'projects', 'project_role_assignments')) \
+                     'projects', 'project_role_assignments', \
+                     'credential_key_references',                      'plane_connection_idempotency',                      'plane_connection_limits',                      'plane_connection_observations',                      'plane_connection_operations',                      'plane_connections',                      'plane_credential_versions',                      'plane_discovered_projects')) \
                  OR (class.relkind = 'i' AND class.relname IN (\
                      '_sqlx_migrations_pkey', 'users_pkey', 'organizations_pkey', \
                      'github_identities_pkey', 'github_identities_github_user_id_key', \
@@ -745,11 +792,12 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                      'project_role_assignments_project_page', \
                      'project_role_assignments_membership_cleanup', \
                      'project_role_assignments_organization_project', \
-                     'audit_events_project_time'))) \
+                     'audit_events_project_time', \
+                     'credential_key_references_pkey',                      'plane_connection_idempotency_actor',                      'plane_connection_idempotency_connection',                      'plane_connection_idempotency_expiry',                      'plane_connection_idempotency_operation',                      'plane_connection_idempotency_pkey',                      'plane_connection_limits_pkey',                      'plane_connection_observations_latest',                      'plane_connection_observations_pkey',                      'plane_connection_operations_actor',                      'plane_connection_operations_organization_id_connection_id_i_key',                      'plane_connection_operations_organization_id_connection_id_s_key',                      'plane_connection_operations_pkey',                      'plane_connection_operations_recovery',                      'plane_connection_operations_versions',                      'plane_connections_organization_id_id_current_version_id_key',                      'plane_connections_organization_id_id_key',                      'plane_connections_page',                      'plane_connections_pkey',                      'plane_connections_version',                      'plane_credential_versions_key',                      'plane_credential_versions_key_version_nonce_key',                      'plane_credential_versions_organization_id_connection_id_id_key',                      'plane_credential_versions_pkey',                      'plane_discovered_projects_pkey', 'plane_operations_observation_binding'))) \
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 120 AND bool_and(NOT attribute.atthasdef) \
+         AND (SELECT count(*) = 186 AND bool_and(NOT attribute.atthasdef) \
              FROM pg_catalog.pg_attribute attribute \
              JOIN pg_catalog.pg_class class ON class.oid = attribute.attrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -798,7 +846,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                  ('project_role_assignments_membership_role_member', \
                     'CHECK ((membership_role = ''member''::text))') \
              ) expected(name, definition) ON expected.name = cst.conname) \
-         AND (SELECT count(*) = 48 AND bool_and(index.indisvalid AND index.indisready) \
+         AND (SELECT count(*) = 74 AND bool_and(index.indisvalid AND index.indisready) \
              FROM pg_catalog.pg_index index \
              JOIN pg_catalog.pg_class class ON class.oid = index.indrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -836,7 +884,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
 async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let rls: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 14 AND bool_and(class.relrowsecurity AND class.relforcerowsecurity) \
+         (SELECT count(*) = 21 AND bool_and(class.relrowsecurity AND class.relforcerowsecurity) \
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND class.relname IN ( \
@@ -844,17 +892,18 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
                  'oauth_authorization_attempts', 'oauth_completion_results', 'sessions', \
                  'oauth_rate_limit_buckets', 'organization_memberships', 'audit_events', \
                  'platform_idempotency_records', 'organization_idempotency_records', \
-                 'projects', 'project_role_assignments')) \
+                 'projects', 'project_role_assignments', \
+                 'plane_connection_idempotency',                  'plane_connection_limits',                  'plane_connection_observations',                  'plane_connection_operations',                  'plane_connections',                  'plane_credential_versions',                  'plane_discovered_projects')) \
          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND class.relkind = 'r' \
-               AND class.relname <> '_sqlx_migrations' \
+               AND class.relname NOT IN ('_sqlx_migrations', 'credential_key_references') \
                AND (NOT class.relrowsecurity OR NOT class.relforcerowsecurity)) \
-         AND (SELECT count(*) = 30 FROM pg_catalog.pg_policy policy \
+         AND (SELECT count(*) = 37 FROM pg_catalog.pg_policy policy \
              JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 30 AND bool_and( \
+         AND (SELECT count(*) = 37 AND bool_and( \
                  policy.polpermissive = (expected.policy_name NOT IN (\
                      'sessions_expired_delete_policy', \
                      'platform_idempotency_expired_delete_policy', \
@@ -899,7 +948,14 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
                  ('organization_idempotency_records', 'organization_idempotency_cleanup_lock_policy', 'w'::\"char\", true), \
                  ('organization_idempotency_records', 'organization_idempotency_expired_delete_policy', 'd'::\"char\", true), \
                  ('projects', 'projects_context_policy', 'r'::\"char\", false), \
-                 ('project_role_assignments', 'project_role_assignments_context_policy', '*'::\"char\", false) \
+                 ('project_role_assignments', 'project_role_assignments_context_policy', '*'::\"char\", false), \
+                 ('plane_connection_idempotency', 'plane_connection_idempotency_owner', '*'::\"char\", true), \
+                 ('plane_connection_limits', 'plane_connection_limits_owner', '*'::\"char\", true), \
+                 ('plane_connection_observations', 'plane_connection_observations_owner', '*'::\"char\", true), \
+                 ('plane_connection_operations', 'plane_connection_operations_owner', '*'::\"char\", true), \
+                 ('plane_connections', 'plane_connections_owner', '*'::\"char\", true), \
+                 ('plane_credential_versions', 'plane_credential_versions_owner', '*'::\"char\", true), \
+                 ('plane_discovered_projects', 'plane_discovered_projects_owner', '*'::\"char\", true) \
              ) expected(table_name, policy_name, command, runtime_only) \
                ON expected.table_name = class.relname AND expected.policy_name = policy.polname \
              WHERE namespace.nspname = 'linex')",
@@ -911,6 +967,7 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
         return Err(PersistenceError::new(PersistenceErrorKind::InsecureRls));
     }
     verify_policy_expressions(connection).await?;
+    crate::connection_catalog::verify(connection).await?;
     Ok(())
 }
 
@@ -1097,7 +1154,8 @@ mod unit {
                     (5, true, sums[4].clone()),
                     (6, true, sums[5].clone()),
                     (7, true, sums[6].clone()),
-                    (8, true, sums[7].clone())
+                    (8, true, sums[7].clone()),
+                    (9, true, sums[8].clone())
                 ]
             )
             .is_ok()

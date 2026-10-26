@@ -8,6 +8,7 @@ use linex_domain::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TenancyFailure {
+    InvalidInput,
     Forbidden,
     NotFound,
     OrganizationSuspended,

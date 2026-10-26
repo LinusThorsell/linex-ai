@@ -20,6 +20,7 @@ const migrationPassword = `migration_${randomBytes(18).toString('hex')}`;
 const runtimePassword = `runtime_${randomBytes(18).toString('hex')}`;
 const attackerPassword = `attacker_${randomBytes(18).toString('hex')}`;
 const canaries = [adminPassword, migrationPassword, runtimePassword, attackerPassword];
+canaries.push('synthetic-plane-vertical-key-canary');
 const abandoned83647b5Checksums = [
   '127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb',
   '9d86200c98bae16e33737c87d1fbace0c10202b31ef9fdb9259cd482a69edef356b96e0f91b13dbd1b1f3937141ca924',
@@ -575,13 +576,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 8 ||
+    currentHistoryRows.length !== 9 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain eight SHA-384 checksums');
+    fail('current migration history did not contain nine SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(
@@ -589,7 +590,10 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
         `UPDATE linex._sqlx_migrations SET checksum = decode('${checksum}', 'hex') WHERE version = ${index + 1};`,
     )
     .join('\n');
-  psql(database, `${abandonedUpdates}\n`);
+  psql(
+    database,
+    `CREATE TABLE public.m32_saved_history AS SELECT * FROM linex._sqlx_migrations WHERE version > 8; DELETE FROM linex._sqlx_migrations WHERE version > 8; ${abandonedUpdates}\n`,
+  );
   const abandonedHistory = psql(
     database,
     "SELECT version || ':' || encode(checksum, 'hex') FROM linex._sqlx_migrations ORDER BY version;\n",
@@ -620,7 +624,10 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
         `UPDATE linex._sqlx_migrations SET checksum = decode('${checksum}', 'hex') WHERE version = ${version};`,
     )
     .join('\n');
-  psql(database, `${currentUpdates}\n`);
+  psql(
+    database,
+    `${currentUpdates}\nINSERT INTO linex._sqlx_migrations SELECT * FROM public.m32_saved_history; DROP TABLE public.m32_saved_history;\n`,
+  );
 
   const checksum = currentHistoryRows[0][1];
   if (!/^[0-9a-f]{96}$/.test(checksum)) fail('migration checksum was not SHA-384');
@@ -1190,14 +1197,14 @@ ANALYZE linex.project_role_assignments;
   };
   const inventory = run(
     'cargo',
-    ['test', '-p', 'linex-persistence-postgres', 'postgres_m2_', '--', '--list', '--ignored'],
+    ['test', '-p', 'linex-persistence-postgres', 'postgres_m', '--', '--list', '--ignored'],
     { env: testEnvironment, timeout: 120_000 },
   );
   const cases = inventory
     .split('\n')
-    .filter((line) => line.includes('postgres_m2_') && line.includes(': test'));
-  if (cases.length !== 4)
-    fail(`expected exactly four PostgreSQL contract entry points, found ${cases.length}`);
+    .filter((line) => line.includes('postgres_m') && line.includes(': test'));
+  if (cases.length !== 5)
+    fail(`expected exactly five PostgreSQL contract entry points, found ${cases.length}`);
 
   const testOutput = run(
     'cargo',
@@ -1205,7 +1212,7 @@ ANALYZE linex.project_role_assignments;
       'test',
       '-p',
       'linex-persistence-postgres',
-      'postgres_m2_',
+      'postgres_m',
       '--',
       '--ignored',
       '--nocapture',
@@ -1213,9 +1220,38 @@ ANALYZE linex.project_role_assignments;
     ],
     { env: testEnvironment, timeout: 300_000 },
   );
-  if (!testOutput.includes('4 passed'))
-    fail('PostgreSQL suite did not execute all four contract entry points');
+  if (!testOutput.includes('5 passed'))
+    fail('PostgreSQL suite did not execute all five contract entry points');
   assertNoCanary(testOutput, 'PostgreSQL test output');
+  const planeVertical = run(
+    'cargo',
+    ['test', '-p', 'linex-manager', '--test', 'plane_vertical', '--', '--ignored', '--nocapture'],
+    { env: testEnvironment, timeout: 120_000 },
+  );
+  if (!planeVertical.includes('1 passed'))
+    fail('Plane HTTP/application/PostgreSQL vertical contract did not execute');
+
+  // Inspect every persisted application row as the disposable database owner,
+  // including forced-RLS audit/history rows. Check plaintext and bytea encoding
+  // without emitting row contents or the synthetic credential on failure.
+  psql(
+    database,
+    `
+DO $fixture$
+DECLARE relation record; exposed boolean;
+BEGIN
+  FOR relation IN SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='linex' LOOP
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM linex.%I r WHERE strpos(to_jsonb(r)::text,$1)>0 OR strpos(to_jsonb(r)::text,$2)>0)', relation.tablename)
+      INTO exposed USING 'synthetic-plane-vertical-key-canary', encode(convert_to('synthetic-plane-vertical-key-canary','UTF8'),'hex');
+    IF exposed THEN RAISE EXCEPTION 'plaintext credential persisted in fixture'; END IF;
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM linex.plane_credential_versions)
+    OR NOT EXISTS (SELECT 1 FROM linex.audit_events WHERE action='connection.create')
+  THEN RAISE EXCEPTION 'credential confidentiality fixture was not exercised'; END IF;
+END
+$fixture$;
+`,
+  );
 
   for (const generated of [
     'openapi/manager-v1.json',
