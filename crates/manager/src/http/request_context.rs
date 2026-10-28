@@ -145,9 +145,15 @@ async fn middleware_inner(
         .to_owned();
 
     let callback_fallback = || {
-        auth_state
-            .filter(|_| route == "/api/v1/auth/github/callback")
-            .map(super::auth::callback_context_failure_response)
+        auth_state.and_then(|state| match route.as_str() {
+            "/api/v1/auth/github/callback" => {
+                Some(super::auth::callback_context_failure_response(state))
+            }
+            "/api/v1/connections/github/callback" => {
+                Some(super::github_connections::authorization::context_failure_response(state))
+            }
+            _ => None,
+        })
     };
     let mut response = match metadata {
         Some(Ok(metadata)) => {

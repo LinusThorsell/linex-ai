@@ -21,9 +21,9 @@ function canonicalEntries() {
   }));
 }
 
-const actionable = /frozen.*add a new forward migration numbered 9 or later/is;
+const actionable = /frozen.*add a new forward migration numbered 10 or later/is;
 
-test('repository migrations 1-8 match the frozen raw-byte manifest', () => {
+test('repository migrations 1-9 match the frozen raw-byte manifest', () => {
   assert.doesNotThrow(checkRepositoryMigrations);
 });
 
@@ -92,7 +92,7 @@ test('freeze binds each version to its exact embedded migration source', () => {
 
   const alternate = source.replace(
     '../../../migrations/00000000000003_github_oauth_identity.sql',
-    '../../../migrations/00000000000009_forward_only.sql',
+    '../../../migrations/00000000000010_forward_only.sql',
   );
   assert.throws(() => validateExecutableMigrator(alternate), actionable);
 
@@ -100,11 +100,17 @@ test('freeze binds each version to its exact embedded migration source', () => {
   assert.throws(() => validateExecutableMigrator(inline), actionable);
 });
 
-test('freeze permits a new forward migration numbered 9 or later', () => {
+test('freeze permits a new forward migration numbered 10 or later', () => {
   assert.doesNotThrow(() =>
     validateFrozenMigrations([
       ...canonicalEntries(),
-      { bytes: Buffer.from('SELECT 1;\n'), name: '00000000000009_forward_only.sql' },
+      { bytes: Buffer.from('SELECT 1;\n'), name: '00000000000010_forward_only.sql' },
     ]),
   );
+});
+
+test('completed M3.2 migration 9 is frozen independently of M2R', () => {
+  const entries = canonicalEntries();
+  entries[8] = { ...entries[8], bytes: Buffer.concat([entries[8].bytes, Buffer.from(' ')]) };
+  assert.throws(() => validateFrozenMigrations(entries), actionable);
 });

@@ -83,6 +83,8 @@ impl FakeBackend {
     fn auth_state(self: &Arc<Self>) -> AuthState {
         AuthState {
             plane_connections: None,
+            github_connections: None,
+            github_repository: None,
             platform_admin_allowlist_fingerprint: Arc::from("test-fingerprint"),
             user_self_tenancy: None,
             tenant_organizations: None,

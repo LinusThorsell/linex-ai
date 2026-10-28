@@ -55,6 +55,20 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "/api/v1/projects/{project_id}".to_owned(),
             "/api/v1/projects/{project_id}/roles".to_owned(),
             "/api/v1/projects/{project_id}/roles/{assignment_id}".to_owned(),
+            "/api/v1/webhooks/github".to_owned(),
+            "/api/v1/connections/github/callback".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/github".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/github/{connection_id}".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/github/{connection_id}/repositories".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/github/{connection_id}/authorizations".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/github/{connection_id}/checks".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/github/{connection_id}/operations/{operation_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/github".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/repositories".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/authorizations".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/checks".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/operations/{operation_id}".to_owned(),
             "/health/live".to_owned(),
             "/health/ready".to_owned(),
         ])
@@ -264,6 +278,92 @@ fn plane_contract_is_write_only_query_scoped_and_conditionally_mutated() {
         );
         if prefix.contains("/admin/") {
             assert!(headers.iter().any(|p| p["name"] == "X-Linex-Admin-Reason"));
+        }
+    }
+}
+
+#[test]
+fn github_contract_separates_signed_ingress_and_browser_authority_and_keeps_numeric_ids_exact() {
+    let document: Value = serde_json::from_str(&openapi::canonical_json().unwrap()).unwrap();
+    let webhook = &document["paths"]["/api/v1/webhooks/github"]["post"];
+    assert!(
+        !webhook["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "X-CSRF-Token")
+    );
+    assert!(
+        webhook["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "X-Hub-Signature-256")
+    );
+    let prefix = "/api/v1/organizations/{organization_id}/connections/github";
+    assert_eq!(
+        document["paths"][prefix]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/ConnectGitInstallationRequest"
+    );
+    for path in [
+        prefix.to_owned(),
+        format!("{prefix}/{{connection_id}}/authorizations"),
+        format!("{prefix}/{{connection_id}}/checks"),
+    ] {
+        let operation = &document["paths"][&path]["post"];
+        assert!(
+            operation["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "X-CSRF-Token" && p["required"] == true)
+        );
+        assert!(
+            operation["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "Idempotency-Key" && p["required"] == true)
+        );
+        let admin_path = path.replacen("/organizations/", "/admin/organizations/", 1);
+        assert!(
+            document["paths"][&admin_path]["post"]["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "X-Linex-Admin-Reason" && p["required"] == true)
+        );
+    }
+    for (schema, field) in [
+        ("GitConnectionResponse", "installation_id"),
+        ("GitRepositoryResponse", "id"),
+        ("GitCheckRequest", "repository_id"),
+    ] {
+        assert_eq!(
+            document["components"]["schemas"][schema]["properties"][field]["type"],
+            "string"
+        );
+    }
+    for schema in [
+        "GitConnectionResponse",
+        "GitRepositoryResponse",
+        "GitOperationResponse",
+    ] {
+        for forbidden in [
+            "token",
+            "code",
+            "ciphertext",
+            "nonce",
+            "key_version",
+            "state_hash",
+            "browser_binding_hash",
+            "pkce_verifier",
+        ] {
+            assert!(
+                document["components"]["schemas"][schema]["properties"]
+                    .get(forbidden)
+                    .is_none()
+            );
         }
     }
 }

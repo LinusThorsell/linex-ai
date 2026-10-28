@@ -36,9 +36,9 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE NOT success)
   INTO migration_count, dirty_count
   FROM linex._sqlx_migrations;
-  IF migration_count <> 9 OR dirty_count <> 0
-     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 9 THEN
-    RAISE EXCEPTION 'schema history is not clean at exact version 9';
+  IF migration_count <> 11 OR dirty_count <> 0
+     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 11 THEN
+    RAISE EXCEPTION 'schema history is not clean at exact version 11';
   END IF;
 
   IF (SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_catalog.pg_namespace WHERE nspname = 'linex')
@@ -64,10 +64,16 @@ BEGIN
         'projects', 'project_role_assignments',
         'plane_connections', 'plane_credential_versions', 'plane_connection_operations',
         'plane_discovered_projects', 'plane_connection_observations',
-        'plane_connection_limits', 'plane_connection_idempotency'
+        'plane_connection_limits', 'plane_connection_idempotency',
+        'github_connections', 'github_connection_operations', 'github_repositories',
+        'github_repository_selections', 'github_connection_observations',
+        'github_permission_observations', 'github_connection_idempotency',
+        'github_installation_budgets', 'github_app_user_budgets',
+        'github_installation_routes', 'github_lifecycle_deliveries',
+        'github_lifecycle_repository_removals'
       )
       AND relation.relrowsecurity AND relation.relforcerowsecurity
-  ) <> 21 THEN
+  ) <> 33 THEN
     RAISE EXCEPTION 'M2.5 product-table RLS is not enabled and forced';
   END IF;
 END

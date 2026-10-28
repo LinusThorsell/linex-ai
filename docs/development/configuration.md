@@ -34,11 +34,14 @@
 | `LINEX_GITHUB_OAUTH_AUTHORIZE_URL`         | Test-only family value           | Required only with fake mode; forbidden with GitHub mode and in production                           |
 | `LINEX_GITHUB_OAUTH_TOKEN_URL`             | Test-only family value           | Required only with fake mode; forbidden with GitHub mode and in production                           |
 | `LINEX_GITHUB_OAUTH_API_URL`               | Test-only family value           | Required only with fake mode; forbidden with GitHub mode and in production                           |
-| `LINEX_GITHUB_APP_ID`                      | Typed, deferred                  | Positive numeric ID; M3.3                                                                            |
-| `LINEX_GITHUB_APP_PRIVATE_KEY_FILE`        | Typed, deferred                  | Bounded binary secret file; no inline form; M3.3                                                     |
-| `LINEX_GITHUB_APP_WEBHOOK_SECRET`          | Typed, deferred                  | Secret text; conflicts with `_FILE`; M3.3/M8.1                                                       |
-| `LINEX_GITHUB_APP_WEBHOOK_SECRET_FILE`     | Typed, deferred                  | Bounded secret file alternative                                                                      |
-| `LINEX_GITHUB_API_VERSION`                 | OAuth/App shared pin             | OAuth requires exact supported version `2026-03-10`; future App family also requires this value      |
+| `LINEX_GITHUB_APP_ID`                      | Optional App family              | Positive numeric ID; required with the independent App family                                        |
+| `LINEX_GITHUB_APP_CLIENT_ID`               | Optional App family              | Independent App client ID; never reuse the human OAuth client                                        |
+| `LINEX_GITHUB_APP_CLIENT_SECRET`           | App family alternative           | Secret text; conflicts with `_FILE`; required with App family                                        |
+| `LINEX_GITHUB_APP_CLIENT_SECRET_FILE`      | App family alternative           | Bounded secret file alternative                                                                      |
+| `LINEX_GITHUB_APP_PRIVATE_KEY_FILE`        | Optional App family              | Bounded binary secret file; no inline form; required with App family                                 |
+| `LINEX_GITHUB_APP_WEBHOOK_SECRET`          | App family alternative           | Secret text; conflicts with `_FILE`; required with App family                                        |
+| `LINEX_GITHUB_APP_WEBHOOK_SECRET_FILE`     | App family alternative           | Bounded secret file alternative                                                                      |
+| `LINEX_GITHUB_API_VERSION`                 | OAuth/App shared pin             | Both independent families require the exact supported version `2026-03-10`                           |
 | `LINEX_HETZNER_API_TOKEN`                  | Typed, deferred                  | Secret text; conflicts with `_FILE`; M3/M6                                                           |
 | `LINEX_HETZNER_API_TOKEN_FILE`             | Typed, deferred                  | Bounded secret file alternative                                                                      |
 | `LINEX_HETZNER_DEFAULT_LOCATION`           | Typed, deferred                  | Bounded identifier; required with Hetzner family                                                     |
@@ -72,7 +75,7 @@
 - Booleans are exactly `true` or `false`; numeric IDs are positive base-10 integers; comma lists reject empty, malformed, and duplicate entries.
 - The platform-administrator list accepts at most 32 positive signed-64-bit GitHub numeric IDs. It is sorted before deriving a SHA-256 configuration fingerprint, its IDs are redacted from configuration `Debug` and logs, and production rejects an empty list. Username, email, display name, database state, or a client boolean never grants platform authority.
 - Production rejects unknown `LINEX_` names. Development/test logs a name-only warning, making typos visible without logging values.
-- Any partially supplied provider, Codex, worker, or encryption family fails startup instead of partially enabling a subsystem. GitHub OAuth and GitHub App are independent complete families; enabling OAuth does not require future App credentials.
+- Any partially supplied provider, Codex, worker, or encryption family fails startup instead of partially enabling a subsystem. GitHub OAuth and GitHub App are independent complete families; enabling OAuth does not require App credentials.
 - Production `serve` requires one runtime database URL source, active encryption version/key file, and the complete OAuth family; rejects migration URL inputs without opening a migration secret file; and never constructs a migrator. `manager migrate` requires only the environment plus runtime and migration URLs. No setting bypasses database readiness.
 - M1.5 verifies a private local bucket and a real SigV4 object round trip from narrow smoke tooling. It does not construct the Manager's production object-store adapter or pass the local S3 family into Manager. That adapter's owning package must independently enforce private storage and authorization.
 - The availability-only fake Plane/GitHub/Hetzner/Codex services remain unavailable to Manager. M2.1's separate behavioral OAuth fake is selectable only through the closed `fake` mode in development/test with all three explicit endpoints. Production accepts only fixed GitHub.com origins and rejects fake mode or any endpoint override.

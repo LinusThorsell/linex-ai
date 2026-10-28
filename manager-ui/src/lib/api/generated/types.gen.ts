@@ -59,6 +59,11 @@ export type ChangeProjectRoleRequest = {
   role: ProjectRoleDto;
 };
 
+export type ConnectGitInstallationRequest = {
+  display_name: string;
+  installation_id: string;
+};
+
 export type CreateGitHubAuthorizationRequest = {
   [key: string]: unknown;
 };
@@ -102,6 +107,70 @@ export type CurrentUserResponse = {
   organization_access: OrganizationAccessDto;
   platform_administrator: boolean;
   verified_email_status: VerifiedEmailStatusDto;
+};
+
+export type GitAuthorizationResponse = {
+  authorization_url?: string | null;
+  connection: GitConnectionResponse;
+  operation: GitOperationResponse;
+};
+
+export type GitCheckRequest = {
+  repository_id: string;
+};
+
+export type GitConnectionPageResponse = {
+  authorization_available: boolean;
+  items: Array<GitConnectionResponse>;
+  next_cursor?: string | null;
+};
+
+export type GitConnectionResponse = {
+  account_id?: string | null;
+  account_name?: string | null;
+  created_at: string;
+  display_name: string;
+  id: string;
+  installation_id: string;
+  revision: number;
+  state: string;
+  verified_at?: string | null;
+};
+
+export type GitOperationResponse = {
+  connection_id: string;
+  created_at: string;
+  expires_at?: string | null;
+  finished_at?: string | null;
+  health: string;
+  id: string;
+  kind: string;
+  repository_id?: string | null;
+  retry_at?: string | null;
+  state: string;
+};
+
+export type GitPermissionResponse = {
+  level: string;
+  permission: string;
+};
+
+export type GitRepositoryPageResponse = {
+  items: Array<GitRepositoryResponse>;
+  next_cursor?: string | null;
+  revision: number;
+};
+
+export type GitRepositoryResponse = {
+  archived: boolean;
+  checked_at?: string | null;
+  default_branch?: string | null;
+  disabled: boolean;
+  display_name: string;
+  health: string;
+  id: string;
+  invalidated_at?: string | null;
+  missing_permissions: Array<GitPermissionResponse>;
 };
 
 /**
@@ -226,6 +295,10 @@ export type ProjectRoleAssignmentResponse = {
 };
 
 export type ProjectRoleDto = 'operator' | 'developer' | 'viewer';
+
+export type RefreshGitInstallationRequest = {
+  [key: string]: never;
+};
 
 export type RenameOrganizationRequest = {
   display_name: string;
@@ -478,6 +551,417 @@ export type RenameAdminOrganizationResponses = {
 
 export type RenameAdminOrganizationResponse =
   RenameAdminOrganizationResponses[keyof RenameAdminOrganizationResponses];
+
+export type AdminListGitConnectionsData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/connections/github';
+};
+
+export type AdminListGitConnectionsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminListGitConnectionsError =
+  AdminListGitConnectionsErrors[keyof AdminListGitConnectionsErrors];
+
+export type AdminListGitConnectionsResponses = {
+  200: GitConnectionPageResponse;
+};
+
+export type AdminListGitConnectionsResponse =
+  AdminListGitConnectionsResponses[keyof AdminListGitConnectionsResponses];
+
+export type AdminConnectGitInstallationData = {
+  body: ConnectGitInstallationRequest;
+  headers: {
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/github';
+};
+
+export type AdminConnectGitInstallationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminConnectGitInstallationError =
+  AdminConnectGitInstallationErrors[keyof AdminConnectGitInstallationErrors];
+
+export type AdminConnectGitInstallationResponses = {
+  202: GitAuthorizationResponse;
+};
+
+export type AdminConnectGitInstallationResponse =
+  AdminConnectGitInstallationResponses[keyof AdminConnectGitInstallationResponses];
+
+export type AdminRemoveGitConnectionData = {
+  body?: never;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}';
+};
+
+export type AdminRemoveGitConnectionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRemoveGitConnectionError =
+  AdminRemoveGitConnectionErrors[keyof AdminRemoveGitConnectionErrors];
+
+export type AdminRemoveGitConnectionResponses = {
+  204: void;
+};
+
+export type AdminRemoveGitConnectionResponse =
+  AdminRemoveGitConnectionResponses[keyof AdminRemoveGitConnectionResponses];
+
+export type AdminReadGitConnectionData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}';
+};
+
+export type AdminReadGitConnectionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReadGitConnectionError =
+  AdminReadGitConnectionErrors[keyof AdminReadGitConnectionErrors];
+
+export type AdminReadGitConnectionResponses = {
+  200: GitConnectionResponse;
+};
+
+export type AdminReadGitConnectionResponse =
+  AdminReadGitConnectionResponses[keyof AdminReadGitConnectionResponses];
+
+export type AdminRefreshGitInstallationData = {
+  body: RefreshGitInstallationRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/authorizations';
+};
+
+export type AdminRefreshGitInstallationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRefreshGitInstallationError =
+  AdminRefreshGitInstallationErrors[keyof AdminRefreshGitInstallationErrors];
+
+export type AdminRefreshGitInstallationResponses = {
+  202: GitAuthorizationResponse;
+};
+
+export type AdminRefreshGitInstallationResponse =
+  AdminRefreshGitInstallationResponses[keyof AdminRefreshGitInstallationResponses];
+
+export type AdminRequestGitCheckData = {
+  body: GitCheckRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/checks';
+};
+
+export type AdminRequestGitCheckErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRequestGitCheckError =
+  AdminRequestGitCheckErrors[keyof AdminRequestGitCheckErrors];
+
+export type AdminRequestGitCheckResponses = {
+  202: GitOperationResponse;
+};
+
+export type AdminRequestGitCheckResponse =
+  AdminRequestGitCheckResponses[keyof AdminRequestGitCheckResponses];
+
+export type AdminReadGitOperationData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+    operation_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/operations/{operation_id}';
+};
+
+export type AdminReadGitOperationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReadGitOperationError =
+  AdminReadGitOperationErrors[keyof AdminReadGitOperationErrors];
+
+export type AdminReadGitOperationResponses = {
+  200: GitOperationResponse;
+};
+
+export type AdminReadGitOperationResponse =
+  AdminReadGitOperationResponses[keyof AdminReadGitOperationResponses];
+
+export type AdminListGitRepositoriesData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/repositories';
+};
+
+export type AdminListGitRepositoriesErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminListGitRepositoriesError =
+  AdminListGitRepositoriesErrors[keyof AdminListGitRepositoriesErrors];
+
+export type AdminListGitRepositoriesResponses = {
+  200: GitRepositoryPageResponse;
+};
+
+export type AdminListGitRepositoriesResponse =
+  AdminListGitRepositoriesResponses[keyof AdminListGitRepositoriesResponses];
 
 export type AdminListPlaneConnectionsData = {
   body?: never;
@@ -1613,6 +2097,13 @@ export type LogoutResponses = {
 
 export type LogoutResponse = LogoutResponses[keyof LogoutResponses];
 
+export type GitInstallationCallbackData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/v1/connections/github/callback';
+};
+
 export type MeData = {
   body?: never;
   path?: never;
@@ -1759,6 +2250,393 @@ export type RenameOrganizationResponses = {
 
 export type RenameOrganizationResponse =
   RenameOrganizationResponses[keyof RenameOrganizationResponses];
+
+export type ListGitConnectionsData = {
+  body?: never;
+  path: {
+    organization_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/organizations/{organization_id}/connections/github';
+};
+
+export type ListGitConnectionsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListGitConnectionsError = ListGitConnectionsErrors[keyof ListGitConnectionsErrors];
+
+export type ListGitConnectionsResponses = {
+  200: GitConnectionPageResponse;
+};
+
+export type ListGitConnectionsResponse =
+  ListGitConnectionsResponses[keyof ListGitConnectionsResponses];
+
+export type ConnectGitInstallationData = {
+  body: ConnectGitInstallationRequest;
+  headers: {
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/github';
+};
+
+export type ConnectGitInstallationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ConnectGitInstallationError =
+  ConnectGitInstallationErrors[keyof ConnectGitInstallationErrors];
+
+export type ConnectGitInstallationResponses = {
+  202: GitAuthorizationResponse;
+};
+
+export type ConnectGitInstallationResponse =
+  ConnectGitInstallationResponses[keyof ConnectGitInstallationResponses];
+
+export type RemoveGitConnectionData = {
+  body?: never;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}';
+};
+
+export type RemoveGitConnectionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RemoveGitConnectionError = RemoveGitConnectionErrors[keyof RemoveGitConnectionErrors];
+
+export type RemoveGitConnectionResponses = {
+  204: void;
+};
+
+export type RemoveGitConnectionResponse =
+  RemoveGitConnectionResponses[keyof RemoveGitConnectionResponses];
+
+export type ReadGitConnectionData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}';
+};
+
+export type ReadGitConnectionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReadGitConnectionError = ReadGitConnectionErrors[keyof ReadGitConnectionErrors];
+
+export type ReadGitConnectionResponses = {
+  200: GitConnectionResponse;
+};
+
+export type ReadGitConnectionResponse =
+  ReadGitConnectionResponses[keyof ReadGitConnectionResponses];
+
+export type RefreshGitInstallationData = {
+  body: RefreshGitInstallationRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}/authorizations';
+};
+
+export type RefreshGitInstallationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RefreshGitInstallationError =
+  RefreshGitInstallationErrors[keyof RefreshGitInstallationErrors];
+
+export type RefreshGitInstallationResponses = {
+  202: GitAuthorizationResponse;
+};
+
+export type RefreshGitInstallationResponse =
+  RefreshGitInstallationResponses[keyof RefreshGitInstallationResponses];
+
+export type RequestGitCheckData = {
+  body: GitCheckRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}/checks';
+};
+
+export type RequestGitCheckErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RequestGitCheckError = RequestGitCheckErrors[keyof RequestGitCheckErrors];
+
+export type RequestGitCheckResponses = {
+  202: GitOperationResponse;
+};
+
+export type RequestGitCheckResponse = RequestGitCheckResponses[keyof RequestGitCheckResponses];
+
+export type ReadGitOperationData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    connection_id: string;
+    operation_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}/operations/{operation_id}';
+};
+
+export type ReadGitOperationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReadGitOperationError = ReadGitOperationErrors[keyof ReadGitOperationErrors];
+
+export type ReadGitOperationResponses = {
+  200: GitOperationResponse;
+};
+
+export type ReadGitOperationResponse = ReadGitOperationResponses[keyof ReadGitOperationResponses];
+
+export type ListGitRepositoriesData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    connection_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}/repositories';
+};
+
+export type ListGitRepositoriesErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListGitRepositoriesError = ListGitRepositoriesErrors[keyof ListGitRepositoriesErrors];
+
+export type ListGitRepositoriesResponses = {
+  200: GitRepositoryPageResponse;
+};
+
+export type ListGitRepositoriesResponse =
+  ListGitRepositoriesResponses[keyof ListGitRepositoriesResponses];
 
 export type ListPlaneConnectionsData = {
   body?: never;
@@ -2447,6 +3325,49 @@ export type ChangeProjectRoleResponses = {
 
 export type ChangeProjectRoleResponse =
   ChangeProjectRoleResponses[keyof ChangeProjectRoleResponses];
+
+export type GithubLifecycleDeliveryData = {
+  /**
+   * Original signed webhook bytes; at most 1 MiB. Raw payloads are never persisted.
+   */
+  body: unknown;
+  headers: {
+    /**
+     * One canonical delivery UUID
+     */
+    'X-GitHub-Delivery': string;
+    /**
+     * One registered event name
+     */
+    'X-GitHub-Event': string;
+    /**
+     * HMAC-SHA256 of the exact raw request body
+     */
+    'X-Hub-Signature-256': string;
+  };
+  path?: never;
+  query?: never;
+  url: '/api/v1/webhooks/github';
+};
+
+export type GithubLifecycleDeliveryErrors = {
+  400: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type GithubLifecycleDeliveryError =
+  GithubLifecycleDeliveryErrors[keyof GithubLifecycleDeliveryErrors];
+
+export type GithubLifecycleDeliveryResponses = {
+  /**
+   * Verified lifecycle invalidation durably recorded
+   */
+  204: void;
+};
+
+export type GithubLifecycleDeliveryResponse =
+  GithubLifecycleDeliveryResponses[keyof GithubLifecycleDeliveryResponses];
 
 export type GetLivenessData = {
   body?: never;

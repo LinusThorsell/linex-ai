@@ -4,7 +4,7 @@
   "authority": "tooling/policies/postgres-boundary-policy.json",
   "catalog_references": [
     {
-      "line": 213,
+      "line": 328,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.can_access_organization(uuid)/function": 1
@@ -12,7 +12,7 @@
       "text_sha256": "5783f5add9dfecab0fcd9d2e206655564ac7a248a54e830d36b25741db89eb4c"
     },
     {
-      "line": 217,
+      "line": 332,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -20,7 +20,7 @@
       "text_sha256": "024aa42cde93148df257ec3eb4f4e1534d401be5fcaa2f8d22976bdbce14421e"
     },
     {
-      "line": 221,
+      "line": 336,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_can_access_user(uuid)/function": 1
@@ -28,7 +28,7 @@
       "text_sha256": "f4bf15b466ab7696c0e3be1c09df4f88c5a7509f12bff1d9bf72aa5a03a8afef"
     },
     {
-      "line": 225,
+      "line": 340,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_is_valid()/function": 1
@@ -36,7 +36,7 @@
       "text_sha256": "2654b870a920a8968590446ff891d5c8df2313b2262016a5fc5b683ea80ad36e"
     },
     {
-      "line": 229,
+      "line": 344,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_organization_id()/function": 1
@@ -44,7 +44,7 @@
       "text_sha256": "237023c279d1a6c317418fe4120c0ce297cbd4a828fbd6f53cb12264e90e324c"
     },
     {
-      "line": 233,
+      "line": 348,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_id()/function": 1
@@ -52,7 +52,7 @@
       "text_sha256": "c84df542b82d501a194d558b4e495dd4fa883cedad1b8d517a19b2bee1acaf9a"
     },
     {
-      "line": 237,
+      "line": 352,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 1
@@ -60,7 +60,7 @@
       "text_sha256": "3b942ab494740989eddb71cb99f856fd74b61425e6e68c888ef0cc0bfb3df25f"
     },
     {
-      "line": 241,
+      "line": 356,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_has_project_access(uuid,uuid)/function": 1
@@ -68,7 +68,7 @@
       "text_sha256": "86c13e278b21ba71649a89d5365f2b19da6efe5ee0e2af71e4f3bfb8e38c43b4"
     },
     {
-      "line": 245,
+      "line": 360,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_member(uuid)/function": 1
@@ -76,7 +76,7 @@
       "text_sha256": "4934ce26256dfadf412b2aa455b2794fb4bb2e5b8d75d6dbce0fc61587860296"
     },
     {
-      "line": 249,
+      "line": 364,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_owner(uuid)/function": 1
@@ -84,7 +84,7 @@
       "text_sha256": "78143e6f53284fbe8b7c8faf1f9b332c555a4e8b44ca90067ca3551fee8a7315"
     },
     {
-      "line": 253,
+      "line": 368,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1
@@ -92,7 +92,7 @@
       "text_sha256": "a862fe2d2a0e468ea07d3399708036a094aa97292676a8c09eee737057e48c4c"
     },
     {
-      "line": 540,
+      "line": 655,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -120,15 +120,15 @@
       "text_sha256": "73fadaea7e08bfeeee340f713f8f1e9a7723cb7f52bfd19a58f3122c4d8141be"
     },
     {
-      "line": 757,
+      "line": 890,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 2
       },
-      "text_sha256": "16f56f50bccc4fe2a6e42de642402084f8e82b85977825f197df28003376e788"
+      "text_sha256": "af4597720137470d99634e41b687bf36898b27868bb2b31d8207e0f1e95f6a36"
     },
     {
-      "line": 187,
+      "line": 188,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -146,7 +146,7 @@
       "text_sha256": "b0d2372228ba1a1c5b045d3a0d43c45bc7e98c5a407c8a91b402673906e85fd3"
     },
     {
-      "line": 794,
+      "line": 795,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_organization_id()/function": 4,
@@ -157,7 +157,7 @@
       "text_sha256": "dc5e248f1ae15474a55593e3928f84202aead517ca5066df93a298e10b436e7b"
     },
     {
-      "line": 838,
+      "line": 839,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -165,7 +165,7 @@
       "text_sha256": "1e32e60860b08788bc6f4d1bdbc219cc1f5fc650ef26d8bfe45b7c6e1c831957"
     },
     {
-      "line": 842,
+      "line": 843,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -541,6 +541,231 @@
       "name": "plane_connection_idempotency_owner",
       "table": "linex.plane_connection_idempotency",
       "version": 9
+    },
+    {
+      "definition_sha256": "f298f9fcca81897d75d3de7182d43f9b9cab232a52eba6d4754031c3ea4cad72",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connections_owner",
+      "table": "linex.github_connections",
+      "version": 10
+    },
+    {
+      "definition_sha256": "69f7d1182208722269d4ae134d48b550b3cd59678955cb510646bbaec924618f",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connection_operations_owner",
+      "table": "linex.github_connection_operations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "1a14f9ae8e5d6edf34fd3a74677959eebb3801f6cf0790966b763de3268f82cc",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_repositories_owner",
+      "table": "linex.github_repositories",
+      "version": 10
+    },
+    {
+      "definition_sha256": "fbce010325812d3574c802cc0286477826bd2e7cb11ff22fddb6822f045b052b",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_repository_selections_owner",
+      "table": "linex.github_repository_selections",
+      "version": 10
+    },
+    {
+      "definition_sha256": "115eaf2942e5f823f94f8aa14226b0260fb4f8d7cfe983791844a661c108f285",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connection_observations_owner",
+      "table": "linex.github_connection_observations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "923fc22505c6857800d87a7d507f155a5392dfb215dcd63681e7f0f6dbad01c4",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_permission_observations_owner",
+      "table": "linex.github_permission_observations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "4e76687b42a0c8ef41532599b532071049e3f0d5fef589b5219c122e6f999f6d",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connection_idempotency_owner",
+      "table": "linex.github_connection_idempotency",
+      "version": 10
+    },
+    {
+      "definition_sha256": "a84dde743cb0c5e64a42eb77f78a31fc7a1b0cfedc6faf65ace58458cbed9c72",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_installation_routes_owner_insert",
+      "table": "linex.github_installation_routes",
+      "version": 10
+    },
+    {
+      "definition_sha256": "45a811121449654bc34aa0c41f5fded234c8dc738b50698900b32b60ada71bbb",
+      "helpers": [],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_installation_budgets_connection",
+      "table": "linex.github_installation_budgets",
+      "version": 10
+    },
+    {
+      "definition_sha256": "560f5a7c5300c1860792bc1b6db33a25ae68b958af581d4f04513d54bf156c3b",
+      "helpers": ["linex.context_user_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_app_user_budgets_actor",
+      "table": "linex.github_app_user_budgets",
+      "version": 10
+    },
+    {
+      "definition_sha256": "38ce129b4246557e70467b36b299c4d3404b8847f7e79c719e114228e489aac4",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_installation_routes_verified",
+      "table": "linex.github_installation_routes",
+      "version": 10
+    },
+    {
+      "definition_sha256": "0b4783b97731c70c4462fcc2a434f0521fd2b16a8175d7af5386b7037f6184a9",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_installation_routes_lifecycle",
+      "table": "linex.github_installation_routes",
+      "version": 10
+    },
+    {
+      "definition_sha256": "20f21a766ae53c73a64cacbc5e9fb57a6c96a0c35f30d53887a4d18aea927f77",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "organizations_github_lifecycle_read",
+      "table": "linex.organizations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "520dc3a6efd512dc6bf27a7006e3c094dfb342e6a4b7ca7702d19b0f75443958",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "organizations_github_lifecycle_lock",
+      "table": "linex.organizations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "a2b505d0263b6d0aa1e5bb71b2f2883dc330bbf49312352f72f9d8af82150be0",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connections_system_read",
+      "table": "linex.github_connections",
+      "version": 10
+    },
+    {
+      "definition_sha256": "cda5c1fa75e654b6008d95c41a267facd52b81e666ebab01c20a0b55c4312551",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connections_system_invalidate",
+      "table": "linex.github_connections",
+      "version": 10
+    },
+    {
+      "definition_sha256": "65b9709283b0e474d5cc7c4af85fb3f14131e9aa687ffe7757577eb96dae68d3",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connection_operations_system_read",
+      "table": "linex.github_connection_operations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "ebebee082f9924c617b226dbd6c67bf50e0f20588d28bfc3f9d7942905271331",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connection_operations_system_invalidate",
+      "table": "linex.github_connection_operations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "09e1152ed399ff622f5fd59ccf4f713ea3872904a7a08b91073a8261fa4a1f91",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_repositories_system_read",
+      "table": "linex.github_repositories",
+      "version": 10
+    },
+    {
+      "definition_sha256": "c88c22dce55f96690ad8bffecac52e14d0575fa18ca55fc12734746671055fdc",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_repositories_system_invalidate",
+      "table": "linex.github_repositories",
+      "version": 10
+    },
+    {
+      "definition_sha256": "3584f5ba9301ce88e5bd7fec316c4bcc3545c0d02eaaad041b9448a288a9e93b",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_lifecycle_deliveries_system",
+      "table": "linex.github_lifecycle_deliveries",
+      "version": 10
+    },
+    {
+      "definition_sha256": "28e4d71267819027d030480b5390677b94dc68ab512f7c6d4950f2e849b0b20f",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_lifecycle_repository_removals_system",
+      "table": "linex.github_lifecycle_repository_removals",
+      "version": 10
+    },
+    {
+      "definition_sha256": "536be30fabb8f9196430173472c4784f45f4765971364b37895148f46dabfdc5",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "audit_github_system_insert",
+      "table": "linex.audit_events",
+      "version": 10
     }
   ],
   "routine_definitions": [
@@ -2354,6 +2579,231 @@
       "name": "plane_connection_idempotency_owner",
       "table": "linex.plane_connection_idempotency",
       "version": 9
+    },
+    {
+      "definition_sha256": "f298f9fcca81897d75d3de7182d43f9b9cab232a52eba6d4754031c3ea4cad72",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connections_owner",
+      "table": "linex.github_connections",
+      "version": 10
+    },
+    {
+      "definition_sha256": "69f7d1182208722269d4ae134d48b550b3cd59678955cb510646bbaec924618f",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connection_operations_owner",
+      "table": "linex.github_connection_operations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "1a14f9ae8e5d6edf34fd3a74677959eebb3801f6cf0790966b763de3268f82cc",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_repositories_owner",
+      "table": "linex.github_repositories",
+      "version": 10
+    },
+    {
+      "definition_sha256": "fbce010325812d3574c802cc0286477826bd2e7cb11ff22fddb6822f045b052b",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_repository_selections_owner",
+      "table": "linex.github_repository_selections",
+      "version": 10
+    },
+    {
+      "definition_sha256": "115eaf2942e5f823f94f8aa14226b0260fb4f8d7cfe983791844a661c108f285",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connection_observations_owner",
+      "table": "linex.github_connection_observations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "923fc22505c6857800d87a7d507f155a5392dfb215dcd63681e7f0f6dbad01c4",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_permission_observations_owner",
+      "table": "linex.github_permission_observations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "4e76687b42a0c8ef41532599b532071049e3f0d5fef589b5219c122e6f999f6d",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connection_idempotency_owner",
+      "table": "linex.github_connection_idempotency",
+      "version": 10
+    },
+    {
+      "definition_sha256": "a84dde743cb0c5e64a42eb77f78a31fc7a1b0cfedc6faf65ace58458cbed9c72",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_installation_routes_owner_insert",
+      "table": "linex.github_installation_routes",
+      "version": 10
+    },
+    {
+      "definition_sha256": "45a811121449654bc34aa0c41f5fded234c8dc738b50698900b32b60ada71bbb",
+      "helpers": [],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_installation_budgets_connection",
+      "table": "linex.github_installation_budgets",
+      "version": 10
+    },
+    {
+      "definition_sha256": "560f5a7c5300c1860792bc1b6db33a25ae68b958af581d4f04513d54bf156c3b",
+      "helpers": ["linex.context_user_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_app_user_budgets_actor",
+      "table": "linex.github_app_user_budgets",
+      "version": 10
+    },
+    {
+      "definition_sha256": "38ce129b4246557e70467b36b299c4d3404b8847f7e79c719e114228e489aac4",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_installation_routes_verified",
+      "table": "linex.github_installation_routes",
+      "version": 10
+    },
+    {
+      "definition_sha256": "0b4783b97731c70c4462fcc2a434f0521fd2b16a8175d7af5386b7037f6184a9",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_installation_routes_lifecycle",
+      "table": "linex.github_installation_routes",
+      "version": 10
+    },
+    {
+      "definition_sha256": "20f21a766ae53c73a64cacbc5e9fb57a6c96a0c35f30d53887a4d18aea927f77",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "organizations_github_lifecycle_read",
+      "table": "linex.organizations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "520dc3a6efd512dc6bf27a7006e3c094dfb342e6a4b7ca7702d19b0f75443958",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "organizations_github_lifecycle_lock",
+      "table": "linex.organizations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "a2b505d0263b6d0aa1e5bb71b2f2883dc330bbf49312352f72f9d8af82150be0",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connections_system_read",
+      "table": "linex.github_connections",
+      "version": 10
+    },
+    {
+      "definition_sha256": "cda5c1fa75e654b6008d95c41a267facd52b81e666ebab01c20a0b55c4312551",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connections_system_invalidate",
+      "table": "linex.github_connections",
+      "version": 10
+    },
+    {
+      "definition_sha256": "65b9709283b0e474d5cc7c4af85fb3f14131e9aa687ffe7757577eb96dae68d3",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connection_operations_system_read",
+      "table": "linex.github_connection_operations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "ebebee082f9924c617b226dbd6c67bf50e0f20588d28bfc3f9d7942905271331",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_connection_operations_system_invalidate",
+      "table": "linex.github_connection_operations",
+      "version": 10
+    },
+    {
+      "definition_sha256": "09e1152ed399ff622f5fd59ccf4f713ea3872904a7a08b91073a8261fa4a1f91",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_repositories_system_read",
+      "table": "linex.github_repositories",
+      "version": 10
+    },
+    {
+      "definition_sha256": "c88c22dce55f96690ad8bffecac52e14d0575fa18ca55fc12734746671055fdc",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_repositories_system_invalidate",
+      "table": "linex.github_repositories",
+      "version": 10
+    },
+    {
+      "definition_sha256": "3584f5ba9301ce88e5bd7fec316c4bcc3545c0d02eaaad041b9448a288a9e93b",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_lifecycle_deliveries_system",
+      "table": "linex.github_lifecycle_deliveries",
+      "version": 10
+    },
+    {
+      "definition_sha256": "28e4d71267819027d030480b5390677b94dc68ab512f7c6d4950f2e849b0b20f",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "github_lifecycle_repository_removals_system",
+      "table": "linex.github_lifecycle_repository_removals",
+      "version": 10
+    },
+    {
+      "definition_sha256": "536be30fabb8f9196430173472c4784f45f4765971364b37895148f46dabfdc5",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000010_github_app_connections.sql",
+      "name": "audit_github_system_insert",
+      "table": "linex.audit_events",
+      "version": 10
     }
   ],
   "rust_call_sites": [],

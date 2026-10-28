@@ -428,7 +428,13 @@
     <ApiFeedback {failure} {success} onRefresh={refreshCurrent} />
 
     {#if isOwner}
-      <nav aria-label="Organization integrations">
+      <nav aria-label="Organization integrations" class="flex flex-wrap gap-3">
+        <Button
+          href={resolve('/organizations/[organization_id]/connections/github', {
+            organization_id: organization.id,
+          })}
+          variant="outline">GitHub connections</Button
+        >
         <Button
           href={resolve('/organizations/[organization_id]/connections/plane', {
             organization_id: organization.id,

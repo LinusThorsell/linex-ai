@@ -5,6 +5,8 @@ pub mod browser_security;
 pub mod browser_session;
 pub mod conditional;
 pub mod error;
+pub mod github_connections;
+pub mod github_lifecycle;
 pub mod health;
 pub mod organizations;
 pub mod plane_connections;
@@ -78,6 +80,29 @@ pub fn router_with_auth_and_security(
     auth_state: Option<AuthState>,
     browser_security_policy: browser_security::BrowserSecurityPolicy,
 ) -> Router {
+    router_with_github_lifecycle(
+        database_probe,
+        proxy_policy,
+        auth_state,
+        browser_security_policy,
+        None,
+    )
+}
+
+/// Composes signed App lifecycle ingress independently of human OAuth login.
+/// # Panics
+/// Only if a validated UI origin cannot be represented as an HTTP header.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the visible composition root keeps every route under its exact middleware boundary"
+)]
+pub fn router_with_github_lifecycle(
+    database_probe: Arc<dyn ReadinessProbe>,
+    proxy_policy: ProxyPolicy,
+    auth_state: Option<AuthState>,
+    browser_security_policy: browser_security::BrowserSecurityPolicy,
+    github_lifecycle: Option<github_lifecycle::GitLifecycleState>,
+) -> Router {
     let request_context_state = request_context::OAuthRequestContextState::new(
         proxy_policy,
         auth_state.clone(),
@@ -92,6 +117,21 @@ pub fn router_with_auth_and_security(
         )
         .with_state(health_state);
     let mut api_router = Router::new();
+    if let Some(service) = github_lifecycle {
+        api_router = api_router.merge(
+            Router::new()
+                .route(
+                    "/webhooks/github",
+                    post(github_lifecycle::delivery).fallback(method_not_allowed),
+                )
+                .layer(DefaultBodyLimit::max(1_048_576))
+                .route_layer(middleware::from_fn_with_state(
+                    service.clone(),
+                    github_lifecycle::admission,
+                ))
+                .with_state(service),
+        );
+    }
     if let Some(auth_state) = auth_state {
         let origin = HeaderValue::from_str(&auth_state.ui_origin)
             .expect("validated UI origin is an HTTP header value");
@@ -124,6 +164,10 @@ pub fn router_with_auth_and_security(
             ])
             .max_age(std::time::Duration::from_secs(600));
         let public_auth_router = Router::new()
+            .route(
+                "/connections/github/callback",
+                get(github_connections::authorization::callback).fallback(method_not_allowed),
+            )
             .route(
                 "/auth/github/authorizations",
                 post(auth::create_authorization).fallback(method_not_allowed),
@@ -254,6 +298,7 @@ pub fn router_with_auth_and_security(
             .merge(organization_router)
             .merge(project_role_router)
             .merge(plane_router())
+            .merge(github_router())
             .route_layer(middleware::from_fn_with_state(
                 auth_state.clone(),
                 browser_session::middleware,
@@ -322,6 +367,54 @@ fn plane_router() -> Router<AuthState> {
                 )
                 .layer(Extension(mode))
                 .layer(DefaultBodyLimit::max(8192)),
+        );
+    }
+    routes
+}
+
+fn github_router() -> Router<AuthState> {
+    use github_connections as g;
+    let mut routes = Router::new();
+    for (prefix, mode) in [
+        (
+            "/organizations/{organization_id}/connections/github",
+            plane_connections::AccessPath::Owner,
+        ),
+        (
+            "/admin/organizations/{organization_id}/connections/github",
+            plane_connections::AccessPath::Administrator,
+        ),
+    ] {
+        routes = routes.merge(
+            Router::new()
+                .route(
+                    prefix,
+                    get(g::list)
+                        .post(g::authorization::connect)
+                        .fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{connection_id}}"),
+                    get(g::read).delete(g::remove).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{connection_id}}/repositories"),
+                    get(g::repositories).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{connection_id}}/authorizations"),
+                    post(g::authorization::refresh).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{connection_id}}/checks"),
+                    post(g::request_check).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{connection_id}}/operations/{{operation_id}}"),
+                    get(g::operation).fallback(method_not_allowed),
+                )
+                .layer(Extension(mode))
+                .layer(DefaultBodyLimit::max(4096)),
         );
     }
     routes

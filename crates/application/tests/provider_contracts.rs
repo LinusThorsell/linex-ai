@@ -69,12 +69,55 @@ impl contracts::FixtureFactory for AlternateFactory {
         data.ticket_observed_version = None;
         data.git_requested_version = Some(contracts::version("synthetic-git-requested-v1"));
         data.git_observed_version = Some(contracts::version("synthetic-git-observed-v2"));
+        data.git_read_request_id = Some(contracts::external("alternate-git-read-request"));
+        data.git_default_ref =
+            linex_application::ports::providers::RefName::new("trunk/alternate").unwrap();
         data.expected_head =
             linex_application::ports::providers::CommitId::new("f".repeat(64)).unwrap();
         FakeFactory::with_data(data)
     }
 }
 struct NonIdempotentFactory;
+
+#[test]
+fn shared_git_read_contract_rejects_changed_scope_reference_and_version() {
+    use contracts::FixtureFactory as _;
+    use linex_application::ports::providers::{GitProvider, Operation, RefName};
+    suites::block_on(async {
+        for fault in 0..3 {
+            let fixture = AlternateFactory.fresh();
+            let resource = fixture.data.resource(0, "a");
+            let expected = contracts::git_read::ReadExpectation {
+                resource: resource.clone(),
+                default_ref: Some(fixture.data.git_default_ref.clone()),
+                operation: Operation::GitRead,
+                request_id: fixture.data.git_read_request_id.clone(),
+                requested_version: fixture.data.git_requested_version.clone(),
+                observed_version: fixture.data.git_observed_version.clone(),
+            };
+            let read = async {
+                let mut result = fixture
+                    .port
+                    .read_repository(fixture.data.context(0), &resource)
+                    .await?;
+                match fault {
+                    0 => result.value.resource = fixture.data.resource(2, "a"),
+                    1 => result.value.default_ref = RefName::new("tampered").unwrap(),
+                    _ => result.metadata.requested_version = None,
+                }
+                Ok(result)
+            };
+            assert!(
+                contracts::git_read::repository_read(read, &expected, |r| (
+                    &r.resource,
+                    Some(&r.default_ref)
+                ))
+                .await
+                .is_err()
+            );
+        }
+    });
+}
 impl contracts::FixtureFactory for NonIdempotentFactory {
     type Port = contracts::fake::BehavioralProvider;
     type Control = contracts::fake::Control;

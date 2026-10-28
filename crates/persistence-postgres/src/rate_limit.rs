@@ -14,6 +14,7 @@ impl PreAuthRateLimiter for PostgresPersistence {
             let limit = match kind {
                 "start" => 10_i32,
                 "callback" => 30_i32,
+                "github_webhook" => 600_i32,
                 _ => return Err(AuthFailure::Internal),
             };
             let mut transaction = begin_identity(&self.pool, IdentityOperation::RateLimit)

@@ -116,6 +116,8 @@ pub enum Operation {
     GitComment,
     GitCommentRead,
     GitCollaboration,
+    GitInstallationAuthorization,
+    GitInstallationRead,
     ComputeAvailability,
     ComputeCreate,
     ComputeObserve,

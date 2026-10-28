@@ -9,6 +9,8 @@ mod connection_catalog;
 mod connections;
 mod context;
 mod error;
+mod github_catalog;
+mod github_connections;
 mod identity;
 mod migrations;
 mod oauth;

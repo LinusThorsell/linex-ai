@@ -1,9 +1,13 @@
 //! GitHub provider adapters.
 //!
-//! Human OAuth identity is deliberately isolated from the future GitHub App
-//! credential path. This crate contains no repository integration in M2.1.
+//! Human OAuth identity and GitHub App authorization use independent clients
+//! and credentials. Neither exports a provider token.
 
+mod app;
 mod dto;
 mod oauth;
 
+pub use app::{
+    GITHUB_APP_API_VERSION, GitHubAppAdapter, GitHubAppFactory, GitHubAppWebhookVerifier,
+};
 pub use oauth::{GitHubOAuthAdapter, GitHubOAuthEndpoints};

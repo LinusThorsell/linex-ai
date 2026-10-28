@@ -942,12 +942,145 @@ case while other Compose checks ran, then passed without changing that case.
 No required check was skipped and no M3.2 acceptance gap remains. Live-provider
 qualification was not run; it remains explicit and optional.
 
-M3.3–M3.6 and the remainder of Milestone 3 remain incomplete. Project
+M3.4–M3.6 and the remainder of Milestone 3 remain incomplete. Project
 mapping/lifecycle, settings, setup/labels/webhooks, identity commands, general
 orchestration and administrative encryption rotation retain their assigned
 packages. The project-authorized health port has no organization-level Operator
 permission or fabricated project mapping. Live-provider qualification remains
 explicit and optional.
+
+### M3.3 implementation record — complete
+
+[ADR-0018](adr/0018-github-app-installation-connections.md) records separate App
+consent, actor-administered selected repositories, one-repository operation tokens
+and verified lifecycle invalidation. [The App guide](development/github-app.md)
+links the reviewed official protocol and exact public manifest. App credentials
+are independent of identity-only human OAuth. REST requests pin `2026-03-10`.
+
+Owners can connect, refresh, inspect and logically remove installations and
+browse revision-bound repository pages. Platform administration uses separate
+organization-scoped routes and a reason on every protected request. Consent uses
+PKCE S256, random state and an encrypted single-use browser proof bound to the
+actor, organization, connection, operation and normalized audit reason. The
+callback claims before provider I/O, redirects to a fixed clean UI origin and
+never forwards provider code/state or changes the human session.
+
+Discovery verifies the current numeric GitHub actor, configured App, selected
+installation and actor repository administration authority. Complete successful
+snapshots append selection/permission history and invalidate missing mappings;
+partial or failed discovery cannot publish an empty selection. Metadata health
+mints exactly one repository token with Metadata read only, validates returned
+scope/permissions/lifetime, and reports actionable missing grants, archived,
+disabled, denied, removed, throttled and unsupported-response states. Repository
+initialization is a separate optional observation: a configured default-branch
+name cannot prove a commit exists. Metadata-only checks leave initialization
+unknown and health `unchecked`; only explicit observations establish `ready` or
+`empty`. Token and secret echoes in normalized values or diagnostic headers cannot cross
+the provider boundary, including unused refresh-token echoes.
+
+Forward migration **10** adds forced-RLS mappings, encrypted protocol operations,
+immutable observations, fenced health execution, exact idempotency, separate
+App-user/verified-installation budgets, verified locators and lifecycle audits.
+Forward migration **11** adds the webhook ingress bucket kind to the existing
+public rate-limit constraint. The current schema version is **11**; deploy both
+forward migrations with `manager migrate` before starting the new Manager.
+Migrations **1–9 are unchanged** and independently frozen, including executable
+bindings. Startup pins the exact new schema, grants, policies, constraints and
+indexes. No new routine, business trigger or ADR-0016 helper change is present;
+production Rust contains no user-defined routine call.
+
+Signed lifecycle ingress is independent of human OAuth. Before reading the body,
+shared PostgreSQL admission limits each trusted client IP to 600 requests per
+fixed ten-minute window, including unsigned requests and signed replays. It
+returns `429` with `Retry-After` on exhaustion and fails closed with `503` when
+admission persistence is unavailable. It verifies raw HMAC, JSON content type,
+identifiers and exact installation routing before bounded
+explicit tenant invalidation. Removal/suspension fences delayed results even in
+a suspended organization. Exact removed repositories are invalidated while other
+selected repositories remain usable. Duplicate deliveries are idempotent and
+changed hashes fail closed. Positive/reordered events cannot restore readiness.
+Registered collaboration events are authenticated and acknowledged without
+starting M8 ingestion or effects.
+
+The shared Svelte view supports Owner and audited Admin access, safe GitHub
+consent navigation, metadata/configuration states, cursor-aware reloads,
+repository permission checks, confirmation before removal and clean completion.
+Every scoped asynchronous step captures organization and route generation and
+rechecks them after each await. Duplicate labels include stable IDs, including
+repository IDs above JavaScript's safe-integer range. All eight changed Svelte
+components pass the required autofixer; browser coverage retains keyboard and
+accessibility checks.
+
+| Acceptance / review case                                                                                                                                                                | Concrete evidence                                                                                                                                                                        | Verification target                       |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Config separation, exact manifest/URLs, App/actor/install spoofing, bounded complete discovery, token subsets/lifetime, additive fields, denial/rate/removal and credential echoes      | Sixteen actual App TLS/HMAC contracts under `app::tests`, plus existing OAuth contracts; fixed production origins, independent RS256 verification and no production fake selector        | `make test-unit`                          |
+| Applicable shared Git reads preserve independent scope/ref/request/API-version observations                                                                                             | `git_read::repository_read` invoked by M3.1 and the real App inspection future; alternate IDs/branch/versions and `shared_git_read_contract_rejects_changed_scope_reference_and_version` | `make test-unit`                          |
+| Real runtime-role isolation, fresh authority, pending-proof consumption/expiry, replica races, guessed-installation budget denial, removal/dedupe/suspended-org audits                  | `postgres_m3_3_contract`, with the five earlier PostgreSQL entry points and every exact upgrade prefix through 9                                                                         | `make test-integration`                   |
+| Owner revoked while a provider response is delayed; stale result cannot make a repository ready                                                                                         | `revoked_owner_during_provider_response` changes membership through the real tenancy port, then observes fenced cancellation through another Owner                                       | `make test-integration`                   |
+| Bounded indexed reads and typed installation keys                                                                                                                                       | Real 1,000-repository snapshot/keyset plan; production routing-query plan requires both App and installation index conditions; canonical-ID negatives                                    | `make test-integration`, `make test-unit` |
+| Real browser/session/RBAC/encryption/API/SQL path, exact IDs, cookie/audit-reason tampering, idempotency/CSRF/input failures, health and removal                                        | `git_connection_vertical_contract`; disposable-owner scan of every row in plaintext/bytea form for the authorization-code canary                                                         | `make test-integration`                   |
+| Signed ingress has its own authentication; API errors and generated schemas match actual routes                                                                                         | `github_lifecycle_http`, `github_contract_separates_signed_ingress_and_browser_authority_and_keeps_numeric_ids_exact`, deterministic generated client                                    | `make test-unit`, `make generate-check`   |
+| Delayed reads/mutations/CSRF/polls/completion cannot update or navigate a switched tenant/route; revocation clears loaded data; unavailable metadata differs from empty/config-disabled | Twenty-two GitHub browser cases, keyboard/a11y and exact discriminator checks in `github-connections.spec.ts`; full isolated browser suite                                               | `make test-e2e`                           |
+
+Self-review corrections have the following implementation, regression and
+verification evidence:
+
+| Finding                                                                                              | Implementation                                                                                                                     | Regression / target                                                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Draft manifest URLs did not match implemented routes                                                 | `docs/development/github-app-manifest.json` uses the real webhook, callback and organization chooser                               | `exact_app_manifest_matches_reviewed_permissions_and_events`; `make test-unit`                                                                                                                     |
+| Shared fake reads lost API-version observations                                                      | `tests/contract/providers/fake.rs` preserves configured read metadata; the shared read suite uses independent oracles              | `shared_git_read_contract_rejects_changed_scope_reference_and_version` and alternate-factory conformance; `make test-unit`                                                                         |
+| Diagnostic headers or unused refresh-token echoes could leave the adapter                            | `crates/provider-github/src/app/mod.rs` sanitizes known credentials across successful and failed requests and rejects echoed names | `credential_echoes_in_success_and_error_diagnostic_headers_never_cross_the_port`, `unused_refresh_tokens_cannot_escape_through_later_metadata_or_repository_names`; `make test-unit`               |
+| A text cast prevented an installation-key index condition                                            | `crates/persistence-postgres/src/github_connections/lifecycle.rs` binds sealed canonical bigint identities                         | `LifecyclePlan` explains the exact production query and requires both index conditions; `postgres_m3_3_contract`; `make test-integration`                                                          |
+| Signed webhook documentation incorrectly inherited browser CSRF                                      | `crates/manager/src/openapi.rs` applies CSRF only to authenticated browser mutations                                               | `github_contract_separates_signed_ingress_and_browser_authority_and_keeps_numeric_ids_exact`; `make test-unit generate-check`                                                                      |
+| Revoked or unavailable UI metadata could leave stale data or misleading empty/configuration feedback | `GitHubConnections.svelte` clears forbidden scope and distinguishes unavailable, empty and unconfigured states                     | `Current-scope revocation clears previously loaded data and management controls`, `A failed metadata read does not claim an empty installation list or missing App configuration`; `make test-e2e` |
+
+M3.3 is complete as of 2026-10-26. Root-Nix-shell runs passed `make fmt`,
+`make lint`, `make test-unit`, `make test-integration`, `make compose-smoke`,
+`make compose-smoke-failure`, `make generate`, `make generate-check`,
+`make test-e2e`, `make check-versions`, `make check-license`, `make check-targets`
+and `make check-secrets`; `git diff --check` passed. All eight changed Svelte
+components passed the required autofixer without issues or suggestions. Unit
+checks include sixteen App TLS/HMAC contracts, the existing OAuth contracts,
+shared provider conformance and 136 repository-policy tests. Integration ran all
+six PostgreSQL contracts, both real Manager connection verticals, clean and every
+supported prefix upgrade through 9, exact catalog/RLS/helper/freeze checks,
+delayed authority/removal fencing, indexed plans and all-row credential-canary
+scans. The full isolated browser suite includes twenty-two GitHub cases.
+No required check was skipped and no M3.3 acceptance gap remains. Live-provider
+tests remain optional and were not run. No M3.4–M3.6, project setup or M8
+collaboration workflow is included.
+
+#### Review qualification update — 2026-10-28
+
+Both external review findings are resolved. Webhook admission is implemented in
+`github_lifecycle::admission` with independent App-only state; HTTP regressions
+cover unsigned bodies, signed replays, shared admission across routers,
+untrusted forwarding headers and unavailable persistence. The
+`postgres_m2_2_contract` exercises the same budget across two runtime pools and
+checks separate client/OAuth budgets. Migration 11 changes no grants, RLS policy,
+routine, helper, trigger or frozen migration.
+
+Repository inspection now carries a separate optional initialization observation.
+The real TLS fixture returns an empty repository with `default_branch: "main"`
+and zero size; the adapter leaves initialization unknown. Application policy and
+check-outcome regressions independently cover unknown, empty and initialized
+repositories. No additional provider permission or endpoint is introduced. The
+[traceability correction map](requirements-traceability.md#m33-review-corrections)
+links both findings to implementation, regression and verification targets.
+
+Root-Nix-shell reruns passed focused application, webhook HTTP and provider tests,
+`make fmt`, `make lint`, `make test-unit`, `make test-integration`,
+`make compose-smoke`, `make generate` and `make generate-check`;
+`git diff --check` passed. Unit coverage includes 17 App unit/protocol tests and
+136 repository-policy tests. Integration includes clean installation, upgrades
+from every prefix through version 10, exact catalog/RLS checks and both real
+Manager connection verticals. The synthetic newer-schema negative fixture now
+uses version 12. Compose verified schema 11, startup/readiness and persistence.
+These review fixes change no Svelte component; the earlier browser/autofixer
+qualification above remains the UI evidence. Commit-preparation checks also
+passed `make check-versions`, `make check-license`, `make check-targets` and
+`make check-secrets`, including Git-history and working-tree scans. Optional
+live-provider tests were not run.
 
 ## Milestone 4 — Tasks and durable orchestration
 

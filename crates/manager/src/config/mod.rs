@@ -58,6 +58,9 @@ pub const SETTING_NAMES: &[&str] = &[
     "LINEX_GITHUB_OAUTH_TOKEN_URL",
     "LINEX_GITHUB_OAUTH_API_URL",
     "LINEX_GITHUB_APP_ID",
+    "LINEX_GITHUB_APP_CLIENT_ID",
+    "LINEX_GITHUB_APP_CLIENT_SECRET",
+    "LINEX_GITHUB_APP_CLIENT_SECRET_FILE",
     "LINEX_GITHUB_APP_PRIVATE_KEY_FILE",
     "LINEX_GITHUB_APP_WEBHOOK_SECRET",
     "LINEX_GITHUB_APP_WEBHOOK_SECRET_FILE",
@@ -267,10 +270,12 @@ pub struct GitHubOAuthConfig {
     pub api_url: Option<Url>,
 }
 
-/// Future GitHub App settings. M2.1 does not consume this family.
+/// GitHub App credentials are independent of human OAuth identity credentials.
 #[derive(Debug)]
 pub struct GitHubAppConfig {
     pub app_id: u64,
+    pub client_id: String,
+    pub client_secret: SecretText,
     pub app_private_key: SecretBytes,
     pub app_webhook_secret: SecretText,
     pub api_version: String,
@@ -991,6 +996,9 @@ fn load_github(
     ];
     let app_family = [
         "LINEX_GITHUB_APP_ID",
+        "LINEX_GITHUB_APP_CLIENT_ID",
+        "LINEX_GITHUB_APP_CLIENT_SECRET",
+        "LINEX_GITHUB_APP_CLIENT_SECRET_FILE",
         "LINEX_GITHUB_APP_PRIVATE_KEY_FILE",
         "LINEX_GITHUB_APP_WEBHOOK_SECRET",
         "LINEX_GITHUB_APP_WEBHOOK_SECRET_FILE",
@@ -1013,7 +1021,7 @@ fn load_github(
             ConfigErrorKind::InvalidValue,
         ));
     }
-    if oauth_present && api_version != "2026-03-10" {
+    if api_version != linex_provider_github::GITHUB_APP_API_VERSION {
         return Err(ConfigError::new(
             "LINEX_GITHUB_API_VERSION",
             ConfigErrorKind::InvalidValue,
@@ -1140,8 +1148,24 @@ fn load_github_app(
         required(values, "LINEX_GITHUB_APP_ID")?,
         "LINEX_GITHUB_APP_ID",
         1_u64,
-        u64::MAX,
+        i64::MAX.cast_unsigned(),
     )?;
+    let client_id = bounded_identifier(
+        required(values, "LINEX_GITHUB_APP_CLIENT_ID")?,
+        "LINEX_GITHUB_APP_CLIENT_ID",
+    )?;
+    let client_secret = secret_text_pair(
+        values,
+        "LINEX_GITHUB_APP_CLIENT_SECRET",
+        "LINEX_GITHUB_APP_CLIENT_SECRET_FILE",
+        reader,
+    )?
+    .ok_or_else(|| {
+        ConfigError::new(
+            "LINEX_GITHUB_APP_CLIENT_SECRET",
+            ConfigErrorKind::IncompleteFamily,
+        )
+    })?;
     let app_private_key = secret_bytes_file(values, "LINEX_GITHUB_APP_PRIVATE_KEY_FILE", reader)?
         .ok_or_else(|| {
         ConfigError::new(
@@ -1163,6 +1187,8 @@ fn load_github_app(
     })?;
     Ok(GitHubAppConfig {
         app_id,
+        client_id,
+        client_secret,
         app_private_key,
         app_webhook_secret,
         api_version,

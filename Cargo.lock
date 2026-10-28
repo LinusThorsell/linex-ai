@@ -1031,12 +1031,15 @@ name = "linex-provider-github"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "linex-application",
  "linex-domain",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-rustls",
  "url",
  "zeroize",
 ]

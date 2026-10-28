@@ -27,12 +27,14 @@ impl std::error::Error for EncryptionFailure {}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CredentialType {
     TicketApiKey,
+    GitAppAuthorizationMaterial,
 }
 impl CredentialType {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::TicketApiKey => "ticket_api_key",
+            Self::GitAppAuthorizationMaterial => "git_app_authorization_material",
         }
     }
 }

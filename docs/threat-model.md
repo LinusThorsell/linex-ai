@@ -75,6 +75,33 @@ The SvelteKit server is trusted to render and proxy only what the Manager author
 - Treat events as duplicate, delayed, missing, and out of order. Transactional dedupe plus reconciliation establishes truth.
 - A comment string is not authorization; resolve provider actors to current Linex/GitHub authority.
 
+M3.3 App ownership uses separate consent, numeric actor/install verification and
+actor-administered selected repositories. An installation ID from a setup URL
+never grants authority. The host-only browser proof binds its organization,
+connection, operation and administrative reason; the callback consumes it before
+provider I/O and forwards no code/state to the UI. Health tokens select one
+repository and Metadata read only. Actual TLS contracts reject token/value/header
+echoes, excess scope/lifetime and late revoked responses; transient refresh tokens
+are never used or exported. Configured default-branch names are untrusted
+metadata, not initialization evidence: metadata-only inspection leaves
+initialization unknown and cannot mark a repository ready.
+
+App-only webhook ingress uses shared PostgreSQL admission keyed by the trusted
+client IP before body reads, hashing, signature verification or replay routing.
+Unsigned requests consume the same bounded budget; untrusted forwarding headers
+cannot choose its key. Exhaustion returns `429` with `Retry-After`, and unavailable
+admission persistence fails closed. Forward migration 11 adds only the webhook
+bucket kind to the existing constrained ingress table.
+
+Verified lifecycle delivery resolves only minimal installation locators, then
+uses a sealed explicit tenant scope. It can invalidate a suspended organization's
+connection but cannot associate an installation, mutate the organization or
+restore readiness. Shared installation budgets require a verified active
+connection; pending guessed IDs can touch only their initiating App-user budget.
+The normal PostgreSQL suite covers role revocation during delayed provider work,
+duplicate/hash-conflicting delivery, removal fencing and system audits. Browser
+switch tests check every scoped await and clear loaded data after authority loss.
+
 ### Tenant/database/object boundary
 
 - Carry organization ID on each tenant request/job and on sensitive/high-volume rows; the PostgreSQL adapter begins a transaction and installs the complete typed context with transaction-local settings before tenant SQL.

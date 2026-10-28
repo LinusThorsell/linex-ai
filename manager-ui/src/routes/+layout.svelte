@@ -41,6 +41,30 @@
       ];
     }
 
+    if (pathname === '/connections/github/complete')
+      return [
+        { label: 'Your organizations', href: resolve('/organizations') },
+        { label: 'GitHub installation verification' },
+      ];
+    const gitConnections = pathname.match(
+      /^\/(admin\/)?organizations\/([^/]+)\/connections\/github$/,
+    );
+    if (gitConnections)
+      return [
+        { label: 'Your organizations', href: resolve('/organizations') },
+        ...(gitConnections[1]
+          ? [{ label: 'Platform administration', href: resolve('/admin/organizations') }]
+          : []),
+        {
+          label: breadcrumbLabels.get(pathname) ?? 'Organization',
+          href: gitConnections[1]
+            ? resolve('/admin/organizations/[organization_id]', {
+                organization_id: gitConnections[2],
+              })
+            : resolve('/organizations/[organization_id]', { organization_id: gitConnections[2] }),
+        },
+        { label: 'GitHub connections' },
+      ];
     const planeConnections = pathname.match(/^\/organizations\/([^/]+)\/connections\/plane$/);
     if (planeConnections) {
       return [
@@ -68,7 +92,8 @@
 
   const breadcrumbs = $derived(breadcrumbsFor(page.url.pathname));
   const authenticatedWorkspace = $derived(
-    page.url.pathname === '/organizations' ||
+    page.url.pathname === '/connections/github/complete' ||
+      page.url.pathname === '/organizations' ||
       page.url.pathname.startsWith('/organizations/') ||
       page.url.pathname === '/admin/organizations' ||
       page.url.pathname.startsWith('/admin/organizations/'),

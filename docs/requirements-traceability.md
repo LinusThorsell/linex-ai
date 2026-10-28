@@ -246,6 +246,32 @@ configured versions, covered by distinct requested/observed versions in
 the [provider guide](development/provider-contracts.md) records the focused command.
 These corrections change no SQL and require no migration.
 
+## M3.3 qualification evidence — complete
+
+[ADR-0018](adr/0018-github-app-installation-connections.md), [the App guide](development/github-app.md)
+and the [implementation record](implementation-plan.md#m33-implementation-record--complete)
+map the complete package to these authoritative checks. Migrations 10 and 11 are the
+SQL additions; frozen migrations 1–9 and the fixed ADR-0016 helper boundary remain
+unchanged.
+
+| Requirement                      | Implementation                                                                                                                                                                   | Regression evidence / target                                                                                                                                                                                        |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GH-01 / AUTH-01                  | Independent App credentials, pinned REST version, exact public manifest, selected installation and numeric actor proof, organization-owned connection API/UI                     | App configuration and sixteen actual TLS/HMAC contracts; `git_connection_vertical_contract`; `make test-unit test-integration`                                                                                      |
+| GH-02 / SEC-01                   | Exactly one repository and Metadata-read token for health; bounded lifetime, zeroizing adapter-only tokens, no token/code persistence or agent export                            | Token subset/lifetime, raw/escaped value and diagnostic-header/refresh-token echo regressions; all-row plaintext/bytea code-canary scan; `make test-unit test-integration check-secrets`                            |
+| AUTH-02–05 / DATA-01–05 / AUD-01 | Forced RLS, separate scoped Admin reasons, sealed verified routing, explicit tenant lifecycle invalidation, immutable selection/permission history, fences and exact idempotency | `postgres_m3_3_contract`, delayed role revocation, replica races, guessed-installation budget denial, expiry/dedupe/suspended-org/system-audit cases; clean and prefix-through-10 upgrades; `make test-integration` |
+| GH-01 / GH-03 lifecycle subset   | Fixed-origin complete discovery, indexed selected-repository pages, primary/secondary budgets, raw HMAC, immediate removal/suspension invalidation and no positive restoration   | 1,000-repo and production routing query plans; actual SDK pagination/additive/denial/rate contracts; real HMAC HTTP tests; `make test-unit test-integration`                                                        |
+| API / UI / TEST-01               | Stable `ApiError`, exact string external IDs, deterministic SDK, Owner/Admin management, clean completion, scoped async guards, accessible labels and confirmations              | OpenAPI/extractor/CSRF/idempotency and real HTTP/session/SQL contracts; twenty-two GitHub browser regressions plus full isolated suite and all eight Svelte autofixers; `make generate-check test-e2e`              |
+| ARCH-07 / ARCH-09 / OPS-02       | Rust-owned policy, explicit ports/adapters, PostgreSQL leases/observations, no application-callable routines/business triggers, exact schema/grant/RLS readiness                 | Unchanged fixed helper allowlist and zero production routine callers; migration freeze/catalog/isolation checks; `make lint test-integration compose-smoke compose-smoke-failure`                                   |
+
+The reusable Git read contract is invoked by both the earlier full Git suite and
+the real App inspection future, with independent fixture branch/ID/request/API
+version oracles. The remainder of Git collaboration conformance stays M8; no
+synthetic paginator or future effect implementation was added for this package.
+The implementation record contains the passing root-Nix-shell gate inventory and
+the implementation/regression/verification mapping for every self-review finding.
+M3.3 is complete with no unresolved acceptance gap. Live-provider tests were not
+run; they are explicitly optional and no live-provider qualification is claimed.
+
 ## Milestone coverage summary
 
 | Milestone                       | Primary requirement groups                                          |
@@ -261,3 +287,13 @@ These corrections change no SQL and require no migration.
 | 8 — GitHub collaboration        | GH-03 through GH-09, PLANE-05/06                                    |
 | 9 — Operational UI/admin        | UI, AUD, OPS, ART-03                                                |
 | 10 — Hardening/release          | SEC-01, TEST-01, CI-01, SCALE-01, DONE-01                           |
+
+### M3.3 review corrections
+
+| Finding / requirement                                                 | Implementation                                                                                                                                                                              | Regression evidence / target                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Webhook ingress rate admission / API, SEC-01 (§§18, 24)               | `github_lifecycle::admission` runs before body extraction with trusted client IP, independent App ingress state, PostgreSQL shared buckets; forward migration 11 adds only the webhook kind | `app_only_ingress_limits_unsigned_bodies_and_signed_replays_across_routers`, persistence-unavailable rejection, and two-runtime-pool budget/isolation in `postgres_m2_2_contract`; `make test-unit test-integration compose-smoke generate-check` |
+| Empty repository with configured default branch / GH-01 (§§8.2, 10.1) | Separate optional initialization in `RepositoryInspection`; metadata-only GitHub reads leave it unknown; readiness/check outcome keep health unchecked                                      | Actual TLS fixture with `default_branch: "main"` and zero size; `configured_default_branch_does_not_establish_repository_initialization` checks unknown/empty/ready; `make test-unit`                                                             |
+
+Migration 11 changes only an existing bucket-kind constraint. No grant, RLS
+policy, routine, helper, trigger, provider permission or frozen migration changes.

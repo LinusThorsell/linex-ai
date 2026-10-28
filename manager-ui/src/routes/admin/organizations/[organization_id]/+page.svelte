@@ -469,6 +469,14 @@
       </form>
     </Card.Root>
   {:else}
+    <nav aria-label="Organization integrations">
+      <Button
+        href={resolve('/admin/organizations/[organization_id]/connections/github', {
+          organization_id: organization.id,
+        })}
+        variant="outline">GitHub connections</Button
+      >
+    </nav>
     <header class="grid gap-2">
       <div class="flex flex-wrap items-center gap-2">
         <Badge variant="secondary">Platform organization</Badge>
