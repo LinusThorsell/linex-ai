@@ -1082,6 +1082,75 @@ passed `make check-versions`, `make check-license`, `make check-targets` and
 `make check-secrets`, including Git-history and working-tree scans. Optional
 live-provider tests were not run.
 
+### M3.4 implementation record — complete
+
+M3.4 extends the existing project identity root in place under
+[ADR-0019](adr/0019-project-mappings-and-logical-lifecycle.md). Forward migration
+**12** is the only SQL addition; migrations **1–11 are unchanged and frozen**.
+Manager compatibility now requires schema 12. No business routine, trigger or
+additional RLS helper was introduced. The exact catalog has 36 forced-RLS product
+tables and 72 policies; the eleven ADR-0016 helper identities remain unchanged.
+
+Rust owns the lifecycle, fresh permission checks, revision comparison, normalized
+names, current provider-selection policy and readiness blockers. Composite keys
+bind both selected resources to the organization/connection and Plane discovery/
+workspace. A deferred lifecycle binding and partial unique index enforce one
+enabled project per Plane tuple. Multiple projects may share a GitHub repository;
+repository-only routing is always rejected, and later consumers must resolve a
+persisted project/task/branch/PR identity. Bounded production keyset queries have
+unforced representative-scale plan assertions.
+
+Owner/Operator configuration and Owner/Admin creation/deletion/recovery have
+separate authority contracts. Administrative requests require an explicit
+organization and an audited reason. Public handlers provide stable errors,
+non-enumerating mismatched IDs, exact decimal GitHub IDs, ETags and conditional
+mutations. Creation idempotency includes normalized input and audit meaning;
+expired exact-key replacement is independent of backlog cleanup. Viewer DTOs
+expose only operational metadata. Generated OpenAPI and TypeScript client are
+current and deterministic.
+
+Typed-name logical deletion atomically appends audit and immutable lifecycle
+records, advances grant generation and immediately fences ordinary project/role
+reads. PostgreSQL-observed time governs the exact seven-day recovery window;
+restore returns disabled and preserves revocation/cancellation. Dormant role
+assignments remain subject to membership revocation. Scoped administrators may
+recover a suspended organization's project but cannot enable work there. Shared
+organization connections are preserved.
+
+The Svelte UI supplies safe resource selection, exact stable discriminators,
+keyset reload after creation, enable blockers, disable confirmation, typed deletion
+and known-ID recovery. Every asynchronous operation checks captured organization
+and route generation, including after CSRF acquisition and before navigation.
+Twelve project browser cases cover keyboard/axe, mobile layout, permissions,
+conditional writes, pagination and delayed reads/mutations/route changes. All nine
+changed Svelte components passed the official autofixer without diagnostics.
+
+Settings/scripts (M3.5), Plane setup (M3.6), Codex health, machine selection and
+secret validation remain explicit enable blockers. M4 must replace the explicit
+pre-task work interlock with an authoritative locked nonterminal query and consume
+the persisted cancellation barriers. M5 must bind grants to project generation.
+These seams have policy tests; this package adds no task, worker, job, outbox,
+provider side effect, secret-value access or physical purge. Purge remains M9.6a.
+
+Root-Nix-shell verification passed `make fmt`, `make fmt-check`, `make lint`,
+`make test-unit` (including 137 repository-policy tests), `make test-integration`,
+`make test-e2e` (54 browser cases, including twelve project cases), `make build-ui`,
+`make compose-smoke`, `make compose-smoke-failure`, `make generate`,
+`make generate-check`, `make check-versions`, `make check-license`,
+`make check-targets` and `make check-secrets`. `git diff --check` passed for tracked
+and newly added files. PostgreSQL qualification includes clean install, every
+upgrade prefix through schema 11, seven aggregate runtime-role contracts, both
+real Manager provider verticals and the project HTTP extension. Catalog, grants,
+RLS, constraints, migration freeze and unchanged helper/routine boundaries passed.
+Compose verified schema 12, startup/readiness, persistence, bounded failure
+diagnostics and exact cleanup. All 54 browser cases passed with retries disabled;
+an earlier run encountered an intermittent SSR 500 in an existing GitHub test,
+and the unchanged-source rerun retained UI-server diagnostics without errors.
+Optional live-provider tests were not run. M3.5–M3.6 and the remainder of
+Milestone 3 remain incomplete. The
+[correction/evidence map](requirements-traceability.md#m34-review-corrections)
+tracks implementation, regression and verification for each review finding.
+
 ## Milestone 4 — Tasks and durable orchestration
 
 | Package                                                       | Relevant spec                                       | Dependencies     | Concrete deliverables                                                                                                                                                                                                                                                                                                                                                                                                                       | Required tests                                                                                                                                                                                                                                                                                                                                  | Completion criteria                                                                                                                                                                                                                                                                                                                      | Security implications                                                                                                                                                                                         |

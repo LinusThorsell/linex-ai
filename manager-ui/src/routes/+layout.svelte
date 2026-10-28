@@ -46,6 +46,39 @@
         { label: 'Your organizations', href: resolve('/organizations') },
         { label: 'GitHub installation verification' },
       ];
+    const projectRoute = pathname.match(
+      /^\/(admin\/)?organizations\/([^/]+)\/projects(?:\/([^/]+))?$/,
+    );
+    if (projectRoute)
+      return [
+        { label: 'Your organizations', href: resolve('/organizations') },
+        ...(projectRoute[1]
+          ? [{ label: 'Platform administration', href: resolve('/admin/organizations') }]
+          : []),
+        {
+          label: breadcrumbLabels.get(pathname) ?? 'Organization',
+          href: projectRoute[1]
+            ? resolve('/admin/organizations/[organization_id]', {
+                organization_id: projectRoute[2],
+              })
+            : resolve('/organizations/[organization_id]', { organization_id: projectRoute[2] }),
+        },
+        {
+          label: 'Projects',
+          ...(projectRoute[3]
+            ? {
+                href: projectRoute[1]
+                  ? resolve('/admin/organizations/[organization_id]/projects', {
+                      organization_id: projectRoute[2],
+                    })
+                  : resolve('/organizations/[organization_id]/projects', {
+                      organization_id: projectRoute[2],
+                    }),
+              }
+            : {}),
+        },
+        ...(projectRoute[3] ? [{ label: `Project · ${projectRoute[3].slice(-8)}` }] : []),
+      ];
     const gitConnections = pathname.match(
       /^\/(admin\/)?organizations\/([^/]+)\/connections\/github$/,
     );

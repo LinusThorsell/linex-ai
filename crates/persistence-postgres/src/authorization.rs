@@ -1049,13 +1049,31 @@ impl ProjectProjectionRepository for PostgresPersistence {
                 .project_id()
                 .ok_or(TenancyFailure::Forbidden)?;
             let mut tx = begin_for_grant(&self.pool, grant).await?;
-            let row = sqlx::query("SELECT id, created_at FROM linex.projects WHERE id = $1")
+            let row = sqlx::query("SELECT id, display_name, lifecycle_state, revision, created_at FROM linex.projects WHERE id = $1 AND lifecycle_state <> 'deleting'")
                 .bind(project_id.as_uuid())
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(|_| unavailable())?
                 .ok_or(TenancyFailure::NotFound)?;
             let projection = ViewerProjectProjection {
+                name: linex_domain::ProjectName::new(
+                    row.try_get("display_name")
+                        .map_err(|_| TenancyFailure::Internal)?,
+                )
+                .map_err(|_| TenancyFailure::Internal)?,
+                lifecycle: match row
+                    .try_get::<&str, _>("lifecycle_state")
+                    .map_err(|_| TenancyFailure::Internal)?
+                {
+                    "draft" => linex_domain::ProjectLifecycle::Draft,
+                    "enabled" => linex_domain::ProjectLifecycle::Enabled,
+                    "disabled" => linex_domain::ProjectLifecycle::Disabled,
+                    _ => return Err(TenancyFailure::NotFound),
+                },
+                revision: revision(
+                    row.try_get("revision")
+                        .map_err(|_| TenancyFailure::Internal)?,
+                )?,
                 project_id: ProjectId::from_uuid(
                     row.try_get("id").map_err(|_| TenancyFailure::Internal)?,
                 )

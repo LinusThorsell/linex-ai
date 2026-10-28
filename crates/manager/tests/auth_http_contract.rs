@@ -82,6 +82,8 @@ impl FakeBackend {
 
     fn auth_state(self: &Arc<Self>) -> AuthState {
         AuthState {
+            projects: None,
+            platform_projects: None,
             plane_connections: None,
             github_connections: None,
             github_repository: None,

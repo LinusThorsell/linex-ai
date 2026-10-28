@@ -41,6 +41,18 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "/api/v1/auth/logout".to_owned(),
             "/api/v1/me".to_owned(),
             "/api/v1/me/organizations".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/provider-choices".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/state".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/recovery".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/restore".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/provider-choices".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/state".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/recovery".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/restore".to_owned(),
             "/api/v1/organizations/{organization_id}".to_owned(),
             "/api/v1/organizations/{organization_id}/members".to_owned(),
             "/api/v1/organizations/{organization_id}/members/{membership_id}".to_owned(),
@@ -186,7 +198,7 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
     let viewer_project = &document["components"]["schemas"]["ViewerProjectResponse"];
     assert_eq!(
         viewer_project["required"],
-        serde_json::json!(["id", "created_at"])
+        serde_json::json!(["id", "display_name", "state", "revision", "created_at"])
     );
     assert_eq!(
         viewer_project["properties"]
@@ -195,7 +207,9 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             .keys()
             .cloned()
             .collect::<BTreeSet<_>>(),
-        BTreeSet::from(["created_at".to_owned(), "id".to_owned()])
+        BTreeSet::from(
+            ["created_at", "id", "display_name", "state", "revision"].map(str::to_owned)
+        )
     );
 
     let mut operation_ids = BTreeSet::new();
@@ -364,6 +378,100 @@ fn github_contract_separates_signed_ingress_and_browser_authority_and_keeps_nume
                     .get(forbidden)
                     .is_none()
             );
+        }
+    }
+}
+
+#[test]
+fn project_contract_has_scoped_choices_exact_ids_and_explicit_lifecycle_preconditions() {
+    let document: Value = serde_json::from_str(&openapi::canonical_json().unwrap()).unwrap();
+    assert!(
+        document["components"]["schemas"]["EditProjectRequest"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("mappings"))
+    );
+    for prefix in [
+        "/api/v1/organizations/{organization_id}/projects",
+        "/api/v1/admin/organizations/{organization_id}/projects",
+    ] {
+        let create = &document["paths"][prefix]["post"]["parameters"];
+        assert!(
+            create
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "Idempotency-Key" && p["required"] == true)
+        );
+        for (suffix, method) in [
+            ("/{project_id}", "patch"),
+            ("/{project_id}", "delete"),
+            ("/{project_id}/state", "post"),
+            ("/{project_id}/restore", "post"),
+        ] {
+            let operation = &document["paths"][format!("{prefix}{suffix}")][method];
+            let parameters = operation["parameters"].as_array().unwrap();
+            for header in ["If-Match", "X-CSRF-Token"] {
+                assert!(
+                    parameters
+                        .iter()
+                        .any(|p| p["name"] == header && p["required"] == true)
+                );
+            }
+            assert!(operation["responses"].get("412").is_some());
+            assert!(operation["responses"].get("428").is_some());
+        }
+        let choices = &document["paths"][format!("{prefix}/{{project_id}}/provider-choices")]["get"]
+            ["parameters"];
+        assert!(
+            choices
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "provider" && p["in"] == "query")
+        );
+        if prefix.contains("/admin/") {
+            assert!(
+                create
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["name"] == "X-Linex-Admin-Reason" && p["required"] == true)
+            );
+        }
+    }
+    assert_eq!(
+        document["components"]["schemas"]["ProjectMappingsDto"]["properties"]["github_repository_id"]
+            ["type"],
+        "string"
+    );
+    assert_eq!(
+        document["components"]["schemas"]["ProjectLifecycleDto"]["enum"],
+        serde_json::json!(["draft", "enabled", "disabled", "deleting"])
+    );
+    for schema in [
+        "RecoverableProjectResponse",
+        "ProjectSummaryResponse",
+        "ViewerProjectResponse",
+    ] {
+        let value = document["components"]["schemas"][schema]["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase();
+        for forbidden in [
+            "ciphertext",
+            "credential",
+            "secret",
+            "repository",
+            "mappings",
+            "prompt",
+            "artifact",
+        ] {
+            assert!(!value.contains(forbidden), "{schema} contains {forbidden}");
         }
     }
 }

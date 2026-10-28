@@ -10,6 +10,14 @@ use crate::http::plane_connections::{
     PlaneDiscoveredProjectResponse, PlaneOperationKind, PlaneOperationResponse,
     RequestPlaneOperationRequest,
 };
+use crate::http::project_management::choices::{
+    ProjectChoiceProvider, ProjectProviderChoicePageResponse, ProjectProviderChoiceResponse,
+};
+use crate::http::project_management::{
+    ChangeProjectStateRequest, CreateProjectRequest, DeleteProjectRequest, EditProjectRequest,
+    ProjectConfigurationResponse, ProjectLifecycleDto, ProjectMappingsDto, ProjectPageResponse,
+    ProjectStateChange, ProjectSummaryResponse, RecoverableProjectResponse,
+};
 use utoipa::OpenApi;
 
 use crate::http::{
@@ -98,8 +106,19 @@ use crate::http::{
         ,crate::http::plane_connections::remove_plane_connection
         ,crate::http::plane_connections::request_plane_operation
         ,crate::http::plane_connections::read_plane_operation
+        ,crate::http::project_management::list
+        ,crate::http::project_management::create
+        ,crate::http::project_management::read
+        ,crate::http::project_management::edit
+        ,crate::http::project_management::change_state
+        ,crate::http::project_management::delete
+        ,crate::http::project_management::recovery
+        ,crate::http::project_management::restore
+        ,crate::http::project_management::choices::list
     ),
     components(schemas(
+        ProjectChoiceProvider,ProjectProviderChoiceResponse,ProjectProviderChoicePageResponse,
+        ProjectSummaryResponse,ProjectLifecycleDto,ProjectMappingsDto,ProjectConfigurationResponse,RecoverableProjectResponse,CreateProjectRequest,EditProjectRequest,ProjectStateChange,ChangeProjectStateRequest,DeleteProjectRequest,ProjectPageResponse,
         ApiErrorBody,
         ApiErrorEnvelope,
         HealthResponse,
@@ -195,7 +214,9 @@ fn add_plane_administration_contract(document: &mut serde_json::Value) {
         .iter()
         .filter(|(p, _)| {
             p.starts_with("/api/v1/organizations/")
-                && (p.contains("/connections/plane") || p.contains("/connections/github"))
+                && (p.contains("/connections/plane")
+                    || p.contains("/connections/github")
+                    || p.contains("/projects"))
         })
         .map(|(p, v)| (p.clone(), v.clone()))
         .collect::<Vec<_>>();
@@ -256,6 +277,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                     && (path.ends_with("/organizations")
                         || path.ends_with("/members")
                         || path.ends_with("/roles")
+                        || path.ends_with("/projects")
                         || path == "/api/v1/me/organizations");
                 if has_path_identifier || is_list || method != "get" {
                     add_error_response(operation, "400", "The bounded request is invalid");
@@ -271,8 +293,10 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                     && (path == "/api/v1/admin/organizations"
                         || path.ends_with("/members")
                         || path.ends_with("/roles")
-                        || path.contains("/connections/github")))
-                    || (method == "patch" && path.ends_with("{organization_id}"));
+                        || path.contains("/connections/github")
+                        || path.contains("/projects")))
+                    || ((method == "patch" || method == "delete")
+                        && (path.ends_with("{organization_id}") || path.contains("/projects")));
                 if validates_domain_input {
                     add_error_response(operation, "422", "The bounded domain value is invalid");
                 }
@@ -280,6 +304,8 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                     || (method == "post"
                         && (path.ends_with("/suspend")
                             || path.ends_with("/reactivate")
+                            || path.ends_with("/state")
+                            || path.ends_with("/restore")
                             || path.contains("/connections/github")
                                 && (path.ends_with("/checks")
                                     || path.ends_with("/authorizations"))));
@@ -293,9 +319,12 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                         || path.ends_with("/roles")
                         || path.contains("/connections/github")
                         || path.ends_with("/suspend")
-                        || path.ends_with("/reactivate")))
+                        || path.ends_with("/reactivate")
+                        || path.contains("/projects")))
                     || ((method == "patch" || method == "delete")
-                        && (path.contains("{membership_id}") || path.contains("{assignment_id}")));
+                        && (path.contains("{membership_id}")
+                            || path.contains("{assignment_id}")
+                            || path.contains("/projects")));
                 if can_conflict {
                     add_error_response(
                         operation,
@@ -342,6 +371,8 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                 || (method == "post"
                     && (path.ends_with("/suspend")
                         || path.ends_with("/reactivate")
+                        || path.ends_with("/state")
+                        || path.ends_with("/restore")
                         || path.contains("/connections/github")
                             && (path.ends_with("/checks") || path.ends_with("/authorizations"))));
             if conditional {
@@ -358,6 +389,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                 && (path == "/api/v1/admin/organizations"
                     || path.ends_with("/members")
                     || path.ends_with("/roles")
+                    || path.ends_with("/projects")
                     || path.contains("/connections/github"));
             if idempotent_create {
                 add_header_parameter(

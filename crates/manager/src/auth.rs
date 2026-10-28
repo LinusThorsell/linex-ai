@@ -18,6 +18,8 @@ use crate::config::SessionConfig;
 
 #[derive(Clone)]
 pub struct AuthState {
+    pub projects: Option<Arc<dyn linex_application::projects::ProjectRepository>>,
+    pub platform_projects: Option<Arc<dyn linex_application::projects::PlatformProjectRepository>>,
     pub plane_connections: Option<Arc<linex_application::connections::service::ConnectionService>>,
     pub github_connections:
         Option<Arc<linex_application::git_connections::service::GitConnectionService>>,
@@ -94,6 +96,8 @@ impl AuthState {
             let _ = write!(&mut fingerprint, "{byte:02x}");
         }
         Ok(Self {
+            projects: Some(persistence.clone()),
+            platform_projects: Some(persistence.clone()),
             plane_connections: None,
             github_connections: None,
             github_repository: Some(persistence.clone()),

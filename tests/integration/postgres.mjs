@@ -577,7 +577,7 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 11 ||
+    currentHistoryRows.length !== 12 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
@@ -1016,8 +1016,8 @@ INSERT INTO linex.organization_memberships(
 )
 SELECT id, '${planOrganizationId}', user_id, 'member', 1, now(), now()
 FROM plan_memberships;
-INSERT INTO linex.projects(id, organization_id, created_by_user_id, created_at)
-VALUES ('${planProjectId}', '${planOrganizationId}', '${planActorId}', now());
+INSERT INTO linex.projects(id, organization_id, created_by_user_id, created_at, display_name, lifecycle_state, revision, updated_at, grant_generation)
+VALUES ('${planProjectId}', '${planOrganizationId}', '${planActorId}', now(), 'Plan fixture', 'draft', 1, now(), 1);
 INSERT INTO linex.project_role_assignments(
   id, organization_id, project_id, organization_membership_id,
   membership_role, role, revision, created_at, updated_at
@@ -1204,8 +1204,8 @@ ANALYZE linex.project_role_assignments;
   const cases = inventory
     .split('\n')
     .filter((line) => line.includes('postgres_m') && line.includes(': test'));
-  if (cases.length !== 6)
-    fail(`expected exactly six PostgreSQL contract entry points, found ${cases.length}`);
+  if (cases.length !== 7)
+    fail(`expected exactly seven PostgreSQL contract entry points, found ${cases.length}`);
 
   const testOutput = run(
     'cargo',
@@ -1221,8 +1221,8 @@ ANALYZE linex.project_role_assignments;
     ],
     { env: testEnvironment, timeout: 300_000 },
   );
-  if (!testOutput.includes('6 passed'))
-    fail('PostgreSQL suite did not execute all six contract entry points');
+  if (!testOutput.includes('7 passed'))
+    fail('PostgreSQL suite did not execute all seven contract entry points');
   assertNoCanary(testOutput, 'PostgreSQL test output');
   const planeVertical = run(
     'cargo',

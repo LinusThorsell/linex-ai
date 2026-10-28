@@ -8,6 +8,7 @@ pub mod git_connections;
 pub mod identity;
 pub mod ports;
 pub mod projections;
+pub mod projects;
 pub mod resource_access;
 pub mod tenancy;
 pub mod tenant_job;

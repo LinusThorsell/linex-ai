@@ -5,6 +5,8 @@ use std::sync::Arc;
 use axum::{
     Extension, Json,
     extract::{Path, State, rejection::PathRejection},
+    http::{HeaderValue, header},
+    response::{IntoResponse, Response},
 };
 use linex_application::{
     ProjectAuthorizationRepository, ProjectProjectionRepository, ViewProjectOperationalStatus,
@@ -30,6 +32,9 @@ use super::{
 pub struct ViewerProjectResponse {
     #[schema(value_type = String, format = "uuid")]
     pub id: ProjectId,
+    pub display_name: String,
+    pub state: super::project_management::ProjectLifecycleDto,
+    pub revision: i64,
     #[schema(value_type = String, format = "date-time")]
     pub created_at: UtcTimestamp,
 }
@@ -38,6 +43,9 @@ impl From<ViewerProjectProjection> for ViewerProjectResponse {
     fn from(value: ViewerProjectProjection) -> Self {
         Self {
             id: value.project_id,
+            display_name: value.name.as_str().into(),
+            state: value.lifecycle.into(),
+            revision: value.revision.get(),
             created_at: value.created_at,
         }
     }
@@ -80,7 +88,7 @@ pub(crate) async fn get_project(
     Extension(request_id): Extension<CorrelationId>,
     Extension(browser): Extension<AuthenticatedBrowser>,
     project_id: Result<Path<String>, PathRejection>,
-) -> Result<Json<ViewerProjectResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let project_id = project_id
         .map(|Path(value)| value)
         .map_err(|_| ApiError::new(ErrorCode::NotFound, request_id))?
@@ -97,7 +105,13 @@ pub(crate) async fn get_project(
         .viewer_project(grant)
         .await
         .map_err(|error| tenancy_error(error, request_id))?;
-    Ok(Json(projection.into()))
+    let revision = projection.revision.get();
+    let mut response = Json(ViewerProjectResponse::from(projection)).into_response();
+    response.headers_mut().insert(
+        header::ETAG,
+        HeaderValue::from_str(&format!("\"rev-{revision}\"")).expect("numeric revision"),
+    );
+    Ok(response)
 }
 
 #[cfg(test)]
@@ -108,11 +122,14 @@ mod tests {
     fn viewer_json_snapshot_contains_only_operational_fields() {
         let project = ViewerProjectResponse {
             id: ProjectId::generate(),
+            display_name: "Project".into(),
+            state: super::super::project_management::ProjectLifecycleDto::Draft,
+            revision: 1,
             created_at: UtcTimestamp::from_unix_timestamp_micros(1_700_000_000_000_000).unwrap(),
         };
         let value = serde_json::to_value(project).unwrap();
         let object = value.as_object().unwrap();
-        assert_eq!(object.len(), 2);
+        assert_eq!(object.len(), 5);
         assert!(object.contains_key("id"));
         assert_eq!(object.get("created_at").unwrap(), "2023-11-14T22:13:20Z");
         for forbidden in [
