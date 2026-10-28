@@ -15,8 +15,8 @@ const TABLES: &[&str] = &[
     "plane_discovered_projects",
 ];
 const COLUMN_DIGEST: &str = "814c7143ae72c0c8111421d300bd2e968b39d99c565f9128e1cb2914e6c9acb0f37655a5651be37ada2ae0ce25f647ba";
-const CONSTRAINT_DIGEST: &str = "65db9d3bac0ba0956480a8c0d5b9e296ce125ed886848ef29a3ce97e88ca2895debb629c03b9bd46468f5a9eac1983ba";
-const INDEX_DIGEST: &str = "c40668fa19f0a0f8e62ef9e6c69a2d8898e7116ca5d0b72e59152cc1ea5a6a6bcb6e754daa680d7963c014b9b5bc5df2";
+const CONSTRAINT_DIGEST: &str = "98b3b22c872806ff63a28deb9b433ee9dba50bca3e05fcd154f35c88d39387b02f1eb9db66909d7b9cf51449cb1ad25d";
+const INDEX_DIGEST: &str = "770324683eac625c3e80b5d31a3e201088c4762a3b7c242dba33127f215f7326d2b620e79230c372c29f7cae1104bd23";
 
 fn failure() -> PersistenceError {
     PersistenceError::new(PersistenceErrorKind::InsecureStructure)

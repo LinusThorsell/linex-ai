@@ -16,6 +16,8 @@ mod migrations;
 mod oauth;
 mod options;
 mod pool;
+mod project_catalog;
+mod projects;
 mod rate_limit;
 mod session;
 mod tenancy;

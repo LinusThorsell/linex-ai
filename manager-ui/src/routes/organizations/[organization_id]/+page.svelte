@@ -427,6 +427,14 @@
 
     <ApiFeedback {failure} {success} onRefresh={refreshCurrent} />
 
+    <nav aria-label="Project navigation" class="flex flex-wrap gap-3">
+      <Button
+        href={resolve('/organizations/[organization_id]/projects', {
+          organization_id: organization.id,
+        })}
+        variant="outline">Projects</Button
+      >
+    </nav>
     {#if isOwner}
       <nav aria-label="Organization integrations" class="flex flex-wrap gap-3">
         <Button

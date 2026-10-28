@@ -63,7 +63,7 @@ async fn now(tx: &mut Tx<'_>) -> Result<UtcTimestamp, TenancyFailure> {
     )
     .map_err(internal)
 }
-fn health(value: &str) -> Result<GitHealthCode, TenancyFailure> {
+pub(crate) fn health(value: &str) -> Result<GitHealthCode, TenancyFailure> {
     Ok(match value {
         "unchecked" => GitHealthCode::Unchecked,
         "ready" => GitHealthCode::Ready,

@@ -26,7 +26,10 @@ const INSTALL_CONTEXT: &str = "SELECT \
     pg_catalog.set_config('linex.platform_admin_id', $5, true), \
     pg_catalog.set_config('linex.correlation_id', $6, true), \
     pg_catalog.set_config('linex.bootstrap_operation', $7, true), \
-    pg_catalog.set_config('linex.eligible_email', $8, true)";
+    pg_catalog.set_config('linex.eligible_email', $8, true), \
+    pg_catalog.set_config('linex.project_recovery_id', '', true), \
+    pg_catalog.set_config('linex.project_configuration_id', '', true), \
+    pg_catalog.set_config('linex.project_role_maintenance', '', true)";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum IdentityOperation {

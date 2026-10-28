@@ -26,6 +26,10 @@ export const FROZEN_MIGRATIONS = Object.freeze({
     '7b908264e2d2c2992e8e33f17af216506236dd566c67248a63ab54197a8ca70192266397d2eea1c78b5381743be225dc',
   '00000000000009_plane_connections.sql':
     '14cd89254342d777c4f13d1661c565097ba369fcc6363f71461aa237fa87b9feeb7442cdd0346a7c25cf9259eea0cf66',
+  '00000000000010_github_app_connections.sql':
+    '3d7a9f99a06f47474b5df1fd9881502d452609823c23b7aacc49b40fd643f2ae576566e3ca016451889613baa6735bb2',
+  '00000000000011_github_webhook_admission.sql':
+    '52c7ae0fb7f7847f87d7fb489904511af0e1111705d73a0e8f35ad2da4ab58244ab3b2d00d086222c7bf0be9c1fe1414',
 });
 
 export const FROZEN_EXECUTABLE_BINDINGS = Object.freeze(
@@ -46,8 +50,8 @@ export const FROZEN_EXECUTABLE_BINDINGS = Object.freeze(
 
 function fail(detail) {
   throw new Error(
-    `Migration baseline 1-9 is frozen: ${detail}. ` +
-      'Do not edit, rename, remove, or replace a frozen migration; add a new forward migration numbered 10 or later.',
+    `Migration baseline 1-11 is frozen: ${detail}. ` +
+      'Do not edit, rename, remove, or replace a frozen migration; add a new forward migration numbered 12 or later.',
   );
 }
 
@@ -64,7 +68,7 @@ export function validateFrozenMigrations(entries) {
     byName.set(entry.name, entry.bytes);
 
     const version = migrationVersion(entry.name);
-    if (version !== null && version >= 1 && version <= 9 && !frozenNames.has(entry.name)) {
+    if (version !== null && version >= 1 && version <= 11 && !frozenNames.has(entry.name)) {
       fail(`unexpected filename ${entry.name} occupies frozen version ${version}`);
     }
   }
@@ -152,6 +156,6 @@ const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === pr
 if (invokedDirectly) {
   checkRepositoryMigrations();
   console.log(
-    `${relative(root, migrationsDirectory)}/ migrations 1-9 and their executable Rust bindings match the frozen manifest.`,
+    `${relative(root, migrationsDirectory)}/ migrations 1-11 and their executable Rust bindings match the frozen manifest.`,
   );
 }

@@ -101,6 +101,8 @@ impl BrowserBackend {
 
     fn auth_state(self: &Arc<Self>, secure: bool) -> AuthState {
         AuthState {
+            projects: None,
+            platform_projects: None,
             plane_connections: None,
             github_connections: None,
             github_repository: None,
@@ -449,6 +451,9 @@ impl ProjectProjectionRepository for BrowserBackend {
             .filter(|id| *id == self.project_id)
             .map(|project_id| ViewerProjectProjection {
                 project_id,
+                name: linex_domain::ProjectName::new("Project fixture").unwrap(),
+                lifecycle: linex_domain::ProjectLifecycle::Draft,
+                revision: linex_domain::Revision::new(1).unwrap(),
                 created_at: "2026-09-07T12:00:00Z".parse().unwrap(),
             })
             .ok_or(TenancyFailure::NotFound);
@@ -1012,7 +1017,9 @@ async fn m2_5_viewer_projection_is_structurally_safe_and_guesses_do_not_enumerat
             .keys()
             .cloned()
             .collect::<BTreeSet<_>>(),
-        BTreeSet::from(["created_at".to_owned(), "id".to_owned()])
+        BTreeSet::from(
+            ["created_at", "id", "display_name", "state", "revision"].map(str::to_owned)
+        )
     );
     assert_eq!(payload["id"], backend.project_id.to_string());
     let serialized = payload.to_string().to_ascii_lowercase();

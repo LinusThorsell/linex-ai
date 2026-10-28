@@ -1,14 +1,17 @@
 //! Structurally separated project projections.
 
-use linex_domain::{ProjectId, UtcTimestamp};
+use linex_domain::{ProjectId, ProjectLifecycle, ProjectName, Revision, UtcTimestamp};
 
 /// Operational project data safe for every authorized Viewer.
 ///
 /// Source-bearing fields cannot be hidden here because this type has no such
 /// fields. Persistence queries producing it must use the Viewer capability.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ViewerProjectProjection {
     pub project_id: ProjectId,
+    pub name: ProjectName,
+    pub lifecycle: ProjectLifecycle,
+    pub revision: Revision,
     pub created_at: UtcTimestamp,
 }
 

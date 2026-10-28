@@ -53,6 +53,8 @@ use std::{
 use tower::ServiceExt as _;
 
 const CANARY: &str = "synthetic-plane-vertical-key-canary";
+#[path = "support/project_vertical.rs"]
+mod project_vertical;
 struct Configuration;
 impl EnvironmentSource for Configuration {
     fn entries(&self) -> Vec<(OsString, OsString)> {
@@ -467,5 +469,14 @@ async fn plane_connection_vertical_contract() {
         StatusCode::NOT_FOUND
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    project_vertical::run(
+        &app,
+        org,
+        other,
+        &owner_cookie,
+        &other_cookie,
+        &admin_cookie,
+    )
+    .await;
     p.close().await;
 }

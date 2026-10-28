@@ -33,3 +33,5 @@ pub use tenancy::{
     ProjectRole, Revision, TenancyValidationError, UserState,
 };
 pub use time::{TimestampError, UtcTimestamp};
+pub mod project;
+pub use project::*;

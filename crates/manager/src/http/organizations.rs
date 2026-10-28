@@ -425,7 +425,7 @@ fn identity_error(error: AuthFailure, request_id: CorrelationId) -> ApiError {
     ApiError::new(code, request_id)
 }
 
-async fn member_context(
+pub(crate) async fn member_context(
     state: &AuthState,
     browser: &AuthenticatedBrowser,
     request_id: CorrelationId,

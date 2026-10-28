@@ -799,6 +799,10 @@ async fn revoke_project_assignments_for_membership(
     reason: Option<&AdministrativeReason>,
     correlation_id: linex_domain::CorrelationId,
 ) -> Result<(), TenancyFailure> {
+    sqlx::query("SELECT pg_catalog.set_config('linex.project_role_maintenance', 'revoke', true)")
+        .execute(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
     let rows = sqlx::query(
         "SELECT id, project_id, role, revision \
          FROM linex.project_role_assignments \
@@ -856,6 +860,10 @@ async fn revoke_project_assignments_for_membership(
         .await
         .map_err(|_| unavailable())?;
     }
+    sqlx::query("SELECT pg_catalog.set_config('linex.project_role_maintenance', '', true)")
+        .execute(&mut **transaction)
+        .await
+        .map_err(|_| unavailable())?;
     Ok(())
 }
 

@@ -10,6 +10,7 @@ pub mod github_lifecycle;
 pub mod health;
 pub mod organizations;
 pub mod plane_connections;
+pub mod project_management;
 pub mod project_roles;
 pub mod projects;
 pub mod request_context;
@@ -298,6 +299,7 @@ pub fn router_with_github_lifecycle(
             .merge(organization_router)
             .merge(project_role_router)
             .merge(plane_router())
+            .merge(project_management_router())
             .merge(github_router())
             .route_layer(middleware::from_fn_with_state(
                 auth_state.clone(),
@@ -328,6 +330,55 @@ pub fn router_with_github_lifecycle(
             request_context_state,
             request_context::oauth_middleware,
         ))
+}
+
+fn project_management_router() -> Router<AuthState> {
+    use project_management as p;
+    let mut routes = Router::new();
+    for (prefix, mode) in [
+        (
+            "/organizations/{organization_id}/projects",
+            plane_connections::AccessPath::Owner,
+        ),
+        (
+            "/admin/organizations/{organization_id}/projects",
+            plane_connections::AccessPath::Administrator,
+        ),
+    ] {
+        routes = routes.merge(
+            Router::new()
+                .route(
+                    prefix,
+                    get(p::list).post(p::create).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{project_id}}"),
+                    get(p::read)
+                        .patch(p::edit)
+                        .delete(p::delete)
+                        .fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{project_id}}/provider-choices"),
+                    get(p::choices::list).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{project_id}}/state"),
+                    post(p::change_state).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{project_id}}/recovery"),
+                    get(p::recovery).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{project_id}}/restore"),
+                    post(p::restore).fallback(method_not_allowed),
+                )
+                .layer(Extension(mode))
+                .layer(DefaultBodyLimit::max(8192)),
+        );
+    }
+    routes
 }
 
 fn plane_router() -> Router<AuthState> {
