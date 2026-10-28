@@ -18,21 +18,45 @@ import type {
   AdminConfigurationData,
   AdminConfigurationErrors,
   AdminConfigurationResponses,
+  AdminConnectGitInstallationData,
+  AdminConnectGitInstallationErrors,
+  AdminConnectGitInstallationResponses,
   AdminCreatePlaneConnectionData,
   AdminCreatePlaneConnectionErrors,
   AdminCreatePlaneConnectionResponses,
+  AdminListGitConnectionsData,
+  AdminListGitConnectionsErrors,
+  AdminListGitConnectionsResponses,
+  AdminListGitRepositoriesData,
+  AdminListGitRepositoriesErrors,
+  AdminListGitRepositoriesResponses,
   AdminListPlaneConnectionsData,
   AdminListPlaneConnectionsErrors,
   AdminListPlaneConnectionsResponses,
+  AdminReadGitConnectionData,
+  AdminReadGitConnectionErrors,
+  AdminReadGitConnectionResponses,
+  AdminReadGitOperationData,
+  AdminReadGitOperationErrors,
+  AdminReadGitOperationResponses,
   AdminReadPlaneConnectionData,
   AdminReadPlaneConnectionErrors,
   AdminReadPlaneConnectionResponses,
   AdminReadPlaneOperationData,
   AdminReadPlaneOperationErrors,
   AdminReadPlaneOperationResponses,
+  AdminRefreshGitInstallationData,
+  AdminRefreshGitInstallationErrors,
+  AdminRefreshGitInstallationResponses,
+  AdminRemoveGitConnectionData,
+  AdminRemoveGitConnectionErrors,
+  AdminRemoveGitConnectionResponses,
   AdminRemovePlaneConnectionData,
   AdminRemovePlaneConnectionErrors,
   AdminRemovePlaneConnectionResponses,
+  AdminRequestGitCheckData,
+  AdminRequestGitCheckErrors,
+  AdminRequestGitCheckResponses,
   AdminRequestPlaneOperationData,
   AdminRequestPlaneOperationErrors,
   AdminRequestPlaneOperationResponses,
@@ -49,6 +73,9 @@ import type {
   ChangeProjectRoleData,
   ChangeProjectRoleErrors,
   ChangeProjectRoleResponses,
+  ConnectGitInstallationData,
+  ConnectGitInstallationErrors,
+  ConnectGitInstallationResponses,
   ConsumeCompletionData,
   ConsumeCompletionErrors,
   ConsumeCompletionResponses,
@@ -81,6 +108,10 @@ import type {
   GetReadinessData,
   GetReadinessErrors,
   GetReadinessResponses,
+  GithubLifecycleDeliveryData,
+  GithubLifecycleDeliveryErrors,
+  GithubLifecycleDeliveryResponses,
+  GitInstallationCallbackData,
   ListAdminMembersData,
   ListAdminMembersErrors,
   ListAdminMembersResponses,
@@ -93,6 +124,12 @@ import type {
   ListCurrentOrganizationsData,
   ListCurrentOrganizationsErrors,
   ListCurrentOrganizationsResponses,
+  ListGitConnectionsData,
+  ListGitConnectionsErrors,
+  ListGitConnectionsResponses,
+  ListGitRepositoriesData,
+  ListGitRepositoriesErrors,
+  ListGitRepositoriesResponses,
   ListMembersData,
   ListMembersErrors,
   ListMembersResponses,
@@ -114,18 +151,30 @@ import type {
   ReactivateUserData,
   ReactivateUserErrors,
   ReactivateUserResponses,
+  ReadGitConnectionData,
+  ReadGitConnectionErrors,
+  ReadGitConnectionResponses,
+  ReadGitOperationData,
+  ReadGitOperationErrors,
+  ReadGitOperationResponses,
   ReadPlaneConnectionData,
   ReadPlaneConnectionErrors,
   ReadPlaneConnectionResponses,
   ReadPlaneOperationData,
   ReadPlaneOperationErrors,
   ReadPlaneOperationResponses,
+  RefreshGitInstallationData,
+  RefreshGitInstallationErrors,
+  RefreshGitInstallationResponses,
   RemoveAdminMemberData,
   RemoveAdminMemberErrors,
   RemoveAdminMemberResponses,
   RemoveAdminProjectRoleData,
   RemoveAdminProjectRoleErrors,
   RemoveAdminProjectRoleResponses,
+  RemoveGitConnectionData,
+  RemoveGitConnectionErrors,
+  RemoveGitConnectionResponses,
   RemoveMemberData,
   RemoveMemberErrors,
   RemoveMemberResponses,
@@ -141,6 +190,9 @@ import type {
   RenameOrganizationData,
   RenameOrganizationErrors,
   RenameOrganizationResponses,
+  RequestGitCheckData,
+  RequestGitCheckErrors,
+  RequestGitCheckResponses,
   RequestPlaneOperationData,
   RequestPlaneOperationErrors,
   RequestPlaneOperationResponses,
@@ -242,6 +294,151 @@ export const renameAdminOrganization = <ThrowOnError extends boolean = false>(
       'Content-Type': 'application/json',
       ...options.headers,
     },
+  });
+
+/**
+ * # Errors
+ * Rejects stale authority, malformed pagination and unavailable persistence.
+ */
+export const adminListGitConnections = <ThrowOnError extends boolean = false>(
+  options: Options<AdminListGitConnectionsData, ThrowOnError>,
+): RequestResult<AdminListGitConnectionsResponses, AdminListGitConnectionsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    AdminListGitConnectionsResponses,
+    AdminListGitConnectionsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations/{organization_id}/connections/github', ...options });
+
+/**
+ * # Errors
+ * Creates a single-use encrypted authorization attempt under current authority.
+ */
+export const adminConnectGitInstallation = <ThrowOnError extends boolean = false>(
+  options: Options<AdminConnectGitInstallationData, ThrowOnError>,
+): RequestResult<
+  AdminConnectGitInstallationResponses,
+  AdminConnectGitInstallationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AdminConnectGitInstallationResponses,
+    AdminConnectGitInstallationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/github',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Requires current authority and an exact connection revision.
+ */
+export const adminRemoveGitConnection = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRemoveGitConnectionData, ThrowOnError>,
+): RequestResult<AdminRemoveGitConnectionResponses, AdminRemoveGitConnectionErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    AdminRemoveGitConnectionResponses,
+    AdminRemoveGitConnectionErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * Invalid and inaccessible identifiers retain non-enumerating behavior.
+ */
+export const adminReadGitConnection = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReadGitConnectionData, ThrowOnError>,
+): RequestResult<AdminReadGitConnectionResponses, AdminReadGitConnectionErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    AdminReadGitConnectionResponses,
+    AdminReadGitConnectionErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * Refresh requires the current connection revision and fresh App consent.
+ */
+export const adminRefreshGitInstallation = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRefreshGitInstallationData, ThrowOnError>,
+): RequestResult<
+  AdminRefreshGitInstallationResponses,
+  AdminRefreshGitInstallationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AdminRefreshGitInstallationResponses,
+    AdminRefreshGitInstallationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/authorizations',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Binds request identity to all effect inputs and its administrative audit reason.
+ */
+export const adminRequestGitCheck = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRequestGitCheckData, ThrowOnError>,
+): RequestResult<AdminRequestGitCheckResponses, AdminRequestGitCheckErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AdminRequestGitCheckResponses,
+    AdminRequestGitCheckErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/checks',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Reauthorizes each poll and resumes only repository inspection operations.
+ */
+export const adminReadGitOperation = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReadGitOperationData, ThrowOnError>,
+): RequestResult<AdminReadGitOperationResponses, AdminReadGitOperationErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    AdminReadGitOperationResponses,
+    AdminReadGitOperationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/operations/{operation_id}',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * A cursor belongs to its tenant, connection, page size and selection revision.
+ */
+export const adminListGitRepositories = <ThrowOnError extends boolean = false>(
+  options: Options<AdminListGitRepositoriesData, ThrowOnError>,
+): RequestResult<AdminListGitRepositoriesResponses, AdminListGitRepositoriesErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    AdminListGitRepositoriesResponses,
+    AdminListGitRepositoriesErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/repositories',
+    ...options,
   });
 
 /**
@@ -639,6 +836,17 @@ export const logout = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * Always consumes the browser protocol cookie and returns a clean fixed-origin URL.
+ */
+export const gitInstallationCallback = <ThrowOnError extends boolean = false>(
+  options?: Options<GitInstallationCallbackData, ThrowOnError>,
+): RequestResult<unknown, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<unknown, unknown, ThrowOnError>({
+    url: '/api/v1/connections/github/callback',
+    ...options,
+  });
+
+/**
  * Return the authenticated no-organization-access projection.
  *
  * # Errors
@@ -694,6 +902,133 @@ export const renameOrganization = <ThrowOnError extends boolean = false>(
       'Content-Type': 'application/json',
       ...options.headers,
     },
+  });
+
+/**
+ * # Errors
+ * Rejects stale authority, malformed pagination and unavailable persistence.
+ */
+export const listGitConnections = <ThrowOnError extends boolean = false>(
+  options: Options<ListGitConnectionsData, ThrowOnError>,
+): RequestResult<ListGitConnectionsResponses, ListGitConnectionsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListGitConnectionsResponses,
+    ListGitConnectionsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/connections/github', ...options });
+
+/**
+ * # Errors
+ * Creates a single-use encrypted authorization attempt under current authority.
+ */
+export const connectGitInstallation = <ThrowOnError extends boolean = false>(
+  options: Options<ConnectGitInstallationData, ThrowOnError>,
+): RequestResult<ConnectGitInstallationResponses, ConnectGitInstallationErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    ConnectGitInstallationResponses,
+    ConnectGitInstallationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/connections/github',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Requires current authority and an exact connection revision.
+ */
+export const removeGitConnection = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveGitConnectionData, ThrowOnError>,
+): RequestResult<RemoveGitConnectionResponses, RemoveGitConnectionErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RemoveGitConnectionResponses,
+    RemoveGitConnectionErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * Invalid and inaccessible identifiers retain non-enumerating behavior.
+ */
+export const readGitConnection = <ThrowOnError extends boolean = false>(
+  options: Options<ReadGitConnectionData, ThrowOnError>,
+): RequestResult<ReadGitConnectionResponses, ReadGitConnectionErrors, ThrowOnError> =>
+  (options.client ?? client).get<ReadGitConnectionResponses, ReadGitConnectionErrors, ThrowOnError>(
+    {
+      url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}',
+      ...options,
+    },
+  );
+
+/**
+ * # Errors
+ * Refresh requires the current connection revision and fresh App consent.
+ */
+export const refreshGitInstallation = <ThrowOnError extends boolean = false>(
+  options: Options<RefreshGitInstallationData, ThrowOnError>,
+): RequestResult<RefreshGitInstallationResponses, RefreshGitInstallationErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    RefreshGitInstallationResponses,
+    RefreshGitInstallationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}/authorizations',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Binds request identity to all effect inputs and its administrative audit reason.
+ */
+export const requestGitCheck = <ThrowOnError extends boolean = false>(
+  options: Options<RequestGitCheckData, ThrowOnError>,
+): RequestResult<RequestGitCheckResponses, RequestGitCheckErrors, ThrowOnError> =>
+  (options.client ?? client).post<RequestGitCheckResponses, RequestGitCheckErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}/checks',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Reauthorizes each poll and resumes only repository inspection operations.
+ */
+export const readGitOperation = <ThrowOnError extends boolean = false>(
+  options: Options<ReadGitOperationData, ThrowOnError>,
+): RequestResult<ReadGitOperationResponses, ReadGitOperationErrors, ThrowOnError> =>
+  (options.client ?? client).get<ReadGitOperationResponses, ReadGitOperationErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}/operations/{operation_id}',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * A cursor belongs to its tenant, connection, page size and selection revision.
+ */
+export const listGitRepositories = <ThrowOnError extends boolean = false>(
+  options: Options<ListGitRepositoriesData, ThrowOnError>,
+): RequestResult<ListGitRepositoriesResponses, ListGitRepositoriesErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListGitRepositoriesResponses,
+    ListGitRepositoriesErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/connections/github/{connection_id}/repositories',
+    ...options,
   });
 
 /**
@@ -910,6 +1245,27 @@ export const changeProjectRole = <ThrowOnError extends boolean = false>(
     ThrowOnError
   >({
     url: '/api/v1/projects/{project_id}/roles/{assignment_id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Rejects ambiguous headers, oversized bodies and invalid signatures through
+ * the stable public envelope, without reflecting webhook material.
+ */
+export const githubLifecycleDelivery = <ThrowOnError extends boolean = false>(
+  options: Options<GithubLifecycleDeliveryData, ThrowOnError>,
+): RequestResult<GithubLifecycleDeliveryResponses, GithubLifecycleDeliveryErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    GithubLifecycleDeliveryResponses,
+    GithubLifecycleDeliveryErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/webhooks/github',
     ...options,
     headers: {
       'Content-Type': 'application/json',

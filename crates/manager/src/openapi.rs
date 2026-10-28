@@ -1,5 +1,10 @@
 //! Deterministic `OpenAPI` emission from Rust transport contracts.
 
+use crate::http::github_connections::{
+    ConnectGitInstallationRequest, GitAuthorizationResponse, GitCheckRequest,
+    GitConnectionPageResponse, GitConnectionResponse, GitOperationResponse, GitPermissionResponse,
+    GitRepositoryPageResponse, GitRepositoryResponse, RefreshGitInstallationRequest,
+};
 use crate::http::plane_connections::{
     CreatePlaneConnectionRequest, PlaneConnectionPageResponse, PlaneConnectionResponse,
     PlaneDiscoveredProjectResponse, PlaneOperationKind, PlaneOperationResponse,
@@ -77,6 +82,16 @@ use crate::http::{
         ,crate::http::project_roles::change_admin_project_role
         ,crate::http::project_roles::remove_admin_project_role
         ,crate::http::projects::get_project
+        ,crate::http::github_lifecycle::delivery
+        ,crate::http::github_connections::list
+        ,crate::http::github_connections::read
+        ,crate::http::github_connections::repositories
+        ,crate::http::github_connections::remove
+        ,crate::http::github_connections::request_check
+        ,crate::http::github_connections::operation
+        ,crate::http::github_connections::authorization::connect
+        ,crate::http::github_connections::authorization::refresh
+        ,crate::http::github_connections::authorization::callback
         ,crate::http::plane_connections::list_plane_connections
         ,crate::http::plane_connections::create_plane_connection
         ,crate::http::plane_connections::read_plane_connection
@@ -130,6 +145,16 @@ use crate::http::{
         ,CreatePlaneConnectionRequest
         ,RequestPlaneOperationRequest
         ,PlaneOperationKind
+        ,GitConnectionResponse
+        ,GitConnectionPageResponse
+        ,GitRepositoryResponse
+        ,GitRepositoryPageResponse
+        ,GitPermissionResponse
+        ,GitOperationResponse
+        ,GitAuthorizationResponse
+        ,ConnectGitInstallationRequest
+        ,RefreshGitInstallationRequest
+        ,GitCheckRequest
     )),
     tags(
         (name = "health", description = "Manager process and traffic-admission health"),
@@ -169,7 +194,8 @@ fn add_plane_administration_contract(document: &mut serde_json::Value) {
     let originals = paths
         .iter()
         .filter(|(p, _)| {
-            p.starts_with("/api/v1/organizations/") && p.contains("/connections/plane")
+            p.starts_with("/api/v1/organizations/")
+                && (p.contains("/connections/plane") || p.contains("/connections/github"))
         })
         .map(|(p, v)| (p.clone(), v.clone()))
         .collect::<Vec<_>>();
@@ -244,14 +270,19 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                 let validates_domain_input = (method == "post"
                     && (path == "/api/v1/admin/organizations"
                         || path.ends_with("/members")
-                        || path.ends_with("/roles")))
+                        || path.ends_with("/roles")
+                        || path.contains("/connections/github")))
                     || (method == "patch" && path.ends_with("{organization_id}"));
                 if validates_domain_input {
                     add_error_response(operation, "422", "The bounded domain value is invalid");
                 }
                 let conditional = matches!(method.as_str(), "patch" | "delete")
                     || (method == "post"
-                        && (path.ends_with("/suspend") || path.ends_with("/reactivate")));
+                        && (path.ends_with("/suspend")
+                            || path.ends_with("/reactivate")
+                            || path.contains("/connections/github")
+                                && (path.ends_with("/checks")
+                                    || path.ends_with("/authorizations"))));
                 if conditional {
                     add_error_response(operation, "412", "The supplied revision is stale");
                     add_error_response(operation, "428", "A current revision is required");
@@ -260,6 +291,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                     && (path == "/api/v1/admin/organizations"
                         || path.ends_with("/members")
                         || path.ends_with("/roles")
+                        || path.contains("/connections/github")
                         || path.ends_with("/suspend")
                         || path.ends_with("/reactivate")))
                     || ((method == "patch" || method == "delete")
@@ -296,7 +328,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
             }
 
             let unsafe_method = matches!(method.as_str(), "post" | "patch" | "delete" | "put");
-            if unsafe_method && !path.starts_with("/api/v1/auth/github/") {
+            if unsafe_method && (tenancy_route || path == "/api/v1/auth/logout") {
                 add_header_parameter(
                     operation,
                     "X-CSRF-Token",
@@ -308,7 +340,10 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
             }
             let conditional = matches!(method.as_str(), "patch" | "delete")
                 || (method == "post"
-                    && (path.ends_with("/suspend") || path.ends_with("/reactivate")));
+                    && (path.ends_with("/suspend")
+                        || path.ends_with("/reactivate")
+                        || path.contains("/connections/github")
+                            && (path.ends_with("/checks") || path.ends_with("/authorizations"))));
             if conditional {
                 add_header_parameter(
                     operation,
@@ -322,7 +357,8 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
             let idempotent_create = method == "post"
                 && (path == "/api/v1/admin/organizations"
                     || path.ends_with("/members")
-                    || path.ends_with("/roles"));
+                    || path.ends_with("/roles")
+                    || path.contains("/connections/github"));
             if idempotent_create {
                 add_header_parameter(
                     operation,

@@ -19,6 +19,10 @@ use crate::config::SessionConfig;
 #[derive(Clone)]
 pub struct AuthState {
     pub plane_connections: Option<Arc<linex_application::connections::service::ConnectionService>>,
+    pub github_connections:
+        Option<Arc<linex_application::git_connections::service::GitConnectionService>>,
+    pub github_repository:
+        Option<Arc<dyn linex_application::git_connections::state::GitConnectionRepository>>,
     pub attempts: Arc<dyn OAuthAttemptStore>,
     pub callback_finalizer: Arc<dyn OAuthCallbackFinalizer>,
     pub completions: Arc<dyn OAuthCompletionStore>,
@@ -91,6 +95,8 @@ impl AuthState {
         }
         Ok(Self {
             plane_connections: None,
+            github_connections: None,
+            github_repository: Some(persistence.clone()),
             attempts: persistence.clone(),
             callback_finalizer: persistence.clone(),
             completions: persistence.clone(),

@@ -13,8 +13,8 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 9;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 9;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 11;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 11;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
@@ -33,6 +33,11 @@ const MIGRATION_7: &str =
 const MIGRATION_8: &str =
     include_str!("../../../migrations/00000000000008_tenant_rls_safe_projections.sql");
 const MIGRATION_9: &str = include_str!("../../../migrations/00000000000009_plane_connections.sql");
+const MIGRATION_10: &str =
+    include_str!("../../../migrations/00000000000010_github_app_connections.sql");
+
+const MIGRATION_11: &str =
+    include_str!("../../../migrations/00000000000011_github_webhook_admission.sql");
 
 // Independently pinned from Git commit 83647b5. These are deliberately not
 // derived from Git, the current migration files, or SQLx's embedded migrator.
@@ -121,6 +126,20 @@ pub(crate) fn embedded_migrator() -> Migrator {
             MIGRATION_9.into_sql_str(),
             false,
         ),
+        Migration::new(
+            10,
+            Cow::Borrowed("github app connections"),
+            MigrationType::Simple,
+            MIGRATION_10.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            11,
+            Cow::Borrowed("github webhook admission"),
+            MigrationType::Simple,
+            MIGRATION_11.into_sql_str(),
+            false,
+        ),
     ]);
     migrator.create_schema("linex");
     migrator.dangerous_set_table_name("linex._sqlx_migrations");
@@ -136,16 +155,15 @@ fn classify_migration_history(
     if rows.is_empty() {
         return MigrationHistoryPreflight::CurrentOrEmpty;
     }
-    if rows.len() > ABANDONED_MIGRATION_CHECKSUMS.len()
-        || rows
-            .iter()
-            .enumerate()
-            .any(|(index, (version, success, _))| {
-                *version
-                    != i64::try_from(index + 1)
-                        .expect("migration history is bounded to eight entries")
-                    || !success
-            })
+    if rows
+        .iter()
+        .enumerate()
+        .any(|(index, (version, success, _))| {
+            *version
+                != i64::try_from(index + 1)
+                    .expect("migration history fits the configured migration count")
+                || !success
+        })
     {
         return MigrationHistoryPreflight::Other;
     }
@@ -158,10 +176,11 @@ fn classify_migration_history(
         return MigrationHistoryPreflight::CurrentOrEmpty;
     }
 
-    let is_abandoned = rows
-        .iter()
-        .zip(ABANDONED_MIGRATION_CHECKSUMS)
-        .all(|((_, _, checksum), expected)| checksum == expected);
+    let is_abandoned = rows.len() <= ABANDONED_MIGRATION_CHECKSUMS.len()
+        && rows
+            .iter()
+            .zip(ABANDONED_MIGRATION_CHECKSUMS)
+            .all(|((_, _, checksum), expected)| checksum == expected);
     if is_abandoned {
         MigrationHistoryPreflight::Abandoned
     } else {
@@ -331,7 +350,7 @@ mod unit {
             classify_migration_history(&migrator, &[]),
             MigrationHistoryPreflight::CurrentOrEmpty
         );
-        for through in 1..=8 {
+        for through in 1..=migrator.iter().count() {
             assert_eq!(
                 classify_migration_history(&migrator, &current_rows(through)),
                 MigrationHistoryPreflight::CurrentOrEmpty

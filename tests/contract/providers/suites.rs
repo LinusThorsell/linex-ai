@@ -323,7 +323,21 @@ where
     let r = d.resource(0, "a");
     let mut expected = vec![];
     for id in ["a", "b", "c"] {
-        let row = ok(port.read_repository(ctx, &d.resource(0, id)).await)?;
+        let resource = d.resource(0, id);
+        let row = git_read::repository_read(
+            port.read_repository(ctx, &resource),
+            &git_read::ReadExpectation {
+                resource: resource.clone(),
+                default_ref: Some(d.git_default_ref.clone()),
+                operation: Operation::GitRead,
+                request_id: d.git_read_request_id.clone(),
+                requested_version: d.git_requested_version.clone(),
+                observed_version: d.git_observed_version.clone(),
+            },
+            |r| (&r.resource, Some(&r.default_ref)),
+        )
+        .await
+        .map_err(ContractViolation)?;
         meta(&row, ProviderKind::Git, Operation::GitRead)?;
         require!(
             row.value.resource == d.resource(0, id),
@@ -381,7 +395,7 @@ where
         port.read_repository(ctx, &d.resource(0, "guess")).await,
         FailureKind::Missing,
     )?;
-    let reference = RefName::new("main").unwrap();
+    let reference = d.git_default_ref.clone();
     let head = ok(port.observe_head(ctx, &r, &reference).await)?;
     require!(
         head.value.repository == r

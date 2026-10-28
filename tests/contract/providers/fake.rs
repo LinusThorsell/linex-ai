@@ -73,6 +73,7 @@ struct State {
     ticket_observed_version: Option<VersionLabel>,
     git_requested_version: Option<VersionLabel>,
     git_observed_version: Option<VersionLabel>,
+    git_read_request_id: Option<ExternalId>,
     deduplication: EffectDeduplication,
     scopes: Vec<ResourceScope>,
     selection: MachineSelection,
@@ -98,7 +99,9 @@ fn kind(op: Operation) -> ProviderKind {
         | Operation::GitHead
         | Operation::GitComment
         | Operation::GitCommentRead
-        | Operation::GitCollaboration => ProviderKind::Git,
+        | Operation::GitCollaboration
+        | Operation::GitInstallationAuthorization
+        | Operation::GitInstallationRead => ProviderKind::Git,
         Operation::ComputeAvailability
         | Operation::ComputeCreate
         | Operation::ComputeObserve
@@ -187,7 +190,7 @@ impl State {
                     resource.clone(),
                     Repository {
                         resource,
-                        default_ref: RefName::new("main").unwrap(),
+                        default_ref: data.git_default_ref.clone(),
                     },
                 );
             }
@@ -202,6 +205,7 @@ impl State {
             ticket_observed_version: data.ticket_observed_version.clone(),
             git_requested_version: data.git_requested_version.clone(),
             git_observed_version: data.git_observed_version.clone(),
+            git_read_request_id: data.git_read_request_id.clone(),
             deduplication: data.deduplication,
             scopes: data.scopes.clone(),
             selection: data.selection.clone(),
@@ -545,13 +549,26 @@ impl GitProvider for BehavioralProvider {
             let mut s = self.state();
             s.tenant(ctx, &r.scope, op)?;
             s.start(op)?;
-            observed(
+            let mut result = observed(
                 op,
                 s.repositories
                     .get(r)
                     .cloned()
                     .ok_or_else(|| failure(op, FailureKind::Missing))?,
-            )
+            )?;
+            result
+                .metadata
+                .requested_version
+                .clone_from(&s.git_requested_version);
+            result
+                .metadata
+                .request_id
+                .clone_from(&s.git_read_request_id);
+            result
+                .metadata
+                .observed_version
+                .clone_from(&s.git_observed_version);
+            Ok(result)
         })
     }
     fn observe_head<'a>(

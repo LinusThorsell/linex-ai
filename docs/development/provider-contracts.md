@@ -20,8 +20,9 @@ M2R.3 records apply: Milestone 3 is unblocked and M2.6 stays skipped.
 Later operations add specific typed methods and their applicable shared tests.
 They do not introduce a generic JSON dispatcher, vendor payload domain model,
 new provider, public object, credential-bearing DTO, or a downstream workflow in
-M3.1. OAuth login remains independent of repository operations. M3.3 still owns
-the live GitHub App REST-version pin and permissions.
+M3.1. OAuth login remains independent of repository operations. M3.3 owns the
+GitHub App REST-version pin and permissions; its verified adapter and applicable
+shared read contract are documented below.
 
 ## Scope and normalization
 
@@ -220,3 +221,35 @@ Run `nix-shell --run 'cargo test -p linex-provider-plane --lib --locked'` for th
 adapter fixture and `make test-unit` for all shared contracts. See
 [the connection guide](plane-connections.md) for integration/browser evidence,
 operational bounds and explicit live-provider qualification scope.
+
+## M3.3 GitHub App qualification
+
+`tests/contract/providers/git_read.rs::repository_read` extracts the applicable
+repository observation contract. The full M3.1 `suites::git` invokes it for its
+real `GitProvider::read_repository` calls; the GitHub App TLS fixture invokes it
+for the real `inspect_repository` future. It verifies exact resource scope,
+default reference and supplied request/API-version observations, preserving
+unknown headers as unknown. Each fixture supplies its own oracle. The alternate
+factory uses a different default branch, numeric IDs, request identity and API
+versions; `shared_git_read_contract_rejects_changed_scope_reference_and_version`
+proves that corrupted observations fail the shared contract.
+
+The App fixture additionally verifies independent RS256 signatures, exact
+single-repository metadata-token requests, ownership checks, complete internal
+GitHub pagination, additive fields, missing/denied/throttled responses,
+post-response revocation, token-echo rejection and raw-body HMAC. It remains
+`cfg(test)` support without a production endpoint selector. M3.3's user-token
+discovery consumes a complete bounded snapshot; it does not manufacture a
+`GitProvider` cursor or implement future collaboration methods to run a suite.
+M8 effect/head/collaboration conformance is not claimed by the read subset.
+
+`make test-unit` runs both shared and actual-adapter tests. `make test-integration`
+also runs `postgres_m3_3_contract` and `git_connection_vertical_contract` through
+real session, encryption, authority, application and runtime-role SQL boundaries.
+
+Repository inspection carries a separate optional initialization observation.
+Configured default-ref metadata is never evidence of a commit or branch; the
+GitHub Metadata-only adapter reports initialization as unknown, including for
+empty repositories returning `default_branch: "main"`. Application readiness
+keeps unknown initialization `unchecked`. Provider TLS fixtures and application
+policy tests cover unknown/empty/initialized independently.

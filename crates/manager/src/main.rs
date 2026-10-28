@@ -13,7 +13,7 @@ use linex_manager::{
         browser_security::BrowserSecurityPolicy,
         health::{ReadinessProbe, UnavailableDatabaseProbe},
         request_context::ProxyPolicy,
-        router_with_auth_and_security,
+        router_with_github_lifecycle,
     },
     openapi, shutdown, telemetry,
 };
@@ -158,31 +158,25 @@ async fn serve() -> Result<(), StartupError> {
         },
     );
     let mut auth_state = authentication_state(&loaded.config, persistence.clone())?;
-    if let (Some(auth), Some(persistence), Some(encryption)) =
-        (&mut auth_state, persistence, keyring)
-    {
-        auth.plane_connections = Some(Arc::new(
-            linex_application::connections::service::ConnectionService {
-                repository: persistence.clone(),
-                gate: persistence,
-                encryption,
-                factory: Arc::new(linex_provider_plane::PlaneFactory),
-                policy: linex_provider_plane::PlaneAdapter::rate_policy(
-                    loaded.config.defaults.plane_critical_reserve,
-                )
-                .map_err(|_| StartupError::Encryption)?,
-                random: Arc::new(linex_manager::auth::OsSecureRandom),
-            },
-        ));
-    }
+    let github_lifecycle = connection_services(
+        &loaded.config,
+        persistence.as_ref(),
+        keyring.as_ref(),
+        &mut auth_state,
+    )?;
     let proxy_policy = ProxyPolicy::new(loaded.config.runtime.trusted_proxy_cidrs.clone());
     let browser_security = if loaded.config.runtime.environment.is_production() {
         BrowserSecurityPolicy::production()
     } else {
         BrowserSecurityPolicy::development()
     };
-    let app =
-        router_with_auth_and_security(database_probe, proxy_policy, auth_state, browser_security);
+    let app = router_with_github_lifecycle(
+        database_probe,
+        proxy_policy,
+        auth_state,
+        browser_security,
+        github_lifecycle,
+    );
     let listener = tokio::net::TcpListener::bind(loaded.config.runtime.bind_addr)
         .await
         .map_err(|_| StartupError::Bind)?;
@@ -192,6 +186,90 @@ async fn serve() -> Result<(), StartupError> {
         .with_graceful_shutdown(shutdown::signal())
         .await
         .map_err(|_| StartupError::Serve)
+}
+
+fn connection_services(
+    config: &ManagerConfig,
+    persistence: Option<&Arc<PostgresPersistence>>,
+    keyring: Option<&Arc<linex_manager::encryption::Keyring>>,
+    auth_state: &mut Option<AuthState>,
+) -> Result<Option<linex_manager::http::github_lifecycle::GitLifecycleState>, StartupError> {
+    if let (Some(auth), Some(persistence), Some(encryption)) =
+        (auth_state.as_mut(), persistence, keyring)
+    {
+        auth.plane_connections = Some(Arc::new(
+            linex_application::connections::service::ConnectionService {
+                repository: persistence.clone(),
+                gate: persistence.clone(),
+                encryption: encryption.clone(),
+                factory: Arc::new(linex_provider_plane::PlaneFactory),
+                policy: linex_provider_plane::PlaneAdapter::rate_policy(
+                    config.defaults.plane_critical_reserve,
+                )
+                .map_err(|_| StartupError::Encryption)?,
+                random: Arc::new(linex_manager::auth::OsSecureRandom),
+            },
+        ));
+    }
+    let github_lifecycle =
+        if let (Some(persistence), Some(github)) = (persistence, config.github_app.as_ref()) {
+            let verifier = github
+                .app_webhook_secret
+                .expose_secret(|secret| {
+                    linex_provider_github::GitHubAppWebhookVerifier::new(
+                        github.app_id,
+                        linex_application::ProtocolSecret::new(secret.as_bytes().to_vec()),
+                    )
+                })
+                .map_err(|_| StartupError::Authentication)?;
+            let factory = github
+                .app_private_key
+                .expose_secret(|key| {
+                    github.client_secret.expose_secret(|secret| {
+                        linex_provider_github::GitHubAppFactory::new(
+                            github.app_id,
+                            github.client_id.clone(),
+                            linex_application::ProtocolSecret::new(secret.as_bytes().to_vec()),
+                            linex_application::ProtocolSecret::new(key.to_vec()),
+                            Arc::new(SystemClock),
+                        )
+                    })
+                })
+                .map_err(|_| StartupError::Authentication)?;
+            if let (Some(auth), Some(encryption)) = (auth_state.as_mut(), keyring) {
+                auth.github_connections = Some(Arc::new(
+                    linex_application::git_connections::service::GitConnectionService {
+                        app_id: i64::try_from(github.app_id)
+                            .map_err(|_| StartupError::Authentication)?,
+                        repository: persistence.clone(),
+                        factory: Arc::new(factory),
+                        encryption: encryption.clone(),
+                        policy: linex_provider_github::GitHubAppFactory::default_rate_policy(),
+                        random: Arc::new(linex_manager::auth::OsSecureRandom),
+                        callback_url: config
+                            .runtime
+                            .public_url
+                            .join("/api/v1/connections/github/callback")
+                            .map_err(|_| StartupError::Authentication)?
+                            .to_string(),
+                    },
+                ));
+            }
+            Some(linex_manager::http::github_lifecycle::GitLifecycleState {
+                rate_limiter: persistence.clone(),
+                service: Arc::new(
+                    linex_application::git_connections::lifecycle::GitLifecycleService {
+                        app_id: i64::try_from(github.app_id)
+                            .map_err(|_| StartupError::Authentication)?,
+                        verifier: Arc::new(verifier),
+                        repository: persistence.clone(),
+                    },
+                ),
+            })
+        } else {
+            None
+        };
+    Ok(github_lifecycle)
 }
 
 fn authentication_state(

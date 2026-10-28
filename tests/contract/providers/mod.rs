@@ -7,6 +7,7 @@
 
 pub mod adversarial;
 pub mod fake;
+pub mod git_read;
 pub mod suites;
 
 use linex_application::ports::providers::*;
@@ -50,6 +51,8 @@ pub struct FixtureData {
     pub ticket_label: ExternalId,
     pub git_requested_version: Option<VersionLabel>,
     pub git_observed_version: Option<VersionLabel>,
+    pub git_default_ref: RefName,
+    pub git_read_request_id: Option<ExternalId>,
     pub expected_head: CommitId,
     pub deduplication: EffectDeduplication,
 }
@@ -140,6 +143,8 @@ impl FixtureData {
             ticket_label: external("trigger"),
             git_requested_version: None,
             git_observed_version: None,
+            git_default_ref: RefName::new("main").unwrap(),
+            git_read_request_id: Some(external("synthetic-request")),
             expected_head: CommitId::new("0123456789abcdef0123456789abcdef01234567").unwrap(),
             deduplication: EffectDeduplication::Reconciled,
         }

@@ -34,7 +34,7 @@ fn unavailable(_: sqlx::Error) -> TenancyFailure {
 fn internal<T>(_: T) -> TenancyFailure {
     TenancyFailure::Internal
 }
-fn context_error(error: crate::PersistenceError) -> TenancyFailure {
+pub(crate) fn context_error(error: crate::PersistenceError) -> TenancyFailure {
     match error.kind() {
         crate::PersistenceErrorKind::InvalidSession => TenancyFailure::Forbidden,
         crate::PersistenceErrorKind::Unavailable => TenancyFailure::Unavailable,
@@ -78,7 +78,7 @@ fn connection(row: &PgRow) -> Result<ConnectionRecord, TenancyFailure> {
     })
 }
 
-async fn begin<'a>(
+pub(crate) async fn begin<'a>(
     p: &'a PostgresPersistence,
     a: &ConnectionAuthority,
 ) -> Result<Transaction<'a, Postgres>, TenancyFailure> {
@@ -126,7 +126,7 @@ async fn begin<'a>(
     }
     Ok(tx)
 }
-async fn audit(
+pub(crate) async fn audit(
     tx: &mut Transaction<'_, Postgres>,
     a: &ConnectionAuthority,
     action: &'static str,

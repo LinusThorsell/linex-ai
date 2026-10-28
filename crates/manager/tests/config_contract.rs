@@ -289,6 +289,11 @@ fn every_deferred_configuration_family_is_typed_as_one_complete_unit() {
         .with("LINEX_GITHUB_OAUTH_CLIENT_ID", "synthetic-client-id")
         .with("LINEX_GITHUB_OAUTH_CLIENT_SECRET", "synthetic-oauth-secret")
         .with("LINEX_GITHUB_APP_ID", "42")
+        .with("LINEX_GITHUB_APP_CLIENT_ID", "synthetic-app-client-id")
+        .with(
+            "LINEX_GITHUB_APP_CLIENT_SECRET",
+            "synthetic-app-client-secret",
+        )
         .with("LINEX_GITHUB_APP_PRIVATE_KEY_FILE", "/secrets/github-key")
         .with("LINEX_GITHUB_APP_WEBHOOK_SECRET_FILE", "/secrets/webhook")
         .with("LINEX_GITHUB_API_VERSION", "2026-03-10")
@@ -325,6 +330,61 @@ fn every_deferred_configuration_family_is_typed_as_one_complete_unit() {
     assert!(loaded.config.codex.is_some());
     assert!(loaded.config.worker.is_some());
     assert_eq!(loaded.config.platform_admin_github_ids, [100, 200]);
+}
+
+#[test]
+fn app_only_configuration_requires_its_own_credentials_and_the_supported_rest_version() {
+    let environment = MapEnvironment::test()
+        .with("LINEX_GITHUB_APP_ID", "42")
+        .with("LINEX_GITHUB_APP_CLIENT_ID", "Iv1.synthetic")
+        .with(
+            "LINEX_GITHUB_APP_CLIENT_SECRET",
+            "synthetic-app-client-secret",
+        )
+        .with("LINEX_GITHUB_APP_PRIVATE_KEY_FILE", "/secrets/github-key")
+        .with(
+            "LINEX_GITHUB_APP_WEBHOOK_SECRET",
+            "synthetic-app-webhook-secret",
+        )
+        .with("LINEX_GITHUB_API_VERSION", "2026-03-10");
+    let reader =
+        MockSecretReader::default().with("/secrets/github-key", b"synthetic-private-key".to_vec());
+    let loaded = ManagerConfig::load(&environment, &reader).unwrap();
+    assert!(loaded.config.github_oauth.is_none());
+    let app = loaded.config.github_app.as_ref().unwrap();
+    assert_eq!(app.client_id, "Iv1.synthetic");
+    assert_eq!(app.api_version, "2026-03-10");
+    let formatted = format!("{:?}", loaded.config);
+    for value in [
+        "synthetic-app-client-secret",
+        "synthetic-app-webhook-secret",
+        "synthetic-private-key",
+    ] {
+        assert!(!formatted.contains(value));
+    }
+    assert_error(
+        &environment
+            .clone()
+            .with("LINEX_GITHUB_API_VERSION", "2022-11-28"),
+        &reader,
+        "LINEX_GITHUB_API_VERSION",
+        ConfigErrorKind::InvalidValue,
+    );
+    assert!(
+        ManagerConfig::load(
+            &environment
+                .clone()
+                .without("LINEX_GITHUB_APP_CLIENT_SECRET"),
+            &reader
+        )
+        .is_err()
+    );
+    assert_error(
+        &environment.with("LINEX_GITHUB_APP_CLIENT_SECRET_FILE", "/secrets/client"),
+        &reader,
+        "LINEX_GITHUB_APP_CLIENT_SECRET",
+        ConfigErrorKind::ConflictingSources,
+    );
 }
 
 #[test]

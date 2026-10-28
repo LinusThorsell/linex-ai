@@ -23,6 +23,7 @@ ADRs capture technical choices that affect security boundaries, persisted compat
 | [ADR-0015](0015-tenant-rls-safe-projections.md)                                   | Accepted                | Forced tenant RLS, separated repositories, safe projections, and future resource/job authorization seams        | M2.5, M2R, M4.4, M4.6, M7.5             |
 | [ADR-0016](0016-rust-owned-business-logic-and-predeployment-migration-rewrite.md) | Accepted                | Rust-owned business logic, RLS-only database helpers, M2R gate, and reset-required unreleased migration rewrite | M2R.1–M2R.3, M3–M10                     |
 | [ADR-0017](0017-plane-connections-and-encryption-prerequisite.md)                 | Implementation decision | Plane connections, fenced checks, shared limiting, and the reusable AEAD prerequisite                           | M3.2, M5.1                              |
+| [ADR-0018](0018-github-app-installation-connections.md)                           | Implementation decision | Separate App ownership verification, selected repository discovery, scoped tokens and lifecycle invalidation    | M3.3                                    |
 
 ADR-0016 partially supersedes the database-implementation mechanisms in
 ADR-0006, ADR-0009, ADR-0010, ADR-0011, ADR-0012, ADR-0014, and ADR-0015. Their

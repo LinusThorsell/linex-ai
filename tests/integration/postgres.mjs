@@ -21,6 +21,7 @@ const runtimePassword = `runtime_${randomBytes(18).toString('hex')}`;
 const attackerPassword = `attacker_${randomBytes(18).toString('hex')}`;
 const canaries = [adminPassword, migrationPassword, runtimePassword, attackerPassword];
 canaries.push('synthetic-plane-vertical-key-canary');
+canaries.push('synthetic-github-vertical-code-canary');
 const abandoned83647b5Checksums = [
   '127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb',
   '9d86200c98bae16e33737c87d1fbace0c10202b31ef9fdb9259cd482a69edef356b96e0f91b13dbd1b1f3937141ca924',
@@ -576,13 +577,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 9 ||
+    currentHistoryRows.length !== 11 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain nine SHA-384 checksums');
+    fail('current migration history did not contain eleven SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(
@@ -1203,8 +1204,8 @@ ANALYZE linex.project_role_assignments;
   const cases = inventory
     .split('\n')
     .filter((line) => line.includes('postgres_m') && line.includes(': test'));
-  if (cases.length !== 5)
-    fail(`expected exactly five PostgreSQL contract entry points, found ${cases.length}`);
+  if (cases.length !== 6)
+    fail(`expected exactly six PostgreSQL contract entry points, found ${cases.length}`);
 
   const testOutput = run(
     'cargo',
@@ -1220,8 +1221,8 @@ ANALYZE linex.project_role_assignments;
     ],
     { env: testEnvironment, timeout: 300_000 },
   );
-  if (!testOutput.includes('5 passed'))
-    fail('PostgreSQL suite did not execute all five contract entry points');
+  if (!testOutput.includes('6 passed'))
+    fail('PostgreSQL suite did not execute all six contract entry points');
   assertNoCanary(testOutput, 'PostgreSQL test output');
   const planeVertical = run(
     'cargo',
@@ -1230,6 +1231,13 @@ ANALYZE linex.project_role_assignments;
   );
   if (!planeVertical.includes('1 passed'))
     fail('Plane HTTP/application/PostgreSQL vertical contract did not execute');
+  const gitVertical = run(
+    'cargo',
+    ['test', '-p', 'linex-manager', '--test', 'git_vertical', '--', '--ignored', '--nocapture'],
+    { env: testEnvironment, timeout: 120_000 },
+  );
+  if (!gitVertical.includes('1 passed'))
+    fail('GitHub HTTP/session/application/PostgreSQL vertical contract did not execute');
 
   // Inspect every persisted application row as the disposable database owner,
   // including forced-RLS audit/history rows. Check plaintext and bytea encoding
@@ -1238,15 +1246,18 @@ ANALYZE linex.project_role_assignments;
     database,
     `
 DO $fixture$
-DECLARE relation record; exposed boolean;
+DECLARE relation record; exposed boolean; canary text;
 BEGIN
   FOR relation IN SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='linex' LOOP
-    EXECUTE format('SELECT EXISTS (SELECT 1 FROM linex.%I r WHERE strpos(to_jsonb(r)::text,$1)>0 OR strpos(to_jsonb(r)::text,$2)>0)', relation.tablename)
-      INTO exposed USING 'synthetic-plane-vertical-key-canary', encode(convert_to('synthetic-plane-vertical-key-canary','UTF8'),'hex');
-    IF exposed THEN RAISE EXCEPTION 'plaintext credential persisted in fixture'; END IF;
+    FOREACH canary IN ARRAY ARRAY['synthetic-plane-vertical-key-canary','synthetic-github-vertical-code-canary'] LOOP
+      EXECUTE format('SELECT EXISTS (SELECT 1 FROM linex.%I r WHERE strpos(to_jsonb(r)::text,$1)>0 OR strpos(to_jsonb(r)::text,$2)>0)', relation.tablename)
+        INTO exposed USING canary, encode(convert_to(canary,'UTF8'),'hex');
+      IF exposed THEN RAISE EXCEPTION 'plaintext credential persisted in fixture'; END IF;
+    END LOOP;
   END LOOP;
   IF NOT EXISTS (SELECT 1 FROM linex.plane_credential_versions)
     OR NOT EXISTS (SELECT 1 FROM linex.audit_events WHERE action='connection.create')
+    OR NOT EXISTS (SELECT 1 FROM linex.github_connection_operations WHERE kind='authorize' AND state='succeeded')
   THEN RAISE EXCEPTION 'credential confidentiality fixture was not exercised'; END IF;
 END
 $fixture$;

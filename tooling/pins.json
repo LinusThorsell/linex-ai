@@ -118,7 +118,7 @@
       "repository": "https://github.com/briansmith/ring",
       "defaultFeatures": false,
       "features": ["alloc"],
-      "crates": ["linex-manager", "linex-provider-plane"],
+      "crates": ["linex-manager", "linex-provider-github", "linex-provider-plane"],
       "kind": "normal"
     },
     "axum": {
@@ -141,7 +141,7 @@
       "defaultFeatures": false,
       "features": ["alloc"],
       "kind": "normal",
-      "crates": ["linex-manager", "linex-provider-plane"]
+      "crates": ["linex-manager", "linex-provider-github", "linex-provider-plane"]
     },
     "getrandom": {
       "version": "0.4.3",
@@ -315,7 +315,15 @@
           "sync",
           "time"
         ],
-        "linex-provider-github": ["macros", "net", "rt-multi-thread", "signal", "sync", "time"],
+        "linex-provider-github": [
+          "macros",
+          "net",
+          "rt-multi-thread",
+          "signal",
+          "sync",
+          "time",
+          "io-util"
+        ],
         "linex-provider-plane": [
           "macros",
           "net",
@@ -429,7 +437,7 @@
       "defaultFeatures": false,
       "features": ["ring", "tls12"],
       "kind": "dev",
-      "crates": ["linex-provider-plane"]
+      "crates": ["linex-provider-github", "linex-provider-plane"]
     }
   },
   "npmDependencies": {

@@ -18,6 +18,7 @@
 mod agent;
 mod compute;
 mod git;
+mod git_installation;
 mod object;
 mod ticket;
 mod values;
@@ -25,6 +26,7 @@ mod values;
 pub use agent::*;
 pub use compute::*;
 pub use git::*;
+pub use git_installation::*;
 pub use object::*;
 pub use ticket::*;
 pub use values::*;

@@ -4,6 +4,7 @@ pub mod authorization;
 pub mod connections;
 pub mod context;
 pub mod error;
+pub mod git_connections;
 pub mod identity;
 pub mod ports;
 pub mod projections;

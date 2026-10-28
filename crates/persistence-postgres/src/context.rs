@@ -145,6 +145,47 @@ async fn begin_with_context(
     Ok(transaction)
 }
 
+/// A signature-verified observation can inspect only its installation locators.
+pub(crate) async fn begin_github_routes<'a>(
+    pool: &'a PgPool,
+    observation: &linex_application::git_connections::lifecycle::VerifiedGitLifecycle,
+) -> Result<Transaction<'a, Postgres>, PersistenceError> {
+    let mut values = ContextValues::identity(IdentityOperation::SessionProtocol);
+    values.mode = "github_installation_route";
+    values.bootstrap_operation = "";
+    values.correlation_id = observation.correlation_id().to_string();
+    let mut tx = begin_with_context(pool, values).await?;
+    install_github_scope(&mut tx, observation, "").await?;
+    Ok(tx)
+}
+
+pub(crate) async fn begin_github_lifecycle<'a>(
+    pool: &'a PgPool,
+    scope: &linex_application::git_connections::lifecycle::GitLifecycleScope,
+) -> Result<Transaction<'a, Postgres>, PersistenceError> {
+    let mut values = ContextValues::tenant(scope.context());
+    values.mode = "github_lifecycle_tenant";
+    let mut tx = begin_with_context(pool, values).await?;
+    install_github_scope(
+        &mut tx,
+        scope.observation(),
+        &scope.route().connection_id.to_string(),
+    )
+    .await?;
+    Ok(tx)
+}
+
+async fn install_github_scope(
+    tx: &mut Transaction<'_, Postgres>,
+    observation: &linex_application::git_connections::lifecycle::VerifiedGitLifecycle,
+    connection: &str,
+) -> Result<(), PersistenceError> {
+    sqlx::query("SELECT pg_catalog.set_config('linex.github_app_id',$1,true), pg_catalog.set_config('linex.github_installation_id',$2,true), pg_catalog.set_config('linex.github_connection_id',$3,true)")
+        .bind(observation.app_id().to_string()).bind(observation.installation_id().to_string()).bind(connection)
+        .execute(&mut **tx).await.map_err(|_| PersistenceError::new(PersistenceErrorKind::InvalidSession))?;
+    Ok(())
+}
+
 pub(crate) async fn begin_identity(
     pool: &PgPool,
     operation: IdentityOperation,
