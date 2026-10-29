@@ -55,6 +55,8 @@ use tower::ServiceExt as _;
 const CANARY: &str = "synthetic-plane-vertical-key-canary";
 #[path = "support/project_vertical.rs"]
 mod project_vertical;
+#[path = "support/settings_vertical.rs"]
+mod settings_vertical;
 struct Configuration;
 impl EnvironmentSource for Configuration {
     fn entries(&self) -> Vec<(OsString, OsString)> {
@@ -167,6 +169,17 @@ async fn request(
     body: Option<Value>,
     headers: &[(&str, &str)],
 ) -> (StatusCode, Value) {
+    let (status, value, _) = request_headers(app, method, path, cookie, body, headers).await;
+    (status, value)
+}
+async fn request_headers(
+    app: &Router,
+    method: &str,
+    path: &str,
+    cookie: &str,
+    body: Option<Value>,
+    headers: &[(&str, &str)],
+) -> (StatusCode, Value, axum::http::HeaderMap) {
     let mut request = Request::builder()
         .method(method)
         .uri(path)
@@ -185,8 +198,9 @@ async fn request(
     ));
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
+    let response_headers = response.headers().clone();
     assert_eq!(response.headers()["cache-control"], "no-store");
-    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 1_048_576).await.unwrap();
     assert!(
         !bytes.windows(CANARY.len()).any(|v| v == CANARY.as_bytes()),
         "no public response may expose the submitted key"
@@ -196,7 +210,7 @@ async fn request(
     } else {
         serde_json::from_slice(&bytes).unwrap()
     };
-    (status, value)
+    (status, value, response_headers)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -213,7 +227,11 @@ async fn plane_connection_vertical_contract() {
             RuntimeDatabaseOptions::parse(&url, ConnectionSecurity::Production).unwrap(),
             RuntimePoolConfig::new(4).unwrap(),
         )
-        .unwrap(),
+        .unwrap()
+        .with_project_settings(
+            linex_domain::SettingsDefaults::v1(1, 7200),
+            Arc::new(linex_manager::script_syntax::BashSyntaxValidator::default()),
+        ),
     );
     let mut identities = Vec::new();
     for (number, login, email) in [
@@ -470,6 +488,15 @@ async fn plane_connection_vertical_contract() {
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     project_vertical::run(
+        &app,
+        org,
+        other,
+        &owner_cookie,
+        &other_cookie,
+        &admin_cookie,
+    )
+    .await;
+    settings_vertical::run(
         &app,
         org,
         other,

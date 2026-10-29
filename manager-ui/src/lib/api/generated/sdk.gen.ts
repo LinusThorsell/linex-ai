@@ -51,6 +51,9 @@ import type {
   AdminListProjectsData,
   AdminListProjectsErrors,
   AdminListProjectsResponses,
+  AdminProjectSettingsHistoryData,
+  AdminProjectSettingsHistoryErrors,
+  AdminProjectSettingsHistoryResponses,
   AdminReadGitConnectionData,
   AdminReadGitConnectionErrors,
   AdminReadGitConnectionResponses,
@@ -69,6 +72,9 @@ import type {
   AdminReadProjectRecoveryData,
   AdminReadProjectRecoveryErrors,
   AdminReadProjectRecoveryResponses,
+  AdminReadProjectSettingsData,
+  AdminReadProjectSettingsErrors,
+  AdminReadProjectSettingsResponses,
   AdminRefreshGitInstallationData,
   AdminRefreshGitInstallationErrors,
   AdminRefreshGitInstallationResponses,
@@ -78,6 +84,9 @@ import type {
   AdminRemovePlaneConnectionData,
   AdminRemovePlaneConnectionErrors,
   AdminRemovePlaneConnectionResponses,
+  AdminReplaceProjectSettingsData,
+  AdminReplaceProjectSettingsErrors,
+  AdminReplaceProjectSettingsResponses,
   AdminRequestGitCheckData,
   AdminRequestGitCheckErrors,
   AdminRequestGitCheckResponses,
@@ -190,6 +199,9 @@ import type {
   MeData,
   MeErrors,
   MeResponses,
+  ProjectSettingsHistoryData,
+  ProjectSettingsHistoryErrors,
+  ProjectSettingsHistoryResponses,
   ReactivateOrganizationData,
   ReactivateOrganizationErrors,
   ReactivateOrganizationResponses,
@@ -214,6 +226,9 @@ import type {
   ReadProjectRecoveryData,
   ReadProjectRecoveryErrors,
   ReadProjectRecoveryResponses,
+  ReadProjectSettingsData,
+  ReadProjectSettingsErrors,
+  ReadProjectSettingsResponses,
   RefreshGitInstallationData,
   RefreshGitInstallationErrors,
   RefreshGitInstallationResponses,
@@ -241,6 +256,9 @@ import type {
   RenameOrganizationData,
   RenameOrganizationErrors,
   RenameOrganizationResponses,
+  ReplaceProjectSettingsData,
+  ReplaceProjectSettingsErrors,
+  ReplaceProjectSettingsResponses,
   RequestGitCheckData,
   RequestGitCheckErrors,
   RequestGitCheckResponses,
@@ -849,6 +867,54 @@ export const changeAdminProjectRole = <ThrowOnError extends boolean = false>(
     },
   });
 
+export const adminReadProjectSettings = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReadProjectSettingsData, ThrowOnError>,
+): RequestResult<AdminReadProjectSettingsResponses, AdminReadProjectSettingsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    AdminReadProjectSettingsResponses,
+    AdminReadProjectSettingsErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/settings',
+    ...options,
+  });
+
+export const adminReplaceProjectSettings = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReplaceProjectSettingsData, ThrowOnError>,
+): RequestResult<
+  AdminReplaceProjectSettingsResponses,
+  AdminReplaceProjectSettingsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).patch<
+    AdminReplaceProjectSettingsResponses,
+    AdminReplaceProjectSettingsErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/settings',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const adminProjectSettingsHistory = <ThrowOnError extends boolean = false>(
+  options: Options<AdminProjectSettingsHistoryData, ThrowOnError>,
+): RequestResult<
+  AdminProjectSettingsHistoryResponses,
+  AdminProjectSettingsHistoryErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    AdminProjectSettingsHistoryResponses,
+    AdminProjectSettingsHistoryErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/settings/history',
+    ...options,
+  });
+
 export const adminChangeProjectState = <ThrowOnError extends boolean = false>(
   options: Options<AdminChangeProjectStateData, ThrowOnError>,
 ): RequestResult<AdminChangeProjectStateResponses, AdminChangeProjectStateErrors, ThrowOnError> =>
@@ -1453,6 +1519,43 @@ export const restoreProject = <ThrowOnError extends boolean = false>(
 ): RequestResult<RestoreProjectResponses, RestoreProjectErrors, ThrowOnError> =>
   (options.client ?? client).post<RestoreProjectResponses, RestoreProjectErrors, ThrowOnError>({
     url: '/api/v1/organizations/{organization_id}/projects/{project_id}/restore',
+    ...options,
+  });
+
+export const readProjectSettings = <ThrowOnError extends boolean = false>(
+  options: Options<ReadProjectSettingsData, ThrowOnError>,
+): RequestResult<ReadProjectSettingsResponses, ReadProjectSettingsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ReadProjectSettingsResponses,
+    ReadProjectSettingsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/projects/{project_id}/settings', ...options });
+
+export const replaceProjectSettings = <ThrowOnError extends boolean = false>(
+  options: Options<ReplaceProjectSettingsData, ThrowOnError>,
+): RequestResult<ReplaceProjectSettingsResponses, ReplaceProjectSettingsErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    ReplaceProjectSettingsResponses,
+    ReplaceProjectSettingsErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/projects/{project_id}/settings',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const projectSettingsHistory = <ThrowOnError extends boolean = false>(
+  options: Options<ProjectSettingsHistoryData, ThrowOnError>,
+): RequestResult<ProjectSettingsHistoryResponses, ProjectSettingsHistoryErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ProjectSettingsHistoryResponses,
+    ProjectSettingsHistoryErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/projects/{project_id}/settings/history',
     ...options,
   });
 

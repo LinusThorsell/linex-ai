@@ -87,6 +87,8 @@ pub const SETTING_NAMES: &[&str] = &[
     "LINEX_DEFAULT_ARTIFACT_RETENTION_DAYS",
     "LINEX_SCHEDULER_GLOBAL_CONCURRENCY",
     "LINEX_DEFAULT_PROJECT_CONCURRENCY",
+    "LINEX_SCRIPT_TIMEOUT_MIN_SECONDS",
+    "LINEX_SCRIPT_TIMEOUT_MAX_SECONDS",
 ];
 
 /// Deployment environment with deliberately closed accepted values.
@@ -325,6 +327,8 @@ pub struct SessionConfig {
 /// Bounded defaults consumed by later persisted settings/schedulers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlatformDefaults {
+    pub script_timeout_min_seconds: u32,
+    pub script_timeout_max_seconds: u32,
     pub plane_critical_reserve: u32,
     pub artifact_retention_days: u16,
     pub global_concurrency: u16,
@@ -416,6 +420,18 @@ impl ManagerConfig {
         let worker = load_worker(&values)?;
         let session = load_session(&values, environment)?;
         let defaults = PlatformDefaults {
+            script_timeout_min_seconds: parse_bounded(
+                optional(&values, "LINEX_SCRIPT_TIMEOUT_MIN_SECONDS").unwrap_or("1"),
+                "LINEX_SCRIPT_TIMEOUT_MIN_SECONDS",
+                1,
+                300,
+            )?,
+            script_timeout_max_seconds: parse_bounded(
+                optional(&values, "LINEX_SCRIPT_TIMEOUT_MAX_SECONDS").unwrap_or("7200"),
+                "LINEX_SCRIPT_TIMEOUT_MAX_SECONDS",
+                1_800,
+                u32::MAX,
+            )?,
             plane_critical_reserve: parse_bounded(
                 optional(&values, "LINEX_PLANE_CRITICAL_RESERVE").unwrap_or("3"),
                 "LINEX_PLANE_CRITICAL_RESERVE",

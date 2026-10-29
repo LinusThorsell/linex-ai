@@ -221,7 +221,7 @@ struct Cursor {
     after: ProjectId,
 }
 
-fn error(f: ProjectFailure, request_id: CorrelationId) -> ApiError {
+pub(super) fn error(f: ProjectFailure, request_id: CorrelationId) -> ApiError {
     match f {
         ProjectFailure::Tenancy(e) => tenancy_error(e, request_id),
         ProjectFailure::Policy(p) => ApiError::new(
@@ -267,7 +267,7 @@ fn org(
         .parse()
         .map_err(|_| ApiError::new(ErrorCode::NotFound, request_id))
 }
-fn scope(
+pub(super) fn scope(
     path: Result<Path<(String, String)>, PathRejection>,
     request_id: CorrelationId,
 ) -> Result<(OrganizationId, ProjectId), ApiError> {
@@ -279,7 +279,7 @@ fn scope(
             .map_err(|_| ApiError::new(ErrorCode::NotFound, request_id))?,
     ))
 }
-fn versioned(value: impl Serialize, revision: i64, status: StatusCode) -> Response {
+pub(super) fn versioned(value: impl Serialize, revision: i64, status: StatusCode) -> Response {
     let mut response = (status, Json(value)).into_response();
     response.headers_mut().insert(
         header::ETAG,
@@ -287,7 +287,7 @@ fn versioned(value: impl Serialize, revision: i64, status: StatusCode) -> Respon
     );
     response
 }
-async fn grant(
+pub(super) async fn grant(
     state: &AuthState,
     browser: &AuthenticatedBrowser,
     request_id: CorrelationId,

@@ -6,5 +6,6 @@ pub mod database;
 pub mod encryption;
 pub mod http;
 pub mod openapi;
+pub mod script_syntax;
 pub mod shutdown;
 pub mod telemetry;

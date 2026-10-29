@@ -189,7 +189,8 @@
         "linex-manager": ["derive", "std"],
         "linex-persistence-postgres": ["derive", "std"],
         "linex-provider-github": ["derive", "std"],
-        "linex-provider-plane": ["derive", "std"]
+        "linex-provider-plane": ["derive", "std"],
+        "linex-domain": ["derive", "std"]
       },
       "kind": "normal",
       "crates": [
@@ -306,7 +307,16 @@
         "linex-provider-plane"
       ],
       "featureSets": {
-        "linex-manager": ["macros", "net", "rt-multi-thread", "signal", "sync", "time"],
+        "linex-manager": [
+          "io-util",
+          "macros",
+          "net",
+          "process",
+          "rt-multi-thread",
+          "signal",
+          "sync",
+          "time"
+        ],
         "linex-persistence-postgres": [
           "macros",
           "net",

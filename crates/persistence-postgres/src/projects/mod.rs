@@ -1,6 +1,7 @@
 //! Project persistence mechanics. Policy and lifecycle decisions live in Rust.
 pub(crate) mod choices;
 mod selections;
+pub(crate) mod settings;
 use crate::{
     PostgresPersistence,
     authorization::increment_generation,
@@ -280,14 +281,26 @@ async fn configuration(
     } else {
         (false, false)
     };
+    let mut blockers = project_readiness(mappings.is_some(), plane, git);
+    let settings_head = settings::head(tx, project.organization_id, project.id)
+        .await
+        .map_err(|failure| match failure {
+            linex_application::project_settings::SettingsFailure::Project(failure) => failure,
+            _ => internal(()),
+        })?;
+    if settings_head.as_ref().is_some_and(|head| {
+        linex_application::project_settings::settings_validation_complete(head, mappings.as_ref())
+    }) {
+        blockers.retain(|blocker| *blocker != linex_application::projects::ProjectReadinessBlocker::SettingsValidationPending);
+    }
     Ok(ProjectConfiguration {
         project,
-        blockers: project_readiness(mappings.is_some(), plane, git),
+        blockers,
         mappings,
     })
 }
 
-/// No task table exists in schema 12. M4's task repository must replace this
+/// No task table exists in schema 13. M4's task repository must replace this
 /// explicit seam with a nonterminal query while holding this same project lock.
 fn work_interlock_under_project_lock() -> ProjectWorkInterlock {
     ProjectWorkInterlock::BeforeTaskPersistence
@@ -483,6 +496,10 @@ impl PostgresPersistence {
             }
         } else if previous.is_some() {
             sqlx::query("DELETE FROM linex.project_provider_mappings WHERE organization_id=$1 AND project_id=$2").bind(a.org()?.as_uuid()).bind(id.as_uuid()).execute(&mut *tx).await.map_err(db)?;
+        }
+        if previous != command.mappings {
+            settings::capture_mapping_edit(&mut tx, self, &a, &old, command.mappings.clone())
+                .await?;
         }
         let changed = sqlx::query("UPDATE linex.projects SET display_name=$3,revision=revision+1,updated_at=clock_timestamp() WHERE organization_id=$1 AND id=$2 AND revision=$4 AND revision<9223372036854775807")
             .bind(a.org()?.as_uuid()).bind(id.as_uuid()).bind(command.name.as_str()).bind(command.expected.get()).execute(&mut *tx).await.map_err(db)?.rows_affected();

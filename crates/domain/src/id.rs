@@ -207,3 +207,15 @@ uuid_v7_id!(
     /// Identifies one bounded, durable provider connection check.
     ConnectionOperationId
 );
+uuid_v7_id!(
+    /// Identifies one immutable project settings revision.
+    SettingsRevisionId
+);
+uuid_v7_id!(
+    /// Identifies an independently verified project secret grant.
+    SecretGrantId
+);
+uuid_v7_id!(
+    /// Identifies one immutable secret value version, never its value.
+    SecretVersionId
+);

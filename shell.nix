@@ -49,6 +49,7 @@ in
 pkgs.mkShell {
   packages = [
     pkgs.actionlint
+    pkgs.bash
     nodejsPinned
     pkgs.cacert
     pkgs.chromium

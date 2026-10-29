@@ -12,6 +12,7 @@ pub mod organizations;
 pub mod plane_connections;
 pub mod project_management;
 pub mod project_roles;
+pub mod project_settings;
 pub mod projects;
 pub mod request_context;
 
@@ -161,6 +162,7 @@ pub fn router_with_github_lifecycle(
                 axum::http::header::RETRY_AFTER,
                 axum::http::HeaderName::from_static("x-request-id"),
                 axum::http::header::ETAG,
+                axum::http::HeaderName::from_static("x-linex-validation-field"),
                 axum::http::header::LOCATION,
             ])
             .max_age(std::time::Duration::from_secs(600));
@@ -361,6 +363,20 @@ fn project_management_router() -> Router<AuthState> {
                 .route(
                     &format!("{prefix}/{{project_id}}/provider-choices"),
                     get(p::choices::list).fallback(method_not_allowed),
+                )
+                .merge(
+                    Router::new()
+                        .route(
+                            &format!("{prefix}/{{project_id}}/settings"),
+                            get(project_settings::read)
+                                .patch(project_settings::replace)
+                                .fallback(method_not_allowed),
+                        )
+                        .route(
+                            &format!("{prefix}/{{project_id}}/settings/history"),
+                            get(project_settings::history).fallback(method_not_allowed),
+                        )
+                        .layer(DefaultBodyLimit::max(400 * 1024)),
                 )
                 .route(
                     &format!("{prefix}/{{project_id}}/state"),

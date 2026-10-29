@@ -843,3 +843,49 @@ fn incomplete_deferred_families_do_not_partially_enable() {
         ));
     }
 }
+
+#[test]
+fn project_script_bounds_are_trusted_config_and_contain_stage_defaults() {
+    let load = |minimum: &str, maximum: &str| {
+        ManagerConfig::load(
+            &MapEnvironment::test()
+                .with("LINEX_SCRIPT_TIMEOUT_MIN_SECONDS", minimum)
+                .with("LINEX_SCRIPT_TIMEOUT_MAX_SECONDS", maximum),
+            &MockSecretReader::default(),
+        )
+    };
+    let defaults = ManagerConfig::load(&MapEnvironment::test(), &MockSecretReader::default())
+        .unwrap()
+        .config
+        .defaults;
+    assert_eq!(
+        (
+            defaults.script_timeout_min_seconds,
+            defaults.script_timeout_max_seconds
+        ),
+        (1, 7200)
+    );
+    for (minimum, maximum) in [("1", "1800"), ("300", "7200"), ("60", "3600")] {
+        let config = load(minimum, maximum).unwrap().config;
+        let inputs = linex_domain::SettingsDefaults::v1(
+            config.defaults.script_timeout_min_seconds,
+            config.defaults.script_timeout_max_seconds,
+        );
+        assert!(
+            linex_domain::ProjectSettings::default()
+                .normalize_and_resolve(&inputs)
+                .is_ok()
+        );
+    }
+    for (minimum, maximum, setting) in [
+        ("0", "7200", "LINEX_SCRIPT_TIMEOUT_MIN_SECONDS"),
+        ("301", "7200", "LINEX_SCRIPT_TIMEOUT_MIN_SECONDS"),
+        ("1", "1799", "LINEX_SCRIPT_TIMEOUT_MAX_SECONDS"),
+        ("1", "0", "LINEX_SCRIPT_TIMEOUT_MAX_SECONDS"),
+        ("x", "7200", "LINEX_SCRIPT_TIMEOUT_MIN_SECONDS"),
+    ] {
+        let error = load(minimum, maximum).unwrap_err();
+        assert_eq!(error.setting(), setting);
+        assert_eq!(error.kind(), ConfigErrorKind::InvalidValue);
+    }
+}

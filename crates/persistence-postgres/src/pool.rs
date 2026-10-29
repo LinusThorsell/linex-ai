@@ -111,6 +111,9 @@ pub enum ReadinessState {
 pub struct PostgresPersistence {
     pub(crate) pool: PgPool,
     pub(crate) session_policy: SessionPolicy,
+    pub(crate) settings_defaults: linex_domain::SettingsDefaults,
+    pub(crate) script_syntax:
+        Option<std::sync::Arc<dyn linex_application::project_settings::ScriptSyntaxValidator>>,
 }
 
 impl fmt::Debug for PostgresPersistence {
@@ -150,7 +153,22 @@ impl PostgresPersistence {
         Ok(Self {
             pool,
             session_policy: SessionPolicy::default(),
+            settings_defaults: linex_domain::SettingsDefaults::v1(1, 7_200),
+            script_syntax: None,
         })
+    }
+
+    /// Inject trusted platform defaults and bounded script parser. No public
+    /// request may select either dependency.
+    #[must_use]
+    pub fn with_project_settings(
+        mut self,
+        defaults: linex_domain::SettingsDefaults,
+        syntax: std::sync::Arc<dyn linex_application::project_settings::ScriptSyntaxValidator>,
+    ) -> Self {
+        self.settings_defaults = defaults;
+        self.script_syntax = Some(syntax);
+        self
     }
 
     /// Build the runtime adapter with the validated final-format session policy.

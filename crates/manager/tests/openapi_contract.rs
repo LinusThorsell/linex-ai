@@ -45,12 +45,16 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "/api/v1/organizations/{organization_id}/projects/{project_id}".to_owned(),
             "/api/v1/organizations/{organization_id}/projects/{project_id}/provider-choices".to_owned(),
             "/api/v1/organizations/{organization_id}/projects/{project_id}/state".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/settings".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/settings/history".to_owned(),
             "/api/v1/organizations/{organization_id}/projects/{project_id}/recovery".to_owned(),
             "/api/v1/organizations/{organization_id}/projects/{project_id}/restore".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/projects".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/projects/{project_id}".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/provider-choices".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/state".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/settings".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/settings/history".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/recovery".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/restore".to_owned(),
             "/api/v1/organizations/{organization_id}".to_owned(),
@@ -472,6 +476,106 @@ fn project_contract_has_scoped_choices_exact_ids_and_explicit_lifecycle_precondi
             "artifact",
         ] {
             assert!(!value.contains(forbidden), "{schema} contains {forbidden}");
+        }
+    }
+}
+
+#[test]
+fn settings_contract_has_complete_documents_safe_fields_and_conditional_history() {
+    let document: Value = serde_json::from_str(&openapi::canonical_json().unwrap()).unwrap();
+    let schemas = &document["components"]["schemas"];
+    let requested = &schemas["ProjectSettingsDto"];
+    let required = requested["required"].as_array().unwrap();
+    assert_eq!(
+        required.len(),
+        requested["properties"].as_object().unwrap().len()
+    );
+    for field in [
+        "trigger_label",
+        "in_progress_state",
+        "done_state",
+        "target_branch",
+        "workflow_files",
+        "merge_method",
+        "delete_merged_branch",
+        "public_recursive_submodules",
+        "machine",
+        "codex_model",
+        "reasoning_effort",
+        "agent_instructions",
+        "bootstrap",
+        "app_start",
+        "validation",
+        "app_stop",
+        "evidence_policy",
+        "retention_days",
+        "concurrency",
+        "secrets",
+    ] {
+        assert!(
+            required.contains(&serde_json::json!(field)),
+            "missing required field {field}"
+        );
+    }
+    assert_eq!(requested["additionalProperties"], false);
+    assert!(
+        schemas["ReplaceSettingsRequest"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("expected_settings_number"))
+    );
+    for schema in ["SecretReferenceDto", "SettingsRevisionResponse"] {
+        let properties = schemas[schema]["properties"].as_object().unwrap();
+        for forbidden in [
+            "plaintext",
+            "ciphertext",
+            "token",
+            "password",
+            "secret_value",
+        ] {
+            assert!(!properties.contains_key(forbidden));
+        }
+    }
+    for prefix in [
+        "/api/v1/organizations/{organization_id}/projects/{project_id}",
+        "/api/v1/admin/organizations/{organization_id}/projects/{project_id}",
+    ] {
+        let update = &document["paths"][format!("{prefix}/settings")]["patch"];
+        for header in ["If-Match", "X-CSRF-Token"] {
+            assert!(
+                update["parameters"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["name"] == header && p["required"] == true)
+            );
+        }
+        for status in ["400", "412", "422", "428"] {
+            assert!(update["responses"].get(status).is_some());
+        }
+        assert!(
+            update["responses"]["422"]["headers"]
+                .get("X-Linex-Validation-Field")
+                .is_some()
+        );
+        let history = &document["paths"][format!("{prefix}/settings/history")]["get"];
+        for query in ["cursor", "limit"] {
+            assert!(
+                history["parameters"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["name"] == query && p["in"] == "query")
+            );
+        }
+        if prefix.contains("/admin/") {
+            assert!(
+                update["parameters"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["name"] == "X-Linex-Admin-Reason" && p["required"] == true)
+            );
         }
     }
 }

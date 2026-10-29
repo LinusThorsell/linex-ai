@@ -639,6 +639,20 @@
     </p>
   </header>
   <nav aria-label="Project navigation" class="flex flex-wrap gap-2">
+    {#if projectId && canConfigure && !recoveryView}
+      <Button
+        href={administrative
+          ? resolve('/admin/organizations/[organization_id]/projects/[project_id]/settings', {
+              organization_id: organizationId,
+              project_id: projectId,
+            })
+          : resolve('/organizations/[organization_id]/projects/[project_id]/settings', {
+              organization_id: organizationId,
+              project_id: projectId,
+            })}
+        variant="outline">Settings and history</Button
+      >
+    {/if}
     <Button href={projectHref()} variant="outline">All projects</Button><Button
       href={administrative
         ? resolve('/admin/organizations/[organization_id]', { organization_id: organizationId })

@@ -86,10 +86,10 @@ readiness blocker preserved. GitHub selection does not imply initialization or
 permission readiness: unchecked, empty, denied, archived or disabled repositories
 cannot become ready merely by being selected.
 
-M3.4 does not fabricate the prerequisites assigned to later packages. Settings and
-script validation (M3.5), Plane setup/webhooks/labels/state mappings (M3.6), healthy
-Codex credentials, machine selection and secret validation remain explicit
-blockers. Production enablement remains refused until authoritative validators
+[M3.5 settings validation](project-settings.md) supplies its blocker only after a
+validated immutable snapshot has current mappings, selected states and a target
+branch. Plane setup/webhooks/labels/state verification (M3.6), healthy Codex
+credentials, machine selection and secret validation remain explicit blockers. Production enablement remains refused until authoritative validators
 supply every prerequisite. A suspended organization cannot enable work through
 administrative recovery authority either. There is no public success override or
 healthy fake.
@@ -118,7 +118,7 @@ available to their other projects. Physical purge and tombstones remain M9.6a.
 
 The explicit integration contracts are:
 
-- `ProjectWorkInterlock`: schema 12 has no task persistence, explicitly represented
+- `ProjectWorkInterlock`: schema 13 has no task persistence, explicitly represented
   by `BeforeTaskPersistence`. M4 must replace that adapter observation with the
   authoritative nonterminal-task query under the same project lock. Nonterminal
   includes awaiting feedback/review, regardless of worker occupancy; only

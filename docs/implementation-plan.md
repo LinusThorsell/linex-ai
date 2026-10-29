@@ -1151,6 +1151,66 @@ Milestone 3 remain incomplete. The
 [correction/evidence map](requirements-traceability.md#m34-review-corrections)
 tracks implementation, regression and verification for each review finding.
 
+### M3.5 implementation record — complete (2026-10-29)
+
+M3.5 implements immutable project settings under
+[ADR-0020](adr/0020-immutable-project-settings.md) and the
+[settings guide](development/project-settings.md). SQL changes are confined to
+forward migration **13**, `00000000000013_immutable_project_settings.sql`.
+Migrations **1–12 remain byte-for-byte unchanged**; the freeze checker now pins
+migrations 1–13 explicitly; later SQL corrections require 14 or higher. Manager compatibility requires schema 13, including 38
+forced-RLS product tables and 74 policies. The eleven ADR-0016 helper identities
+remain unchanged, with no business trigger or production routine caller.
+
+The Rust model covers all v1 fields, explicit inheritance, normalized complete
+replacement documents, immutable defaults/effective values, and requested model
+and reasoning settings without pretending discovery succeeded. The product owner
+approved deployment-configured 1–7,200-second timeout bounds on 2026-10-29. The
+bounded Bash parser validates syntax without executing commands or expansions.
+The project aggregate lock and revision protect settings, mappings and lifecycle
+together; mapping changes append a settings snapshot once a head exists. Audit
+contains safe revision/reference metadata only.
+
+Owner/Operator configuration and separate reasoned, scoped administrator routes
+supply current/history reads, numeric revisions, strong ETags, required If-Match,
+412 conflicts, bounded cursor history and stable extractor errors. The generated
+client drives the complete Svelte editor, including inherited/effective previews,
+field feedback, conflict-preserved edits and immutable history. Every async UI
+completion checks organization and route generation, including CSRF acquisition.
+
+The application pin/reference contract retains exact resolution for ordinary
+retry/revision and selects a fresh eligible head for initial/restart. M4 owns the
+authorized task transaction, locking and actual task/execution foreign keys; this
+package adds none of those tables. M5.4 must verify referenced grants/versions and
+the current project grant generation. Plane setup, Codex health, machine and
+secret prerequisites remain explicit blockers; no public input can make them
+healthy. M3.6 and Milestone 3 remain incomplete.
+
+M3.5 is complete. Verification uses the root Nix shell. The following gates
+passed, including final unit and integration reruns after the test-helper refactor:
+
+| Gate                                               | Evidence                                                                                                                                                                                                                                                                                                   |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Focused tests and `make test-unit`                 | Domain resolution/boundaries/strict inheritance, task pins, parser non-execution, DTOs, configuration and HTTP/OpenAPI contracts; 254 Rust tests and 139 repository-policy cases passed.                                                                                                                   |
+| `make test-integration`                            | Eight runtime-role PostgreSQL aggregate contracts plus real Plane/GitHub HTTP verticals; clean and every upgrade prefix through 12, RLS/grants/catalogs/helper boundaries, forced settings race, rollback, immutable history, mapping/readiness/revocation, pooled context and indexed keyset plan passed. |
+| `make fmt`, `make lint`                            | Formatting, architecture/database/migration boundaries, all-target Rust check/Clippy, ESLint, strict TypeScript and Svelte check passed with zero Svelte errors or warnings.                                                                                                                               |
+| Svelte autofix and `make test-e2e`                 | All six changed components passed the official Svelte 5.56.10 autofixer with no issues or suggestions. All 72 isolated Chromium cases passed, including 16 settings cases, keyboard/axe/mobile and delayed organization/route/CSRF response guards. Retries remained disabled.                             |
+| `make generate`, `make generate-check`             | Generated OpenAPI/client reviewed; existing operations and schemas are structurally unchanged and the settings contract is additive. Deterministic two-run drift checks passed.                                                                                                                            |
+| `make compose-smoke`, `make compose-smoke-failure` | Schema-13 migration/readiness, hot reload/HMR, private storage, availability fakes, proxy, persistence and exact cleanup passed; bounded failure/canary detection and cleanup passed.                                                                                                                      |
+| Supply chain and final review                      | `make check-versions`, `make check-license`, `make check-targets`, `make check-secrets` and `git diff --check` passed. Tracked and untracked files were reviewed; migrations 1–12 were compared byte-for-byte to HEAD. The disposable catalog fixture was removed by verified identity.                    |
+
+Review runs found and fixed strict inheritance extra-field acceptance, stale
+schema/catalog expectations, and an oversized database test helper. One initial
+full browser run passed 71/72 cases: existing `auth.spec.ts:510` returned SSR 500
+on initial navigation. Its cause was not established before cleanup; the harness
+now retains bounded UI server diagnostics on failure. A standalone full rerun
+passed all 72 cases without retries. No M3.5 acceptance criterion remains
+unverified; optional live-provider qualification was not run and remains outside
+this fake-backed package.
+
+The [M3.5 correction map](requirements-traceability.md#m35-acceptance-and-review-corrections)
+links each implementation finding to its regression and verification target.
+
 ## Milestone 4 — Tasks and durable orchestration
 
 | Package                                                       | Relevant spec                                       | Dependencies     | Concrete deliverables                                                                                                                                                                                                                                                                                                                                                                                                                       | Required tests                                                                                                                                                                                                                                                                                                                                  | Completion criteria                                                                                                                                                                                                                                                                                                                      | Security implications                                                                                                                                                                                         |

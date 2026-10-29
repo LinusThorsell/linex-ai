@@ -127,6 +127,7 @@ pub struct ApiErrorEnvelope {
 pub struct ApiError {
     public: PublicError,
     retry_after_seconds: Option<u32>,
+    validation_field: Option<&'static str>,
 }
 
 impl ApiError {
@@ -135,6 +136,7 @@ impl ApiError {
         Self {
             public: PublicError::new(code, request_id),
             retry_after_seconds: None,
+            validation_field: None,
         }
     }
 
@@ -147,6 +149,17 @@ impl ApiError {
         Self {
             public: PublicError::new(code, request_id),
             retry_after_seconds: Some(retry_after_seconds),
+            validation_field: None,
+        }
+    }
+
+    /// A static field identifier supplements the unchanged safe error envelope.
+    #[must_use]
+    pub const fn with_validation_field(request_id: CorrelationId, field: &'static str) -> Self {
+        Self {
+            public: PublicError::new(ErrorCode::ValidationFailed, request_id),
+            retry_after_seconds: None,
+            validation_field: Some(field),
         }
     }
 
@@ -212,6 +225,7 @@ impl From<DiagnosticError> for ApiError {
         Self {
             public: value.into_public(),
             retry_after_seconds: None,
+            validation_field: None,
         }
     }
 }
@@ -220,7 +234,13 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.status();
         let retry_after_seconds = self.retry_after_seconds;
+        let validation_field = self.validation_field;
         let mut response = (status, Json(self.envelope())).into_response();
+        if let Some(field) = validation_field {
+            response
+                .headers_mut()
+                .insert("X-Linex-Validation-Field", HeaderValue::from_static(field));
+        }
         if status == StatusCode::TOO_MANY_REQUESTS
             && let Some(seconds) = retry_after_seconds
         {

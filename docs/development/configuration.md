@@ -130,3 +130,19 @@ Every secret file must be a readable regular file, is type-checked before and af
 ## PostgreSQL runtime behavior
 
 The runtime pool opens lazily with zero minimum connections, a five-second acquisition timeout, ten-minute idle timeout, thirty-minute maximum lifetime, and test-before-acquire. Each connection sets UTC, `search_path=pg_catalog,linex`, `row_security=on`, and empty Linex authorization settings. Readiness performs a new three-second-bounded compatibility check on every request. See [the PostgreSQL operations guide](../operations/postgresql.md).
+
+## Project settings resolution inputs
+
+M3.5 captures `LINEX_DEFAULT_ARTIFACT_RETENTION_DAYS` (default 30, 1–90) and
+`LINEX_DEFAULT_PROJECT_CONCURRENCY` (default 1, 1–5) in every newly resolved project
+settings revision. Historical effective settings and task pins never consult later
+deployment defaults. The local Compose Manager forwards these values explicitly.
+
+Trusted deployment bounds `LINEX_SCRIPT_TIMEOUT_MIN_SECONDS` and
+`LINEX_SCRIPT_TIMEOUT_MAX_SECONDS` default to 1 and 7200, as approved by the product
+owner on 2026-10-28. The minimum must be 1–300 and maximum at least 1800 so the
+bootstrap/app-start/validation/app-stop defaults (1200/600/1800/300 seconds) remain
+valid. All effective per-stage overrides must fall within the configured inclusive
+range. Each revision captures that range. M9.5 owns future revisioned platform
+administration. See [project settings](project-settings.md) for exact document,
+normalization, parser and later-consumer contracts.
