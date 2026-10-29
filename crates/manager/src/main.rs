@@ -118,12 +118,22 @@ async fn serve() -> Result<(), StartupError> {
             loaded.config.session.inactivity_timeout,
             loaded.config.session.absolute_lifetime,
         )?;
+        let mut settings_defaults = linex_domain::SettingsDefaults::v1(
+            loaded.config.defaults.script_timeout_min_seconds,
+            loaded.config.defaults.script_timeout_max_seconds,
+        );
+        settings_defaults.retention_days = loaded.config.defaults.artifact_retention_days;
+        settings_defaults.concurrency = u16::from(loaded.config.defaults.project_concurrency);
         Some(Arc::new(
             PostgresPersistence::connect_lazy_with_session_policy(
                 options,
                 pool_config,
                 session_policy,
-            )?,
+            )?
+            .with_project_settings(
+                settings_defaults,
+                Arc::new(linex_manager::script_syntax::BashSyntaxValidator::default()),
+            ),
         ))
     } else {
         None

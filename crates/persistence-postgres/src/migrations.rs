@@ -13,8 +13,8 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 12;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 12;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 13;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 13;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
@@ -40,6 +40,8 @@ const MIGRATION_11: &str =
     include_str!("../../../migrations/00000000000011_github_webhook_admission.sql");
 const MIGRATION_12: &str =
     include_str!("../../../migrations/00000000000012_project_mappings_lifecycle.sql");
+const MIGRATION_13: &str =
+    include_str!("../../../migrations/00000000000013_immutable_project_settings.sql");
 
 // Independently pinned from Git commit 83647b5. These are deliberately not
 // derived from Git, the current migration files, or SQLx's embedded migrator.
@@ -147,6 +149,13 @@ pub(crate) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("project mappings lifecycle"),
             MigrationType::Simple,
             MIGRATION_12.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            13,
+            Cow::Borrowed("immutable project settings"),
+            MigrationType::Simple,
+            MIGRATION_13.into_sql_str(),
             false,
         ),
     ]);

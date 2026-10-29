@@ -107,6 +107,16 @@ export type CurrentOrganizationResponse = OrganizationResponse & {
   role: OrganizationRoleDto;
 };
 
+export type CurrentSettingsResponse = {
+  defaults: SettingsDefaultsDto;
+  head: null | SettingsRevisionResponse;
+  initial: ProjectSettingsDto;
+  /**
+   * Current project aggregate revision; also the `ETag` for conditional save.
+   */
+  revision: number;
+};
+
 export type CurrentUserResponse = {
   display_name?: string | null;
   github_login: string;
@@ -125,6 +135,38 @@ export type EditProjectRequest = {
   display_name: string;
   mappings: null | ProjectMappingsDto;
 };
+
+export type EffectiveProjectSettingsDto = {
+  agent_instructions: string;
+  app_start: EffectiveScriptDto;
+  app_stop: EffectiveScriptDto;
+  bootstrap: EffectiveScriptDto;
+  codex_model: string | null;
+  concurrency: number;
+  delete_merged_branch: boolean;
+  done_state: string | null;
+  evidence_policy: EvidencePolicyDto;
+  in_progress_state: string | null;
+  machine: null | MachineSelectionDto;
+  merge_method: MergeMethodDto;
+  public_recursive_submodules: boolean;
+  reasoning_effort: string | null;
+  retention_days: number;
+  secrets: Array<SecretReferenceDto>;
+  target_branch: string | null;
+  trigger_label: string;
+  validation: EffectiveScriptDto;
+  workflow_files: WorkflowPolicyDto;
+};
+
+export type EffectiveScriptDto = {
+  body: string;
+  timeout_seconds: number;
+};
+
+export type EnvironmentStageDto = 'bootstrap' | 'codex' | 'app_start' | 'validation' | 'app_stop';
+
+export type EvidencePolicyDto = 'auto' | 'required' | 'disabled';
 
 export type GitAuthorizationResponse = {
   authorization_url?: string | null;
@@ -213,6 +255,13 @@ export type LogoutRequest = {
   [key: string]: never;
 };
 
+export type MachineSelectionDto = {
+  architecture: string;
+  image: string;
+  location: string;
+  server_type: string;
+};
+
 export type MembershipPageResponse = {
   items: Array<MembershipResponse>;
   next_cursor?: string | null;
@@ -227,6 +276,8 @@ export type MembershipResponse = {
   role: OrganizationRoleDto;
   suspended_user: boolean;
 };
+
+export type MergeMethodDto = 'squash' | 'merge' | 'rebase';
 
 export type OrganizationAccessDto = 'none' | 'available';
 
@@ -354,6 +405,33 @@ export type ProjectRoleAssignmentResponse = {
 
 export type ProjectRoleDto = 'operator' | 'developer' | 'viewer';
 
+/**
+ * All fields are required when deserializing a replacement document. Initial
+ * application construction uses Default; PATCH omission cannot erase overrides.
+ */
+export type ProjectSettingsDto = {
+  agent_instructions: SettingDtoString;
+  app_start: ScriptSettingDto;
+  app_stop: ScriptSettingDto;
+  bootstrap: ScriptSettingDto;
+  codex_model: string | null;
+  concurrency: SettingDtoU16;
+  delete_merged_branch: SettingDtoBool;
+  done_state: string | null;
+  evidence_policy: SettingDtoEvidencePolicyDto;
+  in_progress_state: string | null;
+  machine: SettingDtoOptionMachineSelectionDto;
+  merge_method: SettingDtoMergeMethodDto;
+  public_recursive_submodules: SettingDtoBool;
+  reasoning_effort: string | null;
+  retention_days: SettingDtoU16;
+  secrets: Array<SecretReferenceDto>;
+  target_branch: SettingDtoOptionString;
+  trigger_label: SettingDtoString;
+  validation: ScriptSettingDto;
+  workflow_files: SettingDtoWorkflowPolicyDto;
+};
+
 export type ProjectStateChange = 'enable' | 'disable';
 
 export type ProjectSummaryResponse = {
@@ -381,9 +459,185 @@ export type RenameOrganizationRequest = {
   display_name: string;
 };
 
+export type ReplaceSettingsRequest = {
+  expected_settings_number: number | null;
+  requested: ProjectSettingsDto;
+};
+
 export type RequestPlaneOperationRequest = {
   kind: PlaneOperationKind;
   workspace_slug: string;
+};
+
+export type ScriptSettingDto = {
+  body: string;
+  timeout_seconds: SettingDtoU32;
+};
+
+/**
+ * Reference metadata only. M5 must independently authorize and verify it.
+ */
+export type SecretReferenceDto = {
+  environment_name: string | null;
+  grant_id: string;
+  stages: Array<EnvironmentStageDto>;
+  version_id: string;
+};
+
+/**
+ * Absence is represented explicitly. An empty override remains an override.
+ */
+export type SettingDtoEvidencePolicyDto =
+  | {
+      mode: 'inherit';
+    }
+  | {
+      mode: 'override';
+      value: 'auto' | 'required' | 'disabled';
+    };
+
+/**
+ * Absence is represented explicitly. An empty override remains an override.
+ */
+export type SettingDtoMergeMethodDto =
+  | {
+      mode: 'inherit';
+    }
+  | {
+      mode: 'override';
+      value: 'squash' | 'merge' | 'rebase';
+    };
+
+/**
+ * Absence is represented explicitly. An empty override remains an override.
+ */
+export type SettingDtoOptionMachineSelectionDto =
+  | {
+      mode: 'inherit';
+    }
+  | {
+      mode: 'override';
+      value: null | {
+        architecture: string;
+        image: string;
+        location: string;
+        server_type: string;
+      };
+    };
+
+/**
+ * Absence is represented explicitly. An empty override remains an override.
+ */
+export type SettingDtoOptionString =
+  | {
+      mode: 'inherit';
+    }
+  | {
+      mode: 'override';
+      value: null | string;
+    };
+
+/**
+ * Absence is represented explicitly. An empty override remains an override.
+ */
+export type SettingDtoString =
+  | {
+      mode: 'inherit';
+    }
+  | {
+      mode: 'override';
+      value: string;
+    };
+
+/**
+ * Absence is represented explicitly. An empty override remains an override.
+ */
+export type SettingDtoWorkflowPolicyDto =
+  | {
+      mode: 'inherit';
+    }
+  | {
+      mode: 'override';
+      value: 'reject' | 'allow';
+    };
+
+/**
+ * Absence is represented explicitly. An empty override remains an override.
+ */
+export type SettingDtoBool =
+  | {
+      mode: 'inherit';
+    }
+  | {
+      mode: 'override';
+      value: boolean;
+    };
+
+/**
+ * Absence is represented explicitly. An empty override remains an override.
+ */
+export type SettingDtoU16 =
+  | {
+      mode: 'inherit';
+    }
+  | {
+      mode: 'override';
+      value: number;
+    };
+
+/**
+ * Absence is represented explicitly. An empty override remains an override.
+ */
+export type SettingDtoU32 =
+  | {
+      mode: 'inherit';
+    }
+  | {
+      mode: 'override';
+      value: number;
+    };
+
+/**
+ * Versioned resolution inputs are stored with each revision. Unavailable
+ * organization machine/repository defaults remain unknown, never fabricated.
+ */
+export type SettingsDefaultsDto = {
+  agent_instructions: string;
+  concurrency: number;
+  delete_merged_branch: boolean;
+  evidence_policy: EvidencePolicyDto;
+  format_version: number;
+  machine: null | MachineSelectionDto;
+  merge_method: MergeMethodDto;
+  public_recursive_submodules: boolean;
+  retention_days: number;
+  script_timeouts: Array<number>;
+  target_branch: string | null;
+  timeout_max_seconds: number;
+  timeout_min_seconds: number;
+  trigger_label: string;
+  workflow_files: WorkflowPolicyDto;
+};
+
+export type SettingsHistoryResponse = {
+  items: Array<SettingsRevisionResponse>;
+  next_cursor?: string | null;
+};
+
+export type SettingsRevisionResponse = {
+  author_user_id: string;
+  created_at: string;
+  defaults: SettingsDefaultsDto;
+  effective: EffectiveProjectSettingsDto;
+  grant_generation: number;
+  id: string;
+  mappings: null | ProjectMappingsDto;
+  number: number;
+  requested: ProjectSettingsDto;
+  /**
+   * Project aggregate revision when the settings were appended.
+   */
+  revision: number;
 };
 
 export type TransitionRequest = {
@@ -418,6 +672,8 @@ export type ViewerProjectResponse = {
   revision: number;
   state: ProjectLifecycleDto;
 };
+
+export type WorkflowPolicyDto = 'reject' | 'allow';
 
 export type CreatePlaneConnectionRequestWritable = {
   api_key: string;
@@ -2174,6 +2430,147 @@ export type ChangeAdminProjectRoleResponses = {
 
 export type ChangeAdminProjectRoleResponse =
   ChangeAdminProjectRoleResponses[keyof ChangeAdminProjectRoleResponses];
+
+export type AdminReadProjectSettingsData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/settings';
+};
+
+export type AdminReadProjectSettingsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReadProjectSettingsError =
+  AdminReadProjectSettingsErrors[keyof AdminReadProjectSettingsErrors];
+
+export type AdminReadProjectSettingsResponses = {
+  200: CurrentSettingsResponse;
+};
+
+export type AdminReadProjectSettingsResponse =
+  AdminReadProjectSettingsResponses[keyof AdminReadProjectSettingsResponses];
+
+export type AdminReplaceProjectSettingsData = {
+  body: ReplaceSettingsRequest;
+  headers: {
+    /**
+     * Required strong project aggregate ETag
+     */
+    'If-Match': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/settings';
+};
+
+export type AdminReplaceProjectSettingsErrors = {
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReplaceProjectSettingsError =
+  AdminReplaceProjectSettingsErrors[keyof AdminReplaceProjectSettingsErrors];
+
+export type AdminReplaceProjectSettingsResponses = {
+  200: SettingsRevisionResponse;
+};
+
+export type AdminReplaceProjectSettingsResponse =
+  AdminReplaceProjectSettingsResponses[keyof AdminReplaceProjectSettingsResponses];
+
+export type AdminProjectSettingsHistoryData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/settings/history';
+};
+
+export type AdminProjectSettingsHistoryErrors = {
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminProjectSettingsHistoryError =
+  AdminProjectSettingsHistoryErrors[keyof AdminProjectSettingsHistoryErrors];
+
+export type AdminProjectSettingsHistoryResponses = {
+  200: SettingsHistoryResponse;
+};
+
+export type AdminProjectSettingsHistoryResponse =
+  AdminProjectSettingsHistoryResponses[keyof AdminProjectSettingsHistoryResponses];
 
 export type AdminChangeProjectStateData = {
   body: ChangeProjectStateRequest;
@@ -4080,6 +4477,139 @@ export type RestoreProjectResponses = {
 };
 
 export type RestoreProjectResponse = RestoreProjectResponses[keyof RestoreProjectResponses];
+
+export type ReadProjectSettingsData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/projects/{project_id}/settings';
+};
+
+export type ReadProjectSettingsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReadProjectSettingsError = ReadProjectSettingsErrors[keyof ReadProjectSettingsErrors];
+
+export type ReadProjectSettingsResponses = {
+  200: CurrentSettingsResponse;
+};
+
+export type ReadProjectSettingsResponse =
+  ReadProjectSettingsResponses[keyof ReadProjectSettingsResponses];
+
+export type ReplaceProjectSettingsData = {
+  body: ReplaceSettingsRequest;
+  headers: {
+    /**
+     * Required strong project aggregate ETag
+     */
+    'If-Match': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/projects/{project_id}/settings';
+};
+
+export type ReplaceProjectSettingsErrors = {
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReplaceProjectSettingsError =
+  ReplaceProjectSettingsErrors[keyof ReplaceProjectSettingsErrors];
+
+export type ReplaceProjectSettingsResponses = {
+  200: SettingsRevisionResponse;
+};
+
+export type ReplaceProjectSettingsResponse =
+  ReplaceProjectSettingsResponses[keyof ReplaceProjectSettingsResponses];
+
+export type ProjectSettingsHistoryData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/organizations/{organization_id}/projects/{project_id}/settings/history';
+};
+
+export type ProjectSettingsHistoryErrors = {
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ProjectSettingsHistoryError =
+  ProjectSettingsHistoryErrors[keyof ProjectSettingsHistoryErrors];
+
+export type ProjectSettingsHistoryResponses = {
+  200: SettingsHistoryResponse;
+};
+
+export type ProjectSettingsHistoryResponse =
+  ProjectSettingsHistoryResponses[keyof ProjectSettingsHistoryResponses];
 
 export type ChangeProjectStateData = {
   body: ChangeProjectStateRequest;

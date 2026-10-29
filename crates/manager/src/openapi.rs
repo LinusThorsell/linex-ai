@@ -115,6 +115,9 @@ use crate::http::{
         ,crate::http::project_management::recovery
         ,crate::http::project_management::restore
         ,crate::http::project_management::choices::list
+        ,crate::http::project_settings::read
+        ,crate::http::project_settings::replace
+        ,crate::http::project_settings::history
     ),
     components(schemas(
         ProjectChoiceProvider,ProjectProviderChoiceResponse,ProjectProviderChoicePageResponse,

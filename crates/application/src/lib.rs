@@ -52,3 +52,4 @@ pub use tenancy::{
     decide_project_role_assignment_target, plan_membership_mutation,
 };
 pub use tenant_job::{TenantJob, TenantJobScope};
+pub mod project_settings;

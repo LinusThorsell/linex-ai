@@ -577,7 +577,7 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 12 ||
+    currentHistoryRows.length !== 13 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
@@ -1204,8 +1204,8 @@ ANALYZE linex.project_role_assignments;
   const cases = inventory
     .split('\n')
     .filter((line) => line.includes('postgres_m') && line.includes(': test'));
-  if (cases.length !== 7)
-    fail(`expected exactly seven PostgreSQL contract entry points, found ${cases.length}`);
+  if (cases.length !== 8)
+    fail(`expected exactly eight PostgreSQL contract entry points, found ${cases.length}`);
 
   const testOutput = run(
     'cargo',
@@ -1221,8 +1221,8 @@ ANALYZE linex.project_role_assignments;
     ],
     { env: testEnvironment, timeout: 300_000 },
   );
-  if (!testOutput.includes('7 passed'))
-    fail('PostgreSQL suite did not execute all seven contract entry points');
+  if (!testOutput.includes('8 passed'))
+    fail('PostgreSQL suite did not execute all eight contract entry points');
   assertNoCanary(testOutput, 'PostgreSQL test output');
   const planeVertical = run(
     'cargo',

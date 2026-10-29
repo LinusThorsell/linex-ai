@@ -101,6 +101,8 @@ impl BrowserBackend {
 
     fn auth_state(self: &Arc<Self>, secure: bool) -> AuthState {
         AuthState {
+            project_settings: None,
+            platform_project_settings: None,
             projects: None,
             platform_projects: None,
             plane_connections: None,

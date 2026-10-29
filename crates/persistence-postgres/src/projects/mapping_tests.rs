@@ -3,7 +3,7 @@ use super::*;
 use linex_application::projects::{ProjectChoiceKind, ProjectChoicePosition, ProjectMappings};
 use linex_domain::{ConnectionOperationId, CredentialVersionId, ProviderConnectionId};
 
-async fn provider_rows(
+pub(super) async fn provider_rows(
     migration: &str,
     owner: OrganizationOwnerContext,
     offset: i64,
@@ -44,7 +44,7 @@ async fn provider_rows(
     }
 }
 
-async fn enable(
+pub(super) async fn enable(
     p: &PostgresPersistence,
     context: linex_application::TenantContext,
     project: ProjectId,

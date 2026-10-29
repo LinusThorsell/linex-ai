@@ -536,3 +536,5 @@ async fn expired_creation_key(
         .unwrap();
     }
 }
+#[path = "settings_tests.rs"]
+mod settings_contract;

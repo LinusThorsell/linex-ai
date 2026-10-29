@@ -214,6 +214,25 @@ non-enumerating. Missing/invalid session is 401; non-Owner/non-admin authority
 is 403; CSRF is 403; bounded validation is 422; persistence failure is 503.
 Every response retains the same safe request-ID contract.
 
+## Immutable project settings
+
+M3.5 adds current settings GET, complete-document PATCH, and immutable history
+GET at `/api/v1/organizations/{organization_id}/projects/{project_id}/settings`
+and `/settings/history`. The corresponding `/api/v1/admin/organizations/...`
+routes use the separate reasoned, organization-scoped administrator authority.
+Ordinary configuration access requires Owner or assigned Operator authority.
+
+Current reads return the numeric project aggregate revision and strong ETag.
+PATCH requires `If-Match` plus `expected_settings_number` (explicit null for an
+unsaved head); missing conditions return 428 and stale conditions return 412.
+Every requested field must be present. Omitted or unknown fields return the
+stable 400 envelope. History is cursor-paginated at 10 records by default, up to
+25; cursors bind organization, project and access plane. Mutation uses the
+existing session/CSRF boundary. A 422 may expose the static
+`X-Linex-Validation-Field` header without submitted content or Bash diagnostics.
+See [project settings](project-settings.md) and [ADR-0020](../adr/0020-immutable-project-settings.md)
+for exact normalization, default snapshots, timeout bounds and task-pin contracts.
+
 ## Public errors and request correlation
 
 Public HTTP errors contain exactly one nested object:

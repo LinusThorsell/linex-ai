@@ -170,10 +170,29 @@ try {
     LINEX_E2E_MANAGER_URL: `http://127.0.0.1:${managerPort}`,
     LINEX_E2E_PROVIDER_URL: `http://github-oauth.localhost:${providerPort}`,
   };
-  run('corepack', ['pnpm', '--filter', '@linex/manager-ui', 'test:e2e'], {
-    env: browserEnvironment,
-    timeout: 300_000,
-  });
+  try {
+    run('corepack', ['pnpm', '--filter', '@linex/manager-ui', 'test:e2e'], {
+      env: browserEnvironment,
+      timeout: 300_000,
+    });
+  } catch (error) {
+    // Keep bounded server-side evidence before isolated cleanup removes the
+    // container. A browser's generic SSR 500 cannot identify its cause.
+    const diagnostics = spawnSync(
+      'docker',
+      [...compose, 'logs', '--no-color', '--tail', '120', 'manager-ui'],
+      {
+        cwd: root,
+        env: environment,
+        encoding: 'utf8',
+        timeout: 10_000,
+        maxBuffer: 2 * 1024 * 1024,
+      },
+    );
+    const detail = `${diagnostics.stdout ?? ''}${diagnostics.stderr ?? ''}`.slice(-8000);
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${message}\nUI server diagnostics:\n${detail}`, { cause: error });
+  }
   process.stdout.write('Browser-level fake GitHub OAuth flow and accessibility checks passed.\n');
 } finally {
   if (started) {

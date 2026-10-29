@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 idna.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
 time.workspace = true
 unicode-casefold.workspace = true

@@ -6,11 +6,14 @@ M1.5 provides the one-command development stack, M2.1 adds a behavioral GitHub O
 make dev
 ```
 
-M3.2 uses schema 9 and mounts a locally generated 32-byte AES-256-GCM key into
+The current stack uses schema 13 and mounts a locally generated 32-byte AES-256-GCM key into
 Manager. Keep that key alongside the preserved development database across
 restarts. The availability-only Plane stub does not implement connection
 discovery; Plane protocol qualification uses test-only TLS fixtures. See
 [Plane connections](plane-connections.md) for the implemented flow and scope.
+
+M3.5 adds the [project settings editor](project-settings.md); setup/provider
+readiness and task execution retain their explicit later-package prerequisites.
 
 The command requires Docker Engine and the exact Docker Compose version supplied by `shell.nix`. It renders the checked-in configuration before creating local inputs, generates synthetic credentials under ignored `.local/compose/secrets/` with mode `0600`, builds the pinned development images, starts in detached mode, and waits for every essential long-running and one-shot service. It fails rather than skipping if Docker or Compose is unavailable.
 
@@ -64,7 +67,7 @@ The stack reuses the ADR-0006 PostgreSQL 18.6 tag and digest. Its local-only boo
 - `linex_runtime`: fixed `NOLOGIN INHERIT` capability role;
 - `linex_local_manager`: constrained `LOGIN INHERIT`, with only non-settable/non-admin membership in `linex_runtime`.
 
-`postgres-bootstrap` proves the role attributes and grants before `manager-migrate` starts. The PostgreSQL health check uses loopback TCP so the image's socket-only temporary initialization server cannot release dependent services. Bootstrap also bounds and retries only PostgreSQL's unavailable/lost-connection status after that gate; credential-file, SQL, and role-contract failures remain immediate and fail closed. The migrator alone mounts both `database_runtime_url` and `database_migration_url`; it applies and verifies schema version 8. The Manager mounts only `database_runtime_url`, performs the normal readiness contract, and never owns, creates, migrates, repairs, or bypasses RLS. Plain PostgreSQL traffic is accepted only on the Compose-internal development network. Production still requires `sslmode=verify-full`, operator-owned role provisioning, and the rollout in [PostgreSQL operations](../operations/postgresql.md); the disposable integration suite continues to prove both runtime and migration TLS contracts.
+`postgres-bootstrap` proves the role attributes and grants before `manager-migrate` starts. The PostgreSQL health check uses loopback TCP so the image's socket-only temporary initialization server cannot release dependent services. Bootstrap also bounds and retries only PostgreSQL's unavailable/lost-connection status after that gate; credential-file, SQL, and role-contract failures remain immediate and fail closed. The migrator alone mounts both `database_runtime_url` and `database_migration_url`; it applies and verifies schema version 13. The Manager mounts only `database_runtime_url`, performs the normal readiness contract, and never owns, creates, migrates, repairs, or bypasses RLS. Plain PostgreSQL traffic is accepted only on the Compose-internal development network. Production still requires `sslmode=verify-full`, operator-owned role provisioning, and the rollout in [PostgreSQL operations](../operations/postgresql.md); the disposable integration suite continues to prove both runtime and migration TLS contracts.
 
 The behavioral fake returns GitHub numeric ID `4242424242`, which is the only
 local configured platform administrator, and the verified email

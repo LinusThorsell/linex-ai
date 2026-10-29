@@ -4,7 +4,7 @@
   "authority": "tooling/policies/postgres-boundary-policy.json",
   "catalog_references": [
     {
-      "line": 388,
+      "line": 398,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.can_access_organization(uuid)/function": 1
@@ -12,7 +12,7 @@
       "text_sha256": "5783f5add9dfecab0fcd9d2e206655564ac7a248a54e830d36b25741db89eb4c"
     },
     {
-      "line": 392,
+      "line": 402,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -20,7 +20,7 @@
       "text_sha256": "024aa42cde93148df257ec3eb4f4e1534d401be5fcaa2f8d22976bdbce14421e"
     },
     {
-      "line": 396,
+      "line": 406,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_can_access_user(uuid)/function": 1
@@ -28,7 +28,7 @@
       "text_sha256": "f4bf15b466ab7696c0e3be1c09df4f88c5a7509f12bff1d9bf72aa5a03a8afef"
     },
     {
-      "line": 400,
+      "line": 410,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_is_valid()/function": 1
@@ -36,7 +36,7 @@
       "text_sha256": "2654b870a920a8968590446ff891d5c8df2313b2262016a5fc5b683ea80ad36e"
     },
     {
-      "line": 404,
+      "line": 414,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_organization_id()/function": 1
@@ -44,7 +44,7 @@
       "text_sha256": "237023c279d1a6c317418fe4120c0ce297cbd4a828fbd6f53cb12264e90e324c"
     },
     {
-      "line": 408,
+      "line": 418,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_id()/function": 1
@@ -52,7 +52,7 @@
       "text_sha256": "c84df542b82d501a194d558b4e495dd4fa883cedad1b8d517a19b2bee1acaf9a"
     },
     {
-      "line": 412,
+      "line": 422,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 1
@@ -60,7 +60,7 @@
       "text_sha256": "3b942ab494740989eddb71cb99f856fd74b61425e6e68c888ef0cc0bfb3df25f"
     },
     {
-      "line": 416,
+      "line": 426,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_has_project_access(uuid,uuid)/function": 1
@@ -68,7 +68,7 @@
       "text_sha256": "86c13e278b21ba71649a89d5365f2b19da6efe5ee0e2af71e4f3bfb8e38c43b4"
     },
     {
-      "line": 420,
+      "line": 430,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_member(uuid)/function": 1
@@ -76,7 +76,7 @@
       "text_sha256": "4934ce26256dfadf412b2aa455b2794fb4bb2e5b8d75d6dbce0fc61587860296"
     },
     {
-      "line": 424,
+      "line": 434,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_owner(uuid)/function": 1
@@ -84,7 +84,7 @@
       "text_sha256": "78143e6f53284fbe8b7c8faf1f9b332c555a4e8b44ca90067ca3551fee8a7315"
     },
     {
-      "line": 428,
+      "line": 438,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1
@@ -92,7 +92,7 @@
       "text_sha256": "a862fe2d2a0e468ea07d3399708036a094aa97292676a8c09eee737057e48c4c"
     },
     {
-      "line": 715,
+      "line": 725,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -120,12 +120,12 @@
       "text_sha256": "4719d8425ea5a207fa23f406e6b68bb19a2ed9f78681aa43960be178457d7cdd"
     },
     {
-      "line": 954,
+      "line": 966,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 2
       },
-      "text_sha256": "f465b0ae75df8f55d712159dc6fabfc1fb22e5c69cdf6bae918c80ce924f0823"
+      "text_sha256": "90a4c0e6ae8cf6087156648d5fc4d42369700aa14c69ce9a2b235bf1b4877580"
     },
     {
       "line": 188,
@@ -938,6 +938,36 @@
       "name": "github_repositories_project_configuration",
       "table": "linex.github_repositories",
       "version": 12
+    },
+    {
+      "definition_sha256": "1dfa1364e1bdb39dcc4baf725dee5ad52e71f4a25bc6f589c813f03b5d278253",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000013_immutable_project_settings.sql",
+      "name": "project_settings_revisions_configuration",
+      "table": "linex.project_settings_revisions",
+      "version": 13
+    },
+    {
+      "definition_sha256": "5657b413e1d063fe7150f13f8be803e3841675e32aa2ab017e98dc4b79d27d47",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000013_immutable_project_settings.sql",
+      "name": "project_settings_heads_configuration",
+      "table": "linex.project_settings_heads",
+      "version": 13
     }
   ],
   "routine_definitions": [
@@ -3148,6 +3178,36 @@
       "name": "github_repositories_project_configuration",
       "table": "linex.github_repositories",
       "version": 12
+    },
+    {
+      "definition_sha256": "1dfa1364e1bdb39dcc4baf725dee5ad52e71f4a25bc6f589c813f03b5d278253",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000013_immutable_project_settings.sql",
+      "name": "project_settings_revisions_configuration",
+      "table": "linex.project_settings_revisions",
+      "version": 13
+    },
+    {
+      "definition_sha256": "5657b413e1d063fe7150f13f8be803e3841675e32aa2ab017e98dc4b79d27d47",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000013_immutable_project_settings.sql",
+      "name": "project_settings_heads_configuration",
+      "table": "linex.project_settings_heads",
+      "version": 13
     }
   ],
   "rust_call_sites": [],

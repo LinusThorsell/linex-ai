@@ -35,3 +35,6 @@ pub use tenancy::{
 pub use time::{TimestampError, UtcTimestamp};
 pub mod project;
 pub use project::*;
+pub mod project_settings;
+pub use id::{SecretGrantId, SecretVersionId, SettingsRevisionId};
+pub use project_settings::*;

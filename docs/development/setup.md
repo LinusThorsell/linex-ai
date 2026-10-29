@@ -9,9 +9,12 @@ implementation-plan order; migrations 1–8 remain immutable.
 
 M3.2 adds organization Plane connections and the prerequisite AES-256-GCM keyring.
 The local helper generates a mounted 32-byte development encryption key and
-Manager uses schema 9 after the explicit migrator. See
+The current Manager uses schema 13 after the explicit migrator. See
 [Plane connections](plane-connections.md) for workspace selection, write-only
 keys, safe health, durable polling, shared limits, and the M5.1 rotation split.
+M3.5 adds [immutable project settings](project-settings.md), conditional saves,
+configuration history and bounded Bash syntax validation. Migrations 1–13 are
+frozen; later SQL corrections require migration 14 or higher.
 Production supplies independent mounted active/previous key material; never copy
 the local synthetic key into a deployment.
 

@@ -30,6 +30,10 @@ export const FROZEN_MIGRATIONS = Object.freeze({
     '3d7a9f99a06f47474b5df1fd9881502d452609823c23b7aacc49b40fd643f2ae576566e3ca016451889613baa6735bb2',
   '00000000000011_github_webhook_admission.sql':
     '52c7ae0fb7f7847f87d7fb489904511af0e1111705d73a0e8f35ad2da4ab58244ab3b2d00d086222c7bf0be9c1fe1414',
+  '00000000000012_project_mappings_lifecycle.sql':
+    'e58fdb37248d256d3011b63f901826f47d3d508632030b5c7d0789adb578249f561ba11135a77a80d15051f28b16fe6b',
+  '00000000000013_immutable_project_settings.sql':
+    '4c6fbdaef59f3260b5385fba9b565d3991c51ba2175263128f4991fd35da0368bc4e16ad45dac6ce420af1b70dba3342',
 });
 
 export const FROZEN_EXECUTABLE_BINDINGS = Object.freeze(
@@ -50,8 +54,8 @@ export const FROZEN_EXECUTABLE_BINDINGS = Object.freeze(
 
 function fail(detail) {
   throw new Error(
-    `Migration baseline 1-11 is frozen: ${detail}. ` +
-      'Do not edit, rename, remove, or replace a frozen migration; add a new forward migration numbered 12 or later.',
+    `Migration baseline 1-13 is frozen: ${detail}. ` +
+      'Do not edit, rename, remove, or replace a frozen migration; add a new forward migration numbered 14 or later.',
   );
 }
 
@@ -68,7 +72,7 @@ export function validateFrozenMigrations(entries) {
     byName.set(entry.name, entry.bytes);
 
     const version = migrationVersion(entry.name);
-    if (version !== null && version >= 1 && version <= 11 && !frozenNames.has(entry.name)) {
+    if (version !== null && version >= 1 && version <= 13 && !frozenNames.has(entry.name)) {
       fail(`unexpected filename ${entry.name} occupies frozen version ${version}`);
     }
   }
@@ -156,6 +160,6 @@ const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === pr
 if (invokedDirectly) {
   checkRepositoryMigrations();
   console.log(
-    `${relative(root, migrationsDirectory)}/ migrations 1-11 and their executable Rust bindings match the frozen manifest.`,
+    `${relative(root, migrationsDirectory)}/ migrations 1-13 and their executable Rust bindings match the frozen manifest.`,
   );
 }

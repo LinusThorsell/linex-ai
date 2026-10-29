@@ -1673,7 +1673,7 @@ async fn postgres_m2_2_contract() {
 
     // Every exact current-baseline prefix must upgrade through the same
     // embedded forward-only path; no prefix needs history repair.
-    for through in 1..=11 {
+    for through in 1..=12 {
         reset_schema(&migration_url).await;
         let mut prefix_connection = migration_connection(&migration_url).await;
         embedded_migrator()
@@ -1688,7 +1688,10 @@ async fn postgres_m2_2_contract() {
                 .fetch_all(&mut upgraded_connection)
                 .await
                 .unwrap();
-        assert_eq!(upgraded_versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(
+            upgraded_versions,
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        );
     }
 
     // Every distinguishable valid prefix from the abandoned 83647b5 history
@@ -3835,7 +3838,7 @@ async fn postgres_m2_2_contract() {
         "UPDATE linex._sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
         "DELETE FROM linex._sqlx_migrations WHERE version = 1",
         "UPDATE linex._sqlx_migrations SET checksum = decode('77231ea9ae3160a549ca31b93b8696fa727522b1b0611ad23fc4e96cf42156e270c57e267a07a0d3285206f8e0193ca4', 'hex') WHERE version = 3",
-        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (13, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
+        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (14, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
     ] {
         reset_schema(&migration_url).await;
         migrate(&runtime_url, &migration_url).await;
@@ -3932,7 +3935,10 @@ async fn postgres_m2_2_contract() {
             .fetch_all(&mut connection)
             .await
             .unwrap();
-    assert_eq!(applied_versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert_eq!(
+        applied_versions,
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    );
 
     // A deliberately slow SQLx migration proves advisory-lock serialization.
     connection
@@ -7120,7 +7126,7 @@ async fn postgres_m2_5_contract() {
     .fetch_one(&mut upgraded)
     .await
     .unwrap();
-    assert_eq!(upgrade_state, (1, 1, 36));
+    assert_eq!(upgrade_state, (1, 1, 38));
     drop(upgraded);
 
     reset_schema(&migration_url).await;
