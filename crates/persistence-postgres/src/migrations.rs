@@ -13,8 +13,8 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 14;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 14;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 16;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 16;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
@@ -44,6 +44,12 @@ const MIGRATION_13: &str =
     include_str!("../../../migrations/00000000000013_immutable_project_settings.sql");
 const MIGRATION_14: &str =
     include_str!("../../../migrations/00000000000014_project_setup_readiness.sql");
+
+const MIGRATION_15: &str =
+    include_str!("../../../migrations/00000000000015_task_execution_foundation.sql");
+
+const MIGRATION_16: &str =
+    include_str!("../../../migrations/00000000000016_shared_provider_deliveries.sql");
 
 // Independently pinned from Git commit 83647b5. These are deliberately not
 // derived from Git, the current migration files, or SQLx's embedded migrator.
@@ -169,6 +175,20 @@ pub(crate) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("project setup readiness"),
             MigrationType::Simple,
             MIGRATION_14.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            15,
+            Cow::Borrowed("task execution foundation"),
+            MigrationType::Simple,
+            MIGRATION_15.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            16,
+            Cow::Borrowed("shared provider deliveries"),
+            MigrationType::Simple,
+            MIGRATION_16.into_sql_str(),
             false,
         ),
     ]);

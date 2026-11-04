@@ -36,6 +36,10 @@ export const FROZEN_MIGRATIONS = Object.freeze({
     '4c6fbdaef59f3260b5385fba9b565d3991c51ba2175263128f4991fd35da0368bc4e16ad45dac6ce420af1b70dba3342',
   '00000000000014_project_setup_readiness.sql':
     'fb399bb7fcdeeff1297f96039ca2b1d1b58d7f7580222b18097c6e9ece05cf4edaaf52ebca969d758ea996c5e3cc0229',
+  '00000000000015_task_execution_foundation.sql':
+    'cf1fdbece6fe38cf6d7fc730178dbf22f35feac95a87180f8a79aad3c922650a732bfe06ef6d70325ea5a6b24297f728',
+  '00000000000016_shared_provider_deliveries.sql':
+    '7b60d4266159f472edffc5c5c6f035a1f700a55e4e3135bd501822e5496c63cb660653b1fd7d736225a4fca0d2ba3b70',
 });
 
 export const FROZEN_EXECUTABLE_BINDINGS = Object.freeze(
@@ -56,8 +60,8 @@ export const FROZEN_EXECUTABLE_BINDINGS = Object.freeze(
 
 function fail(detail) {
   throw new Error(
-    `Migration baseline 1-14 is frozen: ${detail}. ` +
-      'Do not edit, rename, remove, or replace a frozen migration; add a new forward migration numbered 15 or later.',
+    `Migration baseline 1-16 is frozen: ${detail}. ` +
+      'Do not edit, rename, remove, or replace a frozen migration; add a new forward migration numbered 17 or later.',
   );
 }
 
@@ -162,6 +166,6 @@ const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === pr
 if (invokedDirectly) {
   checkRepositoryMigrations();
   console.log(
-    `${relative(root, migrationsDirectory)}/ migrations 1-14 and their executable Rust bindings match the frozen manifest.`,
+    `${relative(root, migrationsDirectory)}/ migrations 1-16 and their executable Rust bindings match the frozen manifest.`,
   );
 }

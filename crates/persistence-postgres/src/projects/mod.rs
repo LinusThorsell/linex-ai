@@ -302,10 +302,17 @@ async fn configuration(
     })
 }
 
-/// No task table exists in schema 13. M4's task repository must replace this
-/// explicit seam with a nonterminal query while holding this same project lock.
-fn work_interlock_under_project_lock() -> ProjectWorkInterlock {
-    ProjectWorkInterlock::BeforeTaskPersistence
+/// Called only while the authoritative project aggregate is locked. Task
+/// creation takes that same lock, so remapping cannot race a new task.
+async fn work_interlock_under_project_lock(
+    tx: &mut Tx<'_>,
+    org: OrganizationId,
+    project: ProjectId,
+) -> Result<ProjectWorkInterlock, ProjectFailure> {
+    let count=sqlx::query_scalar::<_,i64>("SELECT count(*) FROM linex.tasks WHERE organization_id=$1 AND project_id=$2 AND lifecycle_state NOT IN ('completed','canceled','failed')").bind(org.as_uuid()).bind(project.as_uuid()).fetch_one(&mut **tx).await.map_err(db)?;
+    Ok(ProjectWorkInterlock::NonterminalTasks(
+        u64::try_from(count).map_err(internal)?,
+    ))
 }
 fn mapping_audit(value: Option<&ProjectMappings>) -> serde_json::Value {
     value.map_or(serde_json::Value::Null,|mapping|json!({"plane_connection_id":mapping.plane_connection_id,"plane_discovery_id":mapping.plane_discovery_id,"plane_workspace":mapping.plane_workspace,"plane_project_id":mapping.plane_project_id,"github_connection_id":mapping.github_connection_id,"github_repository_id":mapping.github_repository_id.to_string()}))
@@ -485,7 +492,9 @@ impl PostgresPersistence {
         guard_project_remap(
             old.lifecycle,
             resources_changed,
-            work_interlock_under_project_lock().nonterminal_count(),
+            work_interlock_under_project_lock(&mut tx, a.org()?, id)
+                .await?
+                .nonterminal_count(),
         )?;
         if let Some(m) = &command.mappings {
             if previous.as_ref() != Some(m) {

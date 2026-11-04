@@ -290,18 +290,16 @@ impl From<ProjectPolicyError> for ProjectFailure {
     }
 }
 
-/// M4 must replace `BeforeTaskPersistence` with a locked authoritative task query
+/// M4.1 supplies a locked authoritative task query
 /// in the same transaction as mapping edits. A zero count is not a readiness claim.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProjectWorkInterlock {
-    BeforeTaskPersistence,
     NonterminalTasks(u64),
 }
 impl ProjectWorkInterlock {
     #[must_use]
     pub const fn nonterminal_count(self) -> u64 {
         match self {
-            Self::BeforeTaskPersistence => 0,
             Self::NonterminalTasks(count) => count,
         }
     }

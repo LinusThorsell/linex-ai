@@ -1288,6 +1288,106 @@ no Milestone 4 implementation.
 | **M4.6 Task APIs, timeline, and live updates**                | §§4.4, 18–19                                        | M2.5, M4.1–M4.5  | Cursor task lists; safe detail/timeline projections; allowed actions; operation resources; SSE replay/heartbeat/backpressure/resync; notification seam                                                                                                                                                                                                                                                                                      | Role/tenant projections; cursor tampering/limits; SSE reconnect/Last-Event-ID/revocation; 409/412 semantics                                                                                                                                                                                                                                     | Viewer and Developer experiences expose exactly their allowed fields and streams survive replica changes                                                                                                                                                                                                                                 | Streams reauthorize and disconnect on membership changes; no artifact URLs/private filters cross org switches                                                                                                 |
 | **M4.7 Fake-backed end-to-end walking skeleton**              | §§5.2–5.3, 6.6, 9.1–9.3, 10.4, 11, 17–18, 25.2–25.5 | M3.1, M4.1–M4.6  | A production-path vertical slice: signed fake Plane delivery → normalized event/task → leased fake Compute/Agent execution → independent deterministic verification → fake Git branch/SHA/PR → current synthetic human approval and authorized merge command → fake Git-confirmed merge → transactional completion and Plane outbox effect → timeline/SSE; one `make test-walking-skeleton` entry point; deterministic fixtures/fault seams | Clean-database happy path; real tenant/RBAC/RLS and merge guard; duplicate/out-of-order delivery; crash after each durable intent and before each fake effect; stale execution fence; false agent claim versus verifier; transient provider retry; two competing Manager claimers; SSE disconnect/replay; production rejects every fake adapter | From a clean database, the task reaches review only after confirmed fake branch/PR truth and reaches completion only after current approval/authorization and confirmed fake merge; the run needs no network credential, retains no process-local correctness state, and later adapters replace fakes without domain/application changes | Fakes never bypass authorization, verification, queues, leases, fencing, merge guards, or outbox behavior; only synthetic non-secret data is used and production startup fails closed if any fake is selected |
 
+### M4.1 implementation record — complete
+
+M4.1 is complete on 2026-11-04. The [acceptance map](development/m4-1-plan.md),
+[storage guide](development/task-execution-persistence.md) and
+[ADR-0022](adr/0022-workflow-persistence-foundation.md) describe the implementation.
+**SQL changed:** the only new migration is **15**,
+`00000000000015_task_execution_foundation.sql`. Migrations **1–14 and their
+executable bindings remain unchanged**. The completed freeze now includes 15;
+subsequent SQL changes require migration 16 or later. Manager compatibility
+requires schema 15: 62 forced-RLS product tables and 130 policies. The eleven
+ADR-0016 helpers and fixed policy remain unchanged; no business routine, trigger
+or production Rust routine caller was added.
+
+Tasks retain lifetime-unique scoped Plane identity, separate lifecycle/scheduling
+and revisions. Project remapping now checks authoritative nonterminal tasks under
+the shared project lock. Execution definitions and snapshots are insert-once;
+events, typed stages, assignment epochs, terminal results and corrections are
+append-only. Narrow Rust-owned transactions check current authority, task/runtime
+revisions and fencing, atomically append facts and audit, and update only current
+projections. Deferred aggregate references and unique indexes independently enforce
+complete aggregates, one live execution and one terminal result. Reconstruction
+replays immutable history and rejects inconsistent projections or missing facts.
+Retry/restart creates new attempts and preserves previous settings, retention,
+inputs and results. Initial readiness may continue within its original attempt.
+
+Immutable delivery and command identities preserve scope, source/version and
+attribution. Unknown provider versions remain unknown and delivery-bound. The
+Manager fingerprints all normalized effect/attribution inputs using canonical
+versioned material. Viewer-safe status and source reads use distinct grants;
+revocation and deletion are rechecked. Platform reads remain separately scoped,
+reasoned and audited. Runtime has no history updates or workflow deletes.
+
+Verification ran through the root Nix shell. All required gates passed:
+
+| Gate                                               | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Narrow tests and `make test-unit`                  | Domain replay/scheduling/fence cases and application input, pin, command-fingerprint and complete role matrices passed. All workspace Rust unit/doc suites and 141 repository-policy tests passed.                                                                                                                                                                                                                                                                                                 |
+| `make test-integration`                            | Ten runtime-role contract entry points and existing real-session Manager verticals passed. Clean and every supported prefix 1–14, exact catalog/grants/RLS, pooled context isolation, concurrent duplicate/live/terminal writes, stale revision/fence/assignment rejection, late-fault rollback, immutable history/corrections, role/deletion fences and real remap guards passed. Unforced indexed plans over 10,000 retained tasks and related histories plus second-pool reconstruction passed. |
+| `make fmt`, `make fmt-check`, `make lint`          | Formatting, architecture/pins, migration freeze, fixed PostgreSQL boundary, all-target Rust check/Clippy, ESLint, strict TypeScript and Svelte checks passed.                                                                                                                                                                                                                                                                                                                                      |
+| `make compose-smoke`, `make compose-smoke-failure` | Schema-15 migration/readiness, hot reload/HMR, private S3, availability fakes, proxy and persistence passed. Bounded failure canary detection and exact-project cleanup passed.                                                                                                                                                                                                                                                                                                                    |
+| Supply chain and final review                      | `make check-versions`, `make check-license`, `make check-targets`, `make check-secrets` and `git diff --check` passed. Tracked and untracked files were reviewed; spec and frozen migrations were compared to HEAD. The disposable catalog container was removed after checking its exact name and task label.                                                                                                                                                                                     |
+
+Qualification findings and corrections map to implementation, regression and
+verification in the [M4.1 traceability map](requirements-traceability.md#m41-workflow-persistence-acceptance-and-review-map).
+Full affected gates passed after corrections. No required check or acceptance
+criterion remains unverified. API/client inputs and UI paths did not change, so
+generation, UI build, Svelte autofix and browser gates were not applicable.
+Live-provider qualification remains optional and was not run.
+
+This is a persistence foundation. M4.2–M4.7 retain ingestion/eligibility, full task
+transition policy, operational jobs/leases, outboxes, task transport/UI and walking
+skeleton. The Plane callback still returns 503, and Codex, machine, secret and
+ingestion readiness blockers remain explicit. Credential, worker/capability,
+artifact and validator references remain unavailable until their owning packages
+provide real authority and constraints. No provider effect or worker execution is
+enabled by these storage contracts.
+
+### M4.1 review correction — complete
+
+The external review identified two gaps in the initial schema-15 qualification:
+connection-wide delivery uniqueness prevented the same GitHub delivery from
+being referenced by multiple authorized projects, and administrative task reads
+omitted the task identity from audit metadata. The
+[review traceability map](requirements-traceability.md#m41-workflow-persistence-acceptance-and-review-map)
+links each finding to implementation, regression and verification.
+
+**SQL changed:** forward migration **16**,
+`00000000000016_shared_provider_deliveries.sql`, implements
+[ADR-0023](adr/0023-shared-provider-delivery-identity.md). Migrations 1–15 and
+their executable bindings remain unchanged. The connection-level identity ledger
+is unreadable by runtime and immutable; project delivery references keep their
+original ownership and IDs. Exact metadata foreign keys reject conflicting shared
+identity. Admin read audits now include the safe task UUID alongside project,
+actor, tenant, reason, correlation and database UTC time. Current compatibility
+is schema 16 with 63 forced-RLS product tables and 131 policies; the eleven
+approved helpers remain unchanged. The completed freeze includes migration 16
+and its executable binding; subsequent SQL requires migration 17 or later.
+
+Both P2 findings are resolved. Verification ran through the root Nix shell:
+
+| Gate                                                        | Result and evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Focused `postgres_m4_1_contract`                            | Passed in the isolated TLS harness: shared-connection/project routing, concurrent inserts/replay, changed event/API/source-version/digest conflicts, rollback of an orphan identity, local command reference binding, ledger SELECT/UPDATE/DELETE denial, Viewer/revocation/foreign scope and existing-data upgrade preservation. Two distinct admin task reads retain exact safe target metadata, actor, tenant/project, reason, correlation and UTC time; audit failure still prevents a response. |
+| `make test-integration`                                     | Passed all ten contract entry points and existing real-session Manager verticals. Clean and every supported upgrade prefix 1–15, exact catalog/grants/RLS/helpers, two pools, constraints, immutable history, project guards and unforced 10,000-task plans passed on schema 16.                                                                                                                                                                                                                     |
+| `make fmt`, `make fmt-check`, `make lint`, `make test-unit` | Passed formatting, frozen bytes/bindings, independent fixed PostgreSQL boundary, all-target Rust check/Clippy, UI checks, workspace Rust unit/doc suites and 142 repository-policy tests.                                                                                                                                                                                                                                                                                                            |
+| `make compose-smoke`, `make compose-smoke-failure`          | Passed schema-16 migration/readiness and existing stack security/lifecycle checks; bounded failure canary detection and exact-project cleanup passed.                                                                                                                                                                                                                                                                                                                                                |
+| Supply chain and handoff                                    | `make check-versions`, `make check-license`, `make check-targets`, `make check-secrets` and `git diff --check` passed. Tracked/untracked files and frozen migration bindings were reviewed. The temporary catalog container was removed after checking its exact name and task label.                                                                                                                                                                                                                |
+
+Qualification exposed PostgreSQL's SELECT requirement for a named conflict
+target. The ledger insert now suppresses conflicts without a target; both unique
+constraints contain the connection/delivery key. Actual runtime inserts and
+private-ledger privilege tests prove this works without granting reads. The
+expanded two-project fixture also scopes deletion assertions to the deleted
+project and retains the adapter's existing invalid-input classification for an
+invisible command delivery. Full affected gates passed after these corrections.
+No required check remains unverified. This correction changes no API/client or
+UI input; generation and browser gates remain inapplicable. Live-provider tests
+remain optional and were not run. M4.2–M4.7 and later authority boundaries remain
+as recorded above.
+
 ## Milestone 5 — Credentials and secrets
 
 | Package                                                        | Relevant spec       | Dependencies     | Concrete deliverables                                                                                                                                                    | Required tests                                                                                                  | Completion criteria                                                                                              | Security implications                                                                                         |

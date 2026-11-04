@@ -118,12 +118,10 @@ available to their other projects. Physical purge and tombstones remain M9.6a.
 
 The explicit integration contracts are:
 
-- `ProjectWorkInterlock`: schema 13 has no task persistence, explicitly represented
-  by `BeforeTaskPersistence`. M4 must replace that adapter observation with the
-  authoritative nonterminal-task query under the same project lock. Nonterminal
-  includes awaiting feedback/review, regardless of worker occupancy; only
-  completed, canceled and failed tasks are terminal. Domain tests already reject
-  destructive remapping for every positive interlock count.
+- `ProjectWorkInterlock`: M4.1 queries authoritative nonterminal task rows
+  under the project aggregate lock, also held during task creation. Awaiting
+  feedback/review remain nonterminal regardless of worker occupancy. Completed,
+  canceled and failed history retains identity while permitting remapping.
 - `ProjectLifecycleBarrier` and append-only `project_lifecycle_records`: later
   orchestration must consume the persisted cancellation boundary through its
   authorized tenant-system repository and normal cancellation path. A queued

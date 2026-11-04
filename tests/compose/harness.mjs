@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const sourceRoot = fileURLToPath(new URL('../../', import.meta.url));
-const temporary = mkdtempSync(join(tmpdir(), 'linex-m15-compose-'));
+const temporary = mkdtempSync(join(tmpdir(), 'linex-m16-compose-'));
 const workspace = join(temporary, 'repository');
 const suffix = randomBytes(6).toString('hex');
 const project = `linex-smoke-${suffix}`;
@@ -605,6 +605,13 @@ async function main() {
 
   await waitFor(`http://127.0.0.1:${managerPort}/health/live`);
   await waitFor(`http://127.0.0.1:${managerPort}/health/ready`);
+  const migrationState = postgres(
+    "SELECT count(*)::text||':'||max(version)::text||':'||bool_and(success)::text FROM linex._sqlx_migrations;",
+  );
+  assert(
+    migrationState.trim() === '16:16:true',
+    'Compose did not apply the complete schema-16 history',
+  );
   await waitFor(`http://127.0.0.1:${uiPort}/@vite/client`);
   await waitFor(`http://127.0.0.1:${githubOAuthPort}/health`);
   for (const path of ['/login', '/not-found']) {
@@ -779,7 +786,7 @@ async function main() {
   assertNoCanary(logs, 'Compose logs');
   assertNoCanariesOutsideSecrets(workspace);
   console.log(
-    `Compose smoke passed for ${project}: migration v14, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
+    `Compose smoke passed for ${project}: migration v16, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
   );
 }
 

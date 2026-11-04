@@ -12,7 +12,7 @@ const TABLES: &[&str] = &[
     "project_role_assignments",
 ];
 const COLUMN_DIGEST: &str = "530c3083150f59e9640e8698ed5c43cbff0940590eb998ba234e312065ed1dc57a87b363247445ab1c2d2b783186dc25";
-const CONSTRAINT_DIGEST: &str = "8dcf0541b50092a116cc5ec49a95c0f87323d13ebfdbbeda4e09c03ef61007a66a07569584b9fdb8236c7c6675ceb322";
+const CONSTRAINT_DIGEST: &str = "d96b3d1ed9eb1a5456e8503fb85101c8fad81e7848ac39be9717201adaa93dd3d42211f0ef1d52a7f1672ac942552f12";
 const INDEX_DIGEST: &str = "407602286a075084718aecfa645a255797b24bcf7f7ad3e769e09f6fae564b73b14c16dfe79ef5394a985f049cbf336e";
 
 fn failure() -> PersistenceError {
