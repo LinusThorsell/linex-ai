@@ -162,3 +162,7 @@ exposed process behavior. There is no secret registry/value access in M3.5.
 
 Gate results belong in the M3.5 implementation record. This map identifies the
 required checks and does not by itself claim package completion.
+
+## M3.6 setup extension
+
+[Project setup and readiness](project-setup.md) documents the new project-scoped verification flow, migration 14, current-observation and authorization fences, later readiness blockers and owner-approved webhook 503 boundary. Existing connection/settings history and authority boundaries remain binding. The [acceptance map](m3-6-plan.md) tracks the new contract, runtime-role, HTTP and browser checks; it does not claim later ingestion or execution is implemented.

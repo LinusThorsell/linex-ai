@@ -29,7 +29,11 @@ const INSTALL_CONTEXT: &str = "SELECT \
     pg_catalog.set_config('linex.eligible_email', $8, true), \
     pg_catalog.set_config('linex.project_recovery_id', '', true), \
     pg_catalog.set_config('linex.project_configuration_id', '', true), \
-    pg_catalog.set_config('linex.project_role_maintenance', '', true)";
+    pg_catalog.set_config('linex.project_role_maintenance', '', true), \
+    pg_catalog.set_config('linex.project_setup_operation_id', '', true), \
+    pg_catalog.set_config('linex.plane_callback_hash', '', true), \
+    pg_catalog.set_config('linex.plane_callback_project', '', true), \
+    pg_catalog.set_config('linex.plane_callback_secret', '', true)";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum IdentityOperation {
@@ -146,6 +150,55 @@ async fn begin_with_context(
         .await
         .map_err(|_| PersistenceError::new(PersistenceErrorKind::InvalidSession))?;
     Ok(transaction)
+}
+
+pub(crate) async fn begin_plane_setup_route<'a>(
+    pool: &'a PgPool,
+    locator_hash: &str,
+    correlation: CorrelationId,
+) -> Result<Transaction<'a, Postgres>, PersistenceError> {
+    let mut values = ContextValues::identity(IdentityOperation::SessionProtocol);
+    values.mode = "plane_setup_route";
+    values.bootstrap_operation = "";
+    values.system_actor = "manager";
+    values.correlation_id = correlation.to_string();
+    let mut tx = begin_with_context(pool, values).await?;
+    sqlx::query("SELECT pg_catalog.set_config('linex.plane_callback_hash',$1,true)")
+        .bind(locator_hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    Ok(tx)
+}
+pub(crate) enum PlaneSetupCallbackMode {
+    Read,
+    Verified,
+}
+pub(crate) struct PlaneSetupCallbackContext<'a> {
+    pub(crate) locator_hash: &'a str,
+    pub(crate) organization: linex_domain::OrganizationId,
+    pub(crate) project: linex_domain::ProjectId,
+    pub(crate) secret: Option<linex_domain::CredentialVersionId>,
+    pub(crate) correlation: CorrelationId,
+    pub(crate) mode: PlaneSetupCallbackMode,
+}
+pub(crate) async fn begin_plane_setup_callback<'a>(
+    pool: &'a PgPool,
+    context: PlaneSetupCallbackContext<'_>,
+) -> Result<Transaction<'a, Postgres>, PersistenceError> {
+    let mut values = ContextValues::identity(IdentityOperation::SessionProtocol);
+    values.mode = match context.mode {
+        PlaneSetupCallbackMode::Read => "plane_setup_callback",
+        PlaneSetupCallbackMode::Verified => "plane_setup_verified",
+    };
+    values.bootstrap_operation = "";
+    values.system_actor = "manager";
+    values.organization_id = context.organization.to_string();
+    values.correlation_id = context.correlation.to_string();
+    let mut tx = begin_with_context(pool, values).await?;
+    sqlx::query("SELECT pg_catalog.set_config('linex.plane_callback_hash',$1,true),pg_catalog.set_config('linex.plane_callback_project',$2,true),pg_catalog.set_config('linex.plane_callback_secret',$3,true)")
+        .bind(context.locator_hash).bind(context.project.to_string()).bind(context.secret.map(|id|id.to_string()).unwrap_or_default()).execute(&mut *tx).await.map_err(|_|PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    Ok(tx)
 }
 
 /// A signature-verified observation can inspect only its installation locators.

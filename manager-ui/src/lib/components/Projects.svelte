@@ -591,7 +591,12 @@
     plane_selection_unavailable: 'Refresh the selected Plane connection and project discovery.',
     github_selection_unavailable: 'Verify the selected GitHub repository and permissions.',
     settings_validation_pending: 'Validate project settings and scripts.',
-    plane_setup_pending: 'Complete Plane webhook, label and state setup.',
+    plane_setup_pending: 'Run project setup to verify Plane labels and state mappings.',
+    plane_labels_missing: 'Resolve missing or duplicate labels in project setup.',
+    plane_states_invalid: 'Choose Started and Completed states from the selected Plane project.',
+    plane_webhook_secret_missing: 'Save the one-time Plane webhook signing secret.',
+    plane_webhook_unverified: 'Send a signed delivery from Plane, then refresh setup status.',
+    plane_ingestion_pending: 'Durable Plane event ingestion is unavailable.',
     codex_credential_pending: 'Connect and verify a healthy Codex credential.',
     machine_selection_pending: 'Select and verify a machine.',
     secret_validation_pending: 'Validate project secret grants.',
@@ -640,6 +645,18 @@
   </header>
   <nav aria-label="Project navigation" class="flex flex-wrap gap-2">
     {#if projectId && canConfigure && !recoveryView}
+      <Button
+        href={administrative
+          ? resolve('/admin/organizations/[organization_id]/projects/[project_id]/setup', {
+              organization_id: organizationId,
+              project_id: projectId,
+            })
+          : resolve('/organizations/[organization_id]/projects/[project_id]/setup', {
+              organization_id: organizationId,
+              project_id: projectId,
+            })}
+        variant="outline">Setup and readiness</Button
+      >
       <Button
         href={administrative
           ? resolve('/admin/organizations/[organization_id]/projects/[project_id]/settings', {

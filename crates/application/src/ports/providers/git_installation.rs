@@ -56,6 +56,7 @@ pub struct InstallationAuthorization {
 pub enum InstallationRequestTarget {
     VerifyInstallation,
     InspectRepository(ExternalId),
+    InspectSetupRepository(ExternalId),
 }
 
 /// Fresh authority/budget admission for *each* outbound request, including code

@@ -66,7 +66,7 @@ test('operations helper security modes match the canonical ADR-0016 manifest', (
   );
 });
 
-test('fixed M2R.1 policy remains immutable while generated evidence includes M3 connection, lifecycle and settings policies', () => {
+test('fixed M2R.1 policy remains immutable while generated evidence includes M3 connection, lifecycle, settings and setup policies', () => {
   assert.deepEqual(policy.rls_helper_maximum.map((helper) => helper.identity).sort(), [
     'linex.can_access_organization(uuid)/function',
     'linex.context_bootstrap_operation()/function',
@@ -98,8 +98,8 @@ test('fixed M2R.1 policy remains immutable while generated evidence includes M3 
   assert.equal(observations.routine_definitions.length, 15);
   assert.equal(observations.trigger_definitions.length, 0);
   assert.equal(observations.rust_call_sites.length, 0);
-  assert.equal(observations.rls_policy_references.length, 81);
-  assert.equal(observations.final_rls_policies.length, 74);
+  assert.equal(observations.rls_policy_references.length, 106);
+  assert.equal(observations.final_rls_policies.length, 99);
   assert.equal(observations.routine_grants.length, 22);
   assert.equal(observations.catalog_references.length, 17);
   assert.equal(

@@ -117,6 +117,11 @@ use crate::http::{
         ,crate::http::project_management::choices::list
         ,crate::http::project_settings::read
         ,crate::http::project_settings::replace
+        ,crate::http::project_setup::read
+        ,crate::http::project_setup::start
+        ,crate::http::project_setup::operation
+        ,crate::http::project_setup::replace_webhook
+        ,crate::http::plane_webhook::delivery
         ,crate::http::project_settings::history
     ),
     components(schemas(
@@ -303,12 +308,13 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                 if validates_domain_input {
                     add_error_response(operation, "422", "The bounded domain value is invalid");
                 }
-                let conditional = matches!(method.as_str(), "patch" | "delete")
+                let conditional = matches!(method.as_str(), "patch" | "delete" | "put")
                     || (method == "post"
                         && (path.ends_with("/suspend")
                             || path.ends_with("/reactivate")
                             || path.ends_with("/state")
                             || path.ends_with("/restore")
+                            || path.ends_with("/setup/operations")
                             || path.contains("/connections/github")
                                 && (path.ends_with("/checks")
                                     || path.ends_with("/authorizations"))));
@@ -393,6 +399,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                     || path.ends_with("/members")
                     || path.ends_with("/roles")
                     || path.ends_with("/projects")
+                    || path.ends_with("/setup/operations")
                     || path.contains("/connections/github"));
             if idempotent_create {
                 add_header_parameter(

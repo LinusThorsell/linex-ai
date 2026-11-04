@@ -1,6 +1,8 @@
 //! Test-only TLS server, retaining production origins and transport policy.
 #[path = "../../../../tests/contract/providers/git_read.rs"]
 mod git_read_contract;
+#[path = "setup_protocol.rs"]
+mod setup_protocol;
 use super::*;
 use linex_application::{
     AuthenticatedUserContext, MembershipAuthorization, authorize_organization_member,
@@ -57,7 +59,7 @@ impl GitInstallationAccess for Access {
         target: &'a InstallationRequestTarget,
     ) -> BoxFuture<'a, Result<Reservation, ProviderFailure>> {
         Box::pin(async {
-            if matches!(target, InstallationRequestTarget::InspectRepository(id) if id.as_str() != "456")
+            if matches!(target, InstallationRequestTarget::InspectRepository(id)|InstallationRequestTarget::InspectSetupRepository(id) if id.as_str() != "456")
             {
                 return Err(failure(Operation::GitInstallationRead, FailureKind::Denied));
             }

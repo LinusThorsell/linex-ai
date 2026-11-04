@@ -161,3 +161,7 @@ Project edits require an explicit `mappings` field: send the saved object to ret
 selections or `null` to clear them. Omission is rejected before persistence.
 Name-only browser edits retain the saved Plane discovery ID even when a newer
 discovery lists the same project and the saved GitHub selection is unavailable.
+
+## M3.6 setup extension
+
+[Project setup and readiness](project-setup.md) documents the new project-scoped verification flow, migration 14, current-observation and authorization fences, later readiness blockers and owner-approved webhook 503 boundary. Existing connection/settings history and authority boundaries remain binding. The [acceptance map](m3-6-plan.md) tracks the new contract, runtime-role, HTTP and browser checks; it does not claim later ingestion or execution is implemented.

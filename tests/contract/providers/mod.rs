@@ -8,7 +8,9 @@
 pub mod adversarial;
 pub mod fake;
 pub mod git_read;
+pub mod git_setup;
 pub mod suites;
+pub mod ticket_setup;
 
 use linex_application::ports::providers::*;
 use linex_application::{

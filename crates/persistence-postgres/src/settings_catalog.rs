@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 const TABLES: &[&str] = &["project_settings_revisions", "project_settings_heads"];
 const COLUMN_DIGEST: &str = "c2fc2cfe3117c2e738f7c36efae9b5c93ca36d5c4c3b8e8fb521f2658b0ae72c5d700f762952768545707fa575e12955";
-const CONSTRAINT_DIGEST: &str = "394ec0486cd4275845d393be2cdc4f43c508958a5b0f30da28ca221a713e1e4c35d86435e77d81db7c2c8b0899a5fb5e";
+const CONSTRAINT_DIGEST: &str = "eed5fe3e6dd09afe4611c9d49d99e937fef1d6039174a8ff4c9eecb2a7b7384986b1ec635adf7b721f60915a7640cecb";
 const INDEX_DIGEST: &str = "d3ecf5080b4fbd40ca815f517023491307023c69b368d5545facfa993c272e34f9c28159e7cfc0dd06955d0c4c8d4f0b";
 
 fn failure() -> PersistenceError {

@@ -2,6 +2,7 @@
 pub(crate) mod choices;
 mod selections;
 pub(crate) mod settings;
+mod setup;
 use crate::{
     PostgresPersistence,
     authorization::increment_generation,
@@ -293,6 +294,7 @@ async fn configuration(
     }) {
         blockers.retain(|blocker| *blocker != linex_application::projects::ProjectReadinessBlocker::SettingsValidationPending);
     }
+    setup::enrich_readiness(tx, &project, &mut blockers).await?;
     Ok(ProjectConfiguration {
         project,
         blockers,

@@ -205,3 +205,7 @@ Reviewed on 2026-10-26:
 - [Installation and user-access discovery](https://docs.github.com/en/rest/apps/installations)
 - [Installation-token scope and lifetime](https://docs.github.com/en/rest/apps/apps?apiVersion=2026-03-10)
 - [Automatic installation events](https://docs.github.com/en/webhooks/webhook-events-and-payloads)
+
+## M3.6 setup extension
+
+[Project setup and readiness](project-setup.md) documents the new project-scoped verification flow, migration 14, current-observation and authorization fences, later readiness blockers and owner-approved webhook 503 boundary. Existing connection/settings history and authority boundaries remain binding. The [acceptance map](m3-6-plan.md) tracks the new contract, runtime-role, HTTP and browser checks; it does not claim later ingestion or execution is implemented.

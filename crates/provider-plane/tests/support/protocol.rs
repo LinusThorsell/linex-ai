@@ -28,6 +28,9 @@ use tokio_rustls::{
 const SECRET: &[u8] = b"synthetic-plane-key-protocol-canary";
 const PROJECT: &str = "6c94ca93-8482-4c1a-b05d-736529c184fd";
 
+#[path = "setup_protocol.rs"]
+mod setup_protocol;
+
 #[derive(Clone)]
 struct Reply {
     status: u16,
@@ -38,8 +41,33 @@ struct Reply {
 struct Access {
     reservations: Mutex<usize>,
     rates: Mutex<Vec<RateObservation>>,
+    rechecks: Mutex<usize>,
+    deny_recheck_at: Mutex<Option<usize>>,
 }
 impl TicketRequestAccess for Access {
+    fn recheck<'a>(
+        &'a self,
+        _: TenantContext,
+        _: &'a ResourceScope,
+    ) -> BoxFuture<'a, Result<(), ProviderFailure>> {
+        Box::pin(async {
+            let mut count = self.rechecks.lock().unwrap();
+            *count += 1;
+            if self
+                .deny_recheck_at
+                .lock()
+                .unwrap()
+                .is_some_and(|at| *count >= at)
+            {
+                return Err(failure(
+                    Operation::TicketLabels,
+                    FailureKind::Denied,
+                    RateObservation::default(),
+                ));
+            }
+            Ok(())
+        })
+    }
     fn authorize<'a>(
         &'a self,
         _: TenantContext,
@@ -166,12 +194,27 @@ async fn fixture(replies: Vec<Reply>) -> Fixture {
                 let n = stream.read(&mut chunk).await.unwrap();
                 assert!(n > 0, "fixture request must contain bounded HTTP headers");
                 bytes.extend_from_slice(&chunk[..n]);
-                if bytes.ends_with(b"\r\n\r\n") {
-                    break;
-                }
                 assert!(bytes.len() <= 8192);
+                if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+                    let headers = std::str::from_utf8(&bytes[..end]).unwrap();
+                    let length = headers
+                        .split("\r\n")
+                        .filter_map(|line| line.split_once(':'))
+                        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                        .map_or(0, |(_, value)| value.trim().parse::<usize>().unwrap());
+                    if bytes.len() >= end + 4 + length {
+                        break;
+                    }
+                }
             }
             let request = std::str::from_utf8(&bytes).unwrap();
+            if request.starts_with("POST ") {
+                let body: serde_json::Value =
+                    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(body["name"], "linex:running");
+                assert_eq!(body["color"], "#6366f1");
+                assert_eq!(body.as_object().unwrap().len(), 2);
+            }
             let mut lines = request.split("\r\n");
             let line = lines.next().unwrap().to_owned();
             let mut correct_key = false;

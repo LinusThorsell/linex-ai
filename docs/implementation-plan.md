@@ -1211,6 +1211,71 @@ this fake-backed package.
 The [M3.5 correction map](requirements-traceability.md#m35-acceptance-and-review-corrections)
 links each implementation finding to its regression and verification target.
 
+### M3.6 implementation record — complete
+
+M3.6 is complete on 2026-10-29. The [acceptance map](development/m3-6-plan.md),
+[setup guide](development/project-setup.md) and
+[ADR-0021](adr/0021-project-setup-readiness-and-webhook-verification.md) describe
+its implementation and owner-approved dual-format setup verification/503 boundary.
+SQL changes are confined to forward migration **14**,
+`00000000000014_project_setup_readiness.sql`. Migrations **1–13 remain
+byte-for-byte unchanged**. The freeze manifest now pins migrations 1–14 and their
+executable Rust bindings; further SQL corrections require migration 15 or later.
+Manager compatibility requires schema 14: 49 forced-RLS product tables and 99
+policies. The eleven ADR-0016 helper identities and safety attributes remain
+unchanged; there are no business triggers or production routine callers.
+
+Organization and project setup reuse existing connections, mappings and immutable
+settings. Owners manage organization connections; assigned Operators configure
+only authorized projects, without access to shared API keys. Platform
+administration remains separate, scoped, reasoned and audited. Plane label/state
+catalogs, required labels and GitHub repository/branch/commit/permissions/rulesets
+are independently observed. Manual fallback identifies exact label names and
+stable state IDs. Durable intents, shared resource coordination, current actor
+admission and fenced leases preserve uncertain effects across replicas and
+restarts. Expired idempotency replacement is independent of backlog cleanup.
+
+A random project callback locator is routing only. The existing AEAD/keyring
+protects write-only, immutable webhook secret versions. Replacement advances the
+aggregate revision and invalidates older observations. Raw-byte HMAC verification
+supports legacy and v2 Plane events, records only safe current-generation delivery
+metadata, and always returns **503 until M4.2 implements durable ingestion**.
+The UI explains authenticated observation versus ingestion and instructs users
+to disable the webhook after testing. No successful acknowledgement discards work.
+
+Rust composes current, version-bound observations with existing readiness gates.
+The UI offers partial-setup continuation, durable-operation recovery, deliberate
+conflict refresh, stable discriminators and guarded asynchronous completion.
+Codex health, authoritative machine availability, secret verification and Plane
+ingestion remain explicit blockers; this package cannot enable a project.
+Classic branch-protection signature policy remains explicitly unknown under the
+approved GitHub App grant; M8 must enforce compatibility before execution effects.
+No task orchestration, general queue, credential or infrastructure control is
+partially implemented here.
+
+Verification ran through the root Nix shell. All required gates passed:
+
+| Gate                                               | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Focused tests and `make test-unit`                 | Readiness/invalidation/later-blocker matrices, setup lifecycle and effects, reusable Plane/Git contracts, TLS pagination/denial/uncertainty/token/branch/rules adversarial cases, AEAD, HTTP/OpenAPI and extractor contracts passed. All Rust unit/doc suites and 140 repository-policy tests passed.                                                                                                                                    |
+| `make test-integration`                            | Nine runtime-role PostgreSQL entry points and real-session provider/setup HTTP verticals passed. Clean and every-prefix upgrade paths, exact schema/grants/RLS/helper catalog, tenant/revoked-role isolation, two-pool lease/restart/secret races, stale results, uncertain effects, audit rollback and no-readback passed. Unforced indexed plans over 1,000 synthetic rows and exact-key replacement behind 1,001 expired rows passed. |
+| `make fmt`, `make fmt-check`, `make lint`          | Formatting, frozen migrations, independent fixed-authority PostgreSQL boundary, architecture/pins, all-target Rust check/Clippy, ESLint, strict TypeScript and Svelte check passed with zero Svelte errors or warnings.                                                                                                                                                                                                                  |
+| Svelte autofix, `make test-e2e`, `make build-ui`   | All six changed components passed the required Svelte 5.56.10 autofixer. The full isolated Chromium suite passed with retries disabled, including Owner/Operator/Admin, manual setup, pending-operation recovery, conflict, keyboard/axe/mobile and ten delayed read/secret/CSRF/start/poll route/tenant cases. The production UI build passed.                                                                                          |
+| `make generate`, `make generate-check`             | Canonical OpenAPI and generated TypeScript client were reviewed; deterministic two-run drift verification passed. Contracts enforce bounded metadata, write-only input, mutation conditions, separate admin reason and no successful ingestion response.                                                                                                                                                                                 |
+| `make compose-smoke`, `make compose-smoke-failure` | Schema-14 migration/readiness, hot reload/HMR, private S3, availability fakes, proxy and persistence passed. Failure canary detection and exact-project cleanup passed.                                                                                                                                                                                                                                                                  |
+| Supply chain and final review                      | `make check-versions`, `make check-license`, `make check-targets`, `make check-secrets` and `git diff --check` passed. Tracked and untracked changes were reviewed, spec and migrations 1–13 were compared to HEAD, and the task-owned catalog container was removed by verified identity.                                                                                                                                               |
+
+Qualification findings included inaccessible list semantics, delayed reads of
+destroyed derived state, route insertion incorrectly needing forbidden route
+read access, a disabled recovery action, stale schema/HTTP fixture expectations
+and a missing documented validation response. Each correction has implementation,
+regression coverage and a verification target in the
+[M3.6 traceability map](requirements-traceability.md#m36-setup-acceptance-and-regression-map).
+Full affected gates passed after corrections; assertions, permissions and retry
+policy were not weakened. Optional live-provider qualification was not run.
+No M3.6 acceptance criterion remains unverified. This completion record begins
+no Milestone 4 implementation.
+
 ## Milestone 4 — Tasks and durable orchestration
 
 | Package                                                       | Relevant spec                                       | Dependencies     | Concrete deliverables                                                                                                                                                                                                                                                                                                                                                                                                                       | Required tests                                                                                                                                                                                                                                                                                                                                  | Completion criteria                                                                                                                                                                                                                                                                                                                      | Security implications                                                                                                                                                                                         |

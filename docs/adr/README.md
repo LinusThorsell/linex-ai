@@ -27,6 +27,8 @@ ADRs capture technical choices that affect security boundaries, persisted compat
 | [ADR-0019](0019-project-mappings-and-logical-lifecycle.md)                        | Implementation decision | Scoped project selections, Rust lifecycle, deletion/recovery fences and later cancellation/grant contracts             | M3.4                                    |
 | [ADR-0020](0020-immutable-project-settings.md)                                    | Implementation decision | Immutable normalized settings/default/mapping snapshots, conditional edits, bounded syntax parsing and task-pin policy | M3.5, M4.1, M5.4                        |
 
+| [ADR-0021](0021-project-setup-readiness-and-webhook-verification.md) | Implementation decision; webhook boundary owner-approved | Version-bound setup, independently observed provider facts, write-only per-project webhook secrets and explicit 503 until durable ingestion | M3.6, M4.2 |
+
 ADR-0016 partially supersedes the database-implementation mechanisms in
 ADR-0006, ADR-0009, ADR-0010, ADR-0011, ADR-0012, ADR-0014, and ADR-0015. Their
 product, security, concurrency, audit, and public-contract outcomes remain

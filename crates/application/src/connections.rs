@@ -28,6 +28,7 @@ impl std::error::Error for EncryptionFailure {}
 pub enum CredentialType {
     TicketApiKey,
     GitAppAuthorizationMaterial,
+    TicketWebhookSecret,
 }
 impl CredentialType {
     #[must_use]
@@ -35,6 +36,7 @@ impl CredentialType {
         match self {
             Self::TicketApiKey => "ticket_api_key",
             Self::GitAppAuthorizationMaterial => "git_app_authorization_material",
+            Self::TicketWebhookSecret => "ticket_webhook_secret",
         }
     }
 }

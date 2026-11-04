@@ -143,3 +143,7 @@ Some Chromium builds report `web-share` as an unrecognized Permissions-Policy
 feature. Both services retain `web-share=()` so browsers implementing Web Share
 receive the restrictive empty allowlist required by ADR-0010. That warning is
 expected on builds without the feature; it does not indicate a failed request.
+
+## M3.6 setup extension
+
+[Project setup and readiness](project-setup.md) documents the new project-scoped verification flow, migration 14, current-observation and authorization fences, later readiness blockers and owner-approved webhook 503 boundary. Existing connection/settings history and authority boundaries remain binding. The [acceptance map](m3-6-plan.md) tracks the new contract, runtime-role, HTTP and browser checks; it does not claim later ingestion or execution is implemented.

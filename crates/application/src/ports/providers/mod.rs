@@ -19,14 +19,18 @@ mod agent;
 mod compute;
 mod git;
 mod git_installation;
+mod git_setup;
 mod object;
 mod ticket;
+mod ticket_setup;
 mod values;
 
 pub use agent::*;
 pub use compute::*;
 pub use git::*;
 pub use git_installation::*;
+pub use git_setup::*;
 pub use object::*;
 pub use ticket::*;
+pub use ticket_setup::*;
 pub use values::*;

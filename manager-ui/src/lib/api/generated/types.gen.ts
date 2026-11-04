@@ -63,6 +63,8 @@ export type ChangeProjectStateRequest = {
   action: ProjectStateChange;
 };
 
+export type ClassicSignaturePolicy = 'unknown';
+
 export type ConnectGitInstallationRequest = {
   display_name: string;
   installation_id: string;
@@ -232,6 +234,19 @@ export type GitRepositoryResponse = {
   missing_permissions: Array<GitPermissionResponse>;
 };
 
+export type GithubSetupResponse = {
+  archived: boolean;
+  /**
+   * Classic branch protection remains unknown and must be verified before execution.
+   */
+  classic_signature_policy: ClassicSignaturePolicy;
+  commit: string;
+  disabled: boolean;
+  missing_permissions: Array<string>;
+  reference: string;
+  ruleset_signatures_required: boolean;
+};
+
 /**
  * Exact public health response.
  */
@@ -345,6 +360,15 @@ export type PlaneOperationResponse = {
   workspace_slug: string;
 };
 
+export type PlaneSetupResponse = {
+  done_valid: boolean;
+  in_progress_valid: boolean;
+  labels: Array<SetupLabelResponse>;
+  manual_labels: Array<string>;
+  states: Array<SetupStateResponse>;
+  uncertain_labels: Array<string>;
+};
+
 export type ProjectChoiceProvider = 'plane' | 'github';
 
 export type ProjectConfigurationResponse = {
@@ -432,6 +456,26 @@ export type ProjectSettingsDto = {
   workflow_files: SettingDtoWorkflowPolicyDto;
 };
 
+export type ProjectSetupOperationResponse = {
+  created_at: string;
+  error_code?: string | null;
+  finished_at?: string | null;
+  id: string;
+  number: number;
+  retry_at?: string | null;
+  state: string;
+};
+
+export type ProjectSetupResponse = {
+  github?: null | GithubSetupResponse;
+  github_error?: string | null;
+  latest_operation?: null | ProjectSetupOperationResponse;
+  observation_current: boolean;
+  observed_at?: string | null;
+  plane?: null | PlaneSetupResponse;
+  webhook: WebhookSetupResponse;
+};
+
 export type ProjectStateChange = 'enable' | 'disable';
 
 export type ProjectSummaryResponse = {
@@ -457,6 +501,10 @@ export type RefreshGitInstallationRequest = {
 
 export type RenameOrganizationRequest = {
   display_name: string;
+};
+
+export type ReplaceProjectWebhookRequest = {
+  secret: string;
 };
 
 export type ReplaceSettingsRequest = {
@@ -640,6 +688,21 @@ export type SettingsRevisionResponse = {
   revision: number;
 };
 
+export type SetupLabelResponse = {
+  name: string;
+  observed_ids: Array<string>;
+};
+
+export type SetupStateResponse = {
+  group: string;
+  id: string;
+  name: string;
+};
+
+export type StartProjectSetupRequest = {
+  [key: string]: never;
+};
+
 export type TransitionRequest = {
   [key: string]: never;
 };
@@ -671,6 +734,18 @@ export type ViewerProjectResponse = {
   id: string;
   revision: number;
   state: ProjectLifecycleDto;
+};
+
+export type WebhookSetupResponse = {
+  callback_url?: string | null;
+  /**
+   * Always false until M4.2 implements durable ingestion.
+   */
+  ingestion_available: boolean;
+  last_authenticated_at?: string | null;
+  replaced_at?: string | null;
+  revision: number;
+  secret_number?: number | null;
 };
 
 export type WorkflowPolicyDto = 'reject' | 'allow';
@@ -2571,6 +2646,194 @@ export type AdminProjectSettingsHistoryResponses = {
 
 export type AdminProjectSettingsHistoryResponse =
   AdminProjectSettingsHistoryResponses[keyof AdminProjectSettingsHistoryResponses];
+
+export type AdminReadProjectSetupData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup';
+};
+
+export type AdminReadProjectSetupErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReadProjectSetupError =
+  AdminReadProjectSetupErrors[keyof AdminReadProjectSetupErrors];
+
+export type AdminReadProjectSetupResponses = {
+  200: ProjectSetupResponse;
+};
+
+export type AdminReadProjectSetupResponse =
+  AdminReadProjectSetupResponses[keyof AdminReadProjectSetupResponses];
+
+export type AdminStartProjectSetupData = {
+  body: StartProjectSetupRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/operations';
+};
+
+export type AdminStartProjectSetupErrors = {
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminStartProjectSetupError =
+  AdminStartProjectSetupErrors[keyof AdminStartProjectSetupErrors];
+
+export type AdminStartProjectSetupResponses = {
+  202: ProjectSetupOperationResponse;
+};
+
+export type AdminStartProjectSetupResponse =
+  AdminStartProjectSetupResponses[keyof AdminStartProjectSetupResponses];
+
+export type AdminReadProjectSetupOperationData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+    operation_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/operations/{operation_id}';
+};
+
+export type AdminReadProjectSetupOperationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReadProjectSetupOperationError =
+  AdminReadProjectSetupOperationErrors[keyof AdminReadProjectSetupOperationErrors];
+
+export type AdminReadProjectSetupOperationResponses = {
+  200: ProjectSetupOperationResponse;
+};
+
+export type AdminReadProjectSetupOperationResponse =
+  AdminReadProjectSetupOperationResponses[keyof AdminReadProjectSetupOperationResponses];
+
+export type AdminReplaceProjectWebhookData = {
+  body: ReplaceProjectWebhookRequest;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/webhook';
+};
+
+export type AdminReplaceProjectWebhookErrors = {
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReplaceProjectWebhookError =
+  AdminReplaceProjectWebhookErrors[keyof AdminReplaceProjectWebhookErrors];
+
+export type AdminReplaceProjectWebhookResponses = {
+  200: WebhookSetupResponse;
+};
+
+export type AdminReplaceProjectWebhookResponse =
+  AdminReplaceProjectWebhookResponses[keyof AdminReplaceProjectWebhookResponses];
 
 export type AdminChangeProjectStateData = {
   body: ChangeProjectStateRequest;
@@ -4611,6 +4874,183 @@ export type ProjectSettingsHistoryResponses = {
 export type ProjectSettingsHistoryResponse =
   ProjectSettingsHistoryResponses[keyof ProjectSettingsHistoryResponses];
 
+export type ReadProjectSetupData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/projects/{project_id}/setup';
+};
+
+export type ReadProjectSetupErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReadProjectSetupError = ReadProjectSetupErrors[keyof ReadProjectSetupErrors];
+
+export type ReadProjectSetupResponses = {
+  200: ProjectSetupResponse;
+};
+
+export type ReadProjectSetupResponse = ReadProjectSetupResponses[keyof ReadProjectSetupResponses];
+
+export type StartProjectSetupData = {
+  body: StartProjectSetupRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/projects/{project_id}/setup/operations';
+};
+
+export type StartProjectSetupErrors = {
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type StartProjectSetupError = StartProjectSetupErrors[keyof StartProjectSetupErrors];
+
+export type StartProjectSetupResponses = {
+  202: ProjectSetupOperationResponse;
+};
+
+export type StartProjectSetupResponse =
+  StartProjectSetupResponses[keyof StartProjectSetupResponses];
+
+export type ReadProjectSetupOperationData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    project_id: string;
+    operation_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/projects/{project_id}/setup/operations/{operation_id}';
+};
+
+export type ReadProjectSetupOperationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReadProjectSetupOperationError =
+  ReadProjectSetupOperationErrors[keyof ReadProjectSetupOperationErrors];
+
+export type ReadProjectSetupOperationResponses = {
+  200: ProjectSetupOperationResponse;
+};
+
+export type ReadProjectSetupOperationResponse =
+  ReadProjectSetupOperationResponses[keyof ReadProjectSetupOperationResponses];
+
+export type ReplaceProjectWebhookData = {
+  body: ReplaceProjectWebhookRequest;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/projects/{project_id}/setup/webhook';
+};
+
+export type ReplaceProjectWebhookErrors = {
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReplaceProjectWebhookError =
+  ReplaceProjectWebhookErrors[keyof ReplaceProjectWebhookErrors];
+
+export type ReplaceProjectWebhookResponses = {
+  200: WebhookSetupResponse;
+};
+
+export type ReplaceProjectWebhookResponse =
+  ReplaceProjectWebhookResponses[keyof ReplaceProjectWebhookResponses];
+
 export type ChangeProjectStateData = {
   body: ChangeProjectStateRequest;
   headers: {
@@ -4982,3 +5422,34 @@ export type GetReadinessResponses = {
 };
 
 export type GetReadinessResponse = GetReadinessResponses[keyof GetReadinessResponses];
+
+export type PlaneSetupDeliveryData = {
+  /**
+   * Exact signed bytes; at most 1 MiB; raw content is never stored in setup
+   */
+  body: unknown;
+  headers: {
+    'X-Plane-Delivery': string;
+    'X-Plane-Event': string;
+    'X-Plane-Signature': string;
+  };
+  path: {
+    /**
+     * Opaque project routing locator; never authentication
+     */
+    locator: string;
+  };
+  query?: never;
+  url: '/webhooks/plane/{locator}';
+};
+
+export type PlaneSetupDeliveryErrors = {
+  400: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  /**
+   * Ingestion unavailable, including after authenticated setup observation
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type PlaneSetupDeliveryError = PlaneSetupDeliveryErrors[keyof PlaneSetupDeliveryErrors];

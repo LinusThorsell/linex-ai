@@ -13,7 +13,7 @@ use linex_manager::{
         browser_security::BrowserSecurityPolicy,
         health::{ReadinessProbe, UnavailableDatabaseProbe},
         request_context::ProxyPolicy,
-        router_with_github_lifecycle,
+        router_with_provider_ingress,
     },
     openapi, shutdown, telemetry,
 };
@@ -180,12 +180,14 @@ async fn serve() -> Result<(), StartupError> {
     } else {
         BrowserSecurityPolicy::development()
     };
-    let app = router_with_github_lifecycle(
+    let plane_webhook = plane_webhook_state(persistence.as_ref(), keyring.as_ref());
+    let app = router_with_provider_ingress(
         database_probe,
         proxy_policy,
         auth_state,
         browser_security,
         github_lifecycle,
+        plane_webhook,
     );
     let listener = tokio::net::TcpListener::bind(loaded.config.runtime.bind_addr)
         .await
@@ -198,6 +200,56 @@ async fn serve() -> Result<(), StartupError> {
         .map_err(|_| StartupError::Serve)
 }
 
+fn plane_webhook_state(
+    persistence: Option<&Arc<PostgresPersistence>>,
+    keyring: Option<&Arc<linex_manager::encryption::Keyring>>,
+) -> Option<linex_manager::http::plane_webhook::PlaneWebhookState> {
+    match (persistence, keyring) {
+        (Some(repository), Some(encryption)) => {
+            Some(linex_manager::http::plane_webhook::PlaneWebhookState {
+                rate_limiter: repository.clone(),
+                service: Arc::new(
+                    linex_application::project_setup::webhook::ProjectWebhookService {
+                        repository: repository.clone(),
+                        encryption: encryption.clone(),
+                        verifier: Arc::new(linex_provider_plane::PlaneSetupWebhookVerifier),
+                    },
+                ),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn project_setup_state(
+    config: &ManagerConfig,
+    persistence: &Arc<PostgresPersistence>,
+    encryption: &Arc<linex_manager::encryption::Keyring>,
+) -> Result<linex_manager::http::project_setup::ProjectSetupState, StartupError> {
+    Ok(linex_manager::http::project_setup::ProjectSetupState {
+        repository: persistence.clone(),
+        platform_repository: persistence.clone(),
+        webhooks: persistence.clone(),
+        platform_webhooks: persistence.clone(),
+        encryption: encryption.clone(),
+        public_url: config.runtime.public_url.to_string(),
+        service: Arc::new(
+            linex_application::project_setup::service::ProjectSetupService {
+                repository: persistence.clone(),
+                encryption: encryption.clone(),
+                factory: Arc::new(linex_provider_plane::PlaneFactory),
+                github_factory: None,
+                github_rate_policy: linex_provider_github::GitHubAppFactory::default_rate_policy(),
+                plane_rate_policy: linex_provider_plane::PlaneAdapter::rate_policy(
+                    config.defaults.plane_critical_reserve,
+                )
+                .map_err(|_| StartupError::Encryption)?,
+                random: Arc::new(linex_manager::auth::OsSecureRandom),
+            },
+        ),
+    })
+}
+
 fn connection_services(
     config: &ManagerConfig,
     persistence: Option<&Arc<PostgresPersistence>>,
@@ -207,6 +259,7 @@ fn connection_services(
     if let (Some(auth), Some(persistence), Some(encryption)) =
         (auth_state.as_mut(), persistence, keyring)
     {
+        auth.project_setup = Some(project_setup_state(config, persistence, encryption)?);
         auth.plane_connections = Some(Arc::new(
             linex_application::connections::service::ConnectionService {
                 repository: persistence.clone(),
@@ -246,13 +299,19 @@ fn connection_services(
                     })
                 })
                 .map_err(|_| StartupError::Authentication)?;
+            let factory = Arc::new(factory);
             if let (Some(auth), Some(encryption)) = (auth_state.as_mut(), keyring) {
+                if let Some(setup) = auth.project_setup.as_mut() {
+                    Arc::get_mut(&mut setup.service)
+                        .ok_or(StartupError::Authentication)?
+                        .github_factory = Some(factory.clone());
+                }
                 auth.github_connections = Some(Arc::new(
                     linex_application::git_connections::service::GitConnectionService {
                         app_id: i64::try_from(github.app_id)
                             .map_err(|_| StartupError::Authentication)?,
                         repository: persistence.clone(),
-                        factory: Arc::new(factory),
+                        factory: factory.clone(),
                         encryption: encryption.clone(),
                         policy: linex_provider_github::GitHubAppFactory::default_rate_policy(),
                         random: Arc::new(linex_manager::auth::OsSecureRandom),
