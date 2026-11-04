@@ -253,3 +253,7 @@ GitHub Metadata-only adapter reports initialization as unknown, including for
 empty repositories returning `default_branch: "main"`. Application readiness
 keeps unknown initialization `unchecked`. Provider TLS fixtures and application
 policy tests cover unknown/empty/initialized independently.
+
+## M3.6 setup extension
+
+[Project setup and readiness](project-setup.md) documents the new project-scoped verification flow, migration 14, current-observation and authorization fences, later readiness blockers and owner-approved webhook 503 boundary. Existing connection/settings history and authority boundaries remain binding. The [acceptance map](m3-6-plan.md) tracks the new contract, runtime-role, HTTP and browser checks; it does not claim later ingestion or execution is implemented.

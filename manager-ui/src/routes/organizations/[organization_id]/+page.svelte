@@ -29,6 +29,7 @@
   import ApiFeedback from '$lib/components/ApiFeedback.svelte';
   import { getBreadcrumbLabelState } from '$lib/components/breadcrumb-context';
   import LoadingCard from '$lib/components/LoadingCard.svelte';
+  import OrganizationSetup from '$lib/components/OrganizationSetup.svelte';
   import OrganizationSwitcher from '$lib/components/OrganizationSwitcher.svelte';
   import * as AlertDialog from '$lib/components/ui/alert-dialog';
   import { Badge } from '$lib/components/ui/badge';
@@ -435,6 +436,7 @@
         variant="outline">Projects</Button
       >
     </nav>
+    {#if user}<OrganizationSetup {organization} {user} owner={isOwner} />{/if}
     {#if isOwner}
       <nav aria-label="Organization integrations" class="flex flex-wrap gap-3">
         <Button

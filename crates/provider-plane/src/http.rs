@@ -96,7 +96,7 @@ impl PlaneAdapter {
 
     async fn page_with_permit<T: for<'de> Deserialize<'de>>(
         &self,
-        _context: TenantContext,
+        context: TenantContext,
         scope: &ResourceScope,
         path: &str,
         page: PageRequest,
@@ -129,7 +129,9 @@ impl PlaneAdapter {
         if number > 0 {
             query.push(("cursor", format!("{}:{number}:0", page.limit.get())));
         }
-        let observation = self.send_permit(scope, path, &query, op, permit).await?;
+        let observation = self
+            .send_permit(context, scope, path, &query, op, permit)
+            .await?;
         let payload: PagePayload<T> = serde_json::from_value(observation.value).map_err(|_| {
             failure(
                 op,
@@ -179,42 +181,54 @@ impl PlaneAdapter {
 
     async fn send_permit(
         &self,
-        _scope: &ResourceScope,
+        context: TenantContext,
+        scope: &ResourceScope,
         path: &str,
         query: &[(&str, String)],
         op: Operation,
         permit: TicketRequestPermit,
     ) -> ProviderResult<serde_json::Value> {
+        self.request_permit(
+            context,
+            scope,
+            PlaneRequest {
+                path,
+                query,
+                operation: op,
+                body: None,
+            },
+            permit,
+        )
+        .await
+    }
+
+    async fn request_permit(
+        &self,
+        context: TenantContext,
+        scope: &ResourceScope,
+        request: PlaneRequest<'_>,
+        permit: TicketRequestPermit,
+    ) -> ProviderResult<serde_json::Value> {
+        let PlaneRequest {
+            path,
+            query,
+            operation: op,
+            body,
+        } = request;
         let _slot = tokio::time::timeout(Duration::from_secs(1), REQUEST_SLOTS.acquire())
             .await
             .map_err(|_| failure(op, FailureKind::Transient, RateObservation::default()))?
             .map_err(|_| failure(op, FailureKind::Transient, RateObservation::default()))?;
-        // Path is constructed exclusively from individually validated identifiers.
-        let mut key = HeaderValue::from_bytes(permit.credential.expose())
-            .map_err(|_| failure(op, FailureKind::InvalidInput, RateObservation::default()))?;
-        key.set_sensitive(true);
-        let mut url = Url::parse(ORIGIN)
-            .and_then(|u| u.join(path))
-            .map_err(|_| failure(op, FailureKind::InvalidInput, RateObservation::default()))?;
-        url.query_pairs_mut()
-            .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
-        if url.origin() != Url::parse(ORIGIN).expect("fixed origin").origin()
-            || !path.starts_with("api/v1/workspaces/")
-        {
-            return Err(failure(
+        self.access.recheck(context, scope).await?;
+        let request = self.build_request(path, query, op, &permit.credential, body)?;
+        let response = request.send().await.map_err(|_| {
+            request_failure(
                 op,
-                FailureKind::InvalidInput,
+                FailureKind::Transient,
                 RateObservation::default(),
-            ));
-        }
-        let mut response = self
-            .client
-            .get(url)
-            .header("X-API-Key", key)
-            .header(ACCEPT, "application/json")
-            .send()
-            .await
-            .map_err(|_| failure(op, FailureKind::Transient, RateObservation::default()))?;
+                body.is_some(),
+            )
+        })?;
         let rate = parse_rate(response.headers());
         let request_id = response
             .headers()
@@ -232,56 +246,155 @@ impl PlaneAdapter {
                 rate.clone(),
                 response.status() == StatusCode::TOO_MANY_REQUESTS,
             )
-            .await?;
+            .await
+            .map_err(|mut error| {
+                if body.is_some() {
+                    error.certainty = EffectCertainty::Unknown;
+                }
+                error
+            })?;
         let kind = match response.status().as_u16() {
-            200 => None,
+            200 | 201 => None,
             401 | 403 => Some(FailureKind::Denied),
             404 => Some(FailureKind::Missing),
             429 => Some(FailureKind::Throttled),
+            409 => Some(FailureKind::Conflict),
             402 | 405 | 501 => Some(FailureKind::Unsupported),
             500..=599 => Some(FailureKind::Transient),
             _ => Some(FailureKind::Permanent),
         };
         if let Some(kind) = kind {
-            return Err(failure(op, kind, rate));
+            return Err(request_failure(
+                op,
+                kind,
+                rate,
+                body.is_some() && kind == FailureKind::Transient,
+            ));
         }
-        if response
-            .content_length()
-            .is_some_and(|size| size > MAX_BYTES as u64)
-        {
-            return Err(failure(op, FailureKind::InvalidData, rate));
-        }
-        let mut body = Zeroizing::new(Vec::new());
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| failure(op, FailureKind::Transient, rate.clone()))?
-        {
-            if chunk.len() > MAX_BYTES - body.len() {
-                return Err(failure(op, FailureKind::InvalidData, rate));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        if !permit.credential.expose().is_empty()
-            && body
-                .windows(permit.credential.expose().len())
-                .any(|value| value == permit.credential.expose())
-        {
-            return Err(failure(op, FailureKind::InvalidData, rate));
-        }
-        let value = serde_json::from_slice(&body)
-            .map_err(|_| failure(op, FailureKind::InvalidData, rate.clone()))?;
-        if permit
-            .credential
-            .expose_text()
-            .is_ok_and(|secret| contains_secret(&value, secret))
-        {
-            return Err(failure(op, FailureKind::InvalidData, rate));
-        }
+        let is_effect = body.is_some();
+        let value =
+            decode_response(response, op, rate.clone(), &permit.credential, is_effect).await?;
         let mut metadata = metadata(op, rate);
         metadata.request_id = request_id;
+        self.access
+            .recheck(context, scope)
+            .await
+            .map_err(|mut error| {
+                if is_effect {
+                    error.certainty = EffectCertainty::Unknown;
+                }
+                error
+            })?;
         Ok(Observation { value, metadata })
     }
+    fn build_request(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        op: Operation,
+        credential: &linex_application::ProtocolSecret,
+        body: Option<&serde_json::Value>,
+    ) -> Result<reqwest::RequestBuilder, ProviderFailure> {
+        // Path is constructed exclusively from individually validated identifiers.
+        let mut key = HeaderValue::from_bytes(credential.expose())
+            .map_err(|_| failure(op, FailureKind::InvalidInput, RateObservation::default()))?;
+        key.set_sensitive(true);
+        let mut url = Url::parse(ORIGIN)
+            .and_then(|u| u.join(path))
+            .map_err(|_| failure(op, FailureKind::InvalidInput, RateObservation::default()))?;
+        url.query_pairs_mut()
+            .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
+        if url.origin() != Url::parse(ORIGIN).expect("fixed origin").origin()
+            || !path.starts_with("api/v1/workspaces/")
+        {
+            return Err(failure(
+                op,
+                FailureKind::InvalidInput,
+                RateObservation::default(),
+            ));
+        }
+        let request = if let Some(body) = body {
+            let bytes = serde_json::to_vec(body)
+                .map_err(|_| failure(op, FailureKind::InvalidInput, RateObservation::default()))?;
+            self.client
+                .post(url)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(bytes)
+        } else {
+            self.client.get(url)
+        };
+        Ok(request
+            .header("X-API-Key", key)
+            .header(ACCEPT, "application/json"))
+    }
+}
+
+struct PlaneRequest<'a> {
+    path: &'a str,
+    query: &'a [(&'a str, String)],
+    operation: Operation,
+    body: Option<&'a serde_json::Value>,
+}
+async fn decode_response(
+    mut response: reqwest::Response,
+    op: Operation,
+    rate: RateObservation,
+    credential: &linex_application::ProtocolSecret,
+    is_effect: bool,
+) -> Result<serde_json::Value, ProviderFailure> {
+    if response
+        .content_length()
+        .is_some_and(|size| size > MAX_BYTES as u64)
+    {
+        return Err(request_failure(
+            op,
+            FailureKind::InvalidData,
+            rate,
+            is_effect,
+        ));
+    }
+    let mut body = Zeroizing::new(Vec::new());
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| request_failure(op, FailureKind::Transient, rate.clone(), is_effect))?
+    {
+        if chunk.len() > MAX_BYTES - body.len() {
+            return Err(request_failure(
+                op,
+                FailureKind::InvalidData,
+                rate,
+                is_effect,
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    if !credential.expose().is_empty()
+        && body
+            .windows(credential.expose().len())
+            .any(|value| value == credential.expose())
+    {
+        return Err(request_failure(
+            op,
+            FailureKind::InvalidData,
+            rate,
+            is_effect,
+        ));
+    }
+    let value = serde_json::from_slice(&body)
+        .map_err(|_| request_failure(op, FailureKind::InvalidData, rate.clone(), is_effect))?;
+    if credential
+        .expose_text()
+        .is_ok_and(|secret| contains_secret(&value, secret))
+    {
+        return Err(request_failure(
+            op,
+            FailureKind::InvalidData,
+            rate,
+            is_effect,
+        ));
+    }
+    Ok(value)
 }
 
 fn contains_secret(value: &serde_json::Value, secret: &str) -> bool {
@@ -413,6 +526,7 @@ impl TicketProvider for PlaneAdapter {
                 .await?;
             let response = self
                 .send_permit(
+                    context,
                     &resource.scope,
                     &path,
                     &[("expand", "state".to_owned())],
@@ -697,3 +811,19 @@ fn failure(op: Operation, kind: FailureKind, rate: RateObservation) -> ProviderF
         metadata: Box::new(metadata(op, rate)),
     }
 }
+
+fn request_failure(
+    op: Operation,
+    kind: FailureKind,
+    rate: RateObservation,
+    uncertain: bool,
+) -> ProviderFailure {
+    let mut error = failure(op, kind, rate);
+    if uncertain {
+        error.certainty = EffectCertainty::Unknown;
+    }
+    error
+}
+
+#[path = "setup.rs"]
+mod setup;

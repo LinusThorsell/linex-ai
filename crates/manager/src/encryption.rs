@@ -166,6 +166,40 @@ mod tests {
         assert!(!format!("{keyring:?} {a:?} {secret:?}").contains("canary"));
     }
     #[test]
+    fn webhook_envelopes_bind_tenant_project_version_and_credential_type() {
+        use linex_application::project_setup::service::webhook_secret_binding;
+        use linex_domain::ProjectId;
+        let (keyring, _) = fixture();
+        let org = OrganizationId::generate();
+        let project = ProjectId::generate();
+        let version = CredentialVersionId::generate();
+        let binding = webhook_secret_binding(org, project, version);
+        let secret = ProtocolSecret::new(b"synthetic-project-webhook-canary".to_vec());
+        let a = keyring.encrypt(binding, &secret).unwrap();
+        let b = keyring.encrypt(binding, &secret).unwrap();
+        assert_ne!(a.nonce, b.nonce);
+        assert_eq!(
+            keyring.decrypt(binding, &a).unwrap().expose(),
+            secret.expose()
+        );
+        for changed in [
+            webhook_secret_binding(OrganizationId::generate(), project, version),
+            webhook_secret_binding(org, ProjectId::generate(), version),
+            webhook_secret_binding(org, project, CredentialVersionId::generate()),
+            CredentialBinding {
+                credential_type: CredentialType::TicketApiKey,
+                ..binding
+            },
+            CredentialBinding {
+                credential_type: CredentialType::GitAppAuthorizationMaterial,
+                ..binding
+            },
+        ] {
+            assert!(keyring.decrypt(changed, &a).is_err());
+        }
+        assert!(!format!("{a:?} {secret:?}").contains("canary"));
+    }
+    #[test]
     fn tampering_wrong_aad_unknown_key_and_algorithm_fail_closed() {
         let (keyring, binding) = fixture();
         let envelope = keyring

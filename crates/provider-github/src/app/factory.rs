@@ -66,3 +66,22 @@ impl GitInstallationFactory for GitHubAppFactory {
         .map(|adapter| Arc::new(adapter) as Arc<dyn GitInstallationProvider>)
     }
 }
+impl linex_application::ports::providers::GitSetupFactory for GitHubAppFactory {
+    fn create_setup(
+        &self,
+        access: Arc<dyn GitInstallationAccess>,
+    ) -> Result<Arc<dyn linex_application::ports::providers::GitSetupProvider>, ProviderFailure>
+    {
+        GitHubAppAdapter::new(
+            self.app_id,
+            self.client_id.clone(),
+            ProtocolSecret::new(self.client_secret.expose().to_vec()),
+            &self.private_key,
+            access,
+            self.clock.clone(),
+        )
+        .map(|adapter| {
+            Arc::new(adapter) as Arc<dyn linex_application::ports::providers::GitSetupProvider>
+        })
+    }
+}

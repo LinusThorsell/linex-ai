@@ -150,6 +150,7 @@ pub const APP_PERMISSIONS: [PermissionRequirement; 8] = [
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepositoryAccessOperation {
     InspectMetadata,
+    InspectSetup,
 }
 
 impl RepositoryAccessOperation {
@@ -160,6 +161,16 @@ impl RepositoryAccessOperation {
                 permission: RepositoryPermission::Metadata,
                 level: PermissionLevel::Read,
             }],
+            Self::InspectSetup => &[
+                PermissionRequirement {
+                    permission: RepositoryPermission::Metadata,
+                    level: PermissionLevel::Read,
+                },
+                PermissionRequirement {
+                    permission: RepositoryPermission::Contents,
+                    level: PermissionLevel::Read,
+                },
+            ],
         }
     }
 }

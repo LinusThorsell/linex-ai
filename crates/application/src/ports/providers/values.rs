@@ -106,6 +106,10 @@ pub enum ProviderKind {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Operation {
     TicketProjects,
+    TicketLabels,
+    TicketStates,
+    TicketLabelCreate,
+    TicketWebhookVerify,
     TicketList,
     TicketRead,
     TicketComment,
@@ -118,6 +122,7 @@ pub enum Operation {
     GitCollaboration,
     GitInstallationAuthorization,
     GitInstallationRead,
+    GitSetupRead,
     ComputeAvailability,
     ComputeCreate,
     ComputeObserve,

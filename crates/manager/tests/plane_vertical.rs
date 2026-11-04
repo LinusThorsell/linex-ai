@@ -57,6 +57,8 @@ const CANARY: &str = "synthetic-plane-vertical-key-canary";
 mod project_vertical;
 #[path = "support/settings_vertical.rs"]
 mod settings_vertical;
+#[path = "support/setup_vertical.rs"]
+mod setup_vertical;
 struct Configuration;
 impl EnvironmentSource for Configuration {
     fn entries(&self) -> Vec<(OsString, OsString)> {
@@ -320,6 +322,7 @@ async fn plane_connection_vertical_contract() {
     )
     .unwrap();
     auth.plane_connections = Some(service);
+    auth.project_setup = Some(setup_vertical::state(p.clone(), encryption.clone()));
     let app = router_with_auth(
         Arc::new(UnavailableDatabaseProbe),
         ProxyPolicy::new(vec![]),
@@ -497,6 +500,15 @@ async fn plane_connection_vertical_contract() {
     )
     .await;
     settings_vertical::run(
+        &app,
+        org,
+        other,
+        &owner_cookie,
+        &other_cookie,
+        &admin_cookie,
+    )
+    .await;
+    setup_vertical::run(
         &app,
         org,
         other,

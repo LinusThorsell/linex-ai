@@ -1,6 +1,7 @@
 //! GitHub App protocol. No token, response body or signing key crosses a port.
 mod dto;
 mod factory;
+mod setup;
 pub use factory::GitHubAppFactory;
 mod signing;
 mod webhook;
@@ -145,6 +146,7 @@ impl GitHubAppAdapter {
             .build()
             .map_err(|_| failure(operation, FailureKind::InvalidInput))?;
         let secrets = self.request_secrets(&request);
+        self.access.recheck(context, scope, &target).await?;
         let response = self
             .client
             .execute(request)

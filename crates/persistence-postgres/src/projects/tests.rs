@@ -10,6 +10,8 @@ use linex_application::{
 use linex_domain::{ProjectLifecycle, ProjectName, ProjectPolicyError, ProjectTransition};
 #[path = "mapping_tests.rs"]
 mod mapping_contract;
+#[path = "setup_tests.rs"]
+mod setup_contract;
 
 async fn project_owner(
     p: &PostgresPersistence,

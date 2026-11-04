@@ -168,6 +168,27 @@ struct Session {
     lease: ConnectionLease,
 }
 impl TicketRequestAccess for Session {
+    fn recheck<'a>(
+        &'a self,
+        context: TenantContext,
+        scope: &'a ResourceScope,
+    ) -> BoxFuture<'a, Result<(), ProviderFailure>> {
+        Box::pin(async move {
+            if context.organization_id() != self.lease.binding.organization_id
+                || scope.organization_id != context.organization_id()
+                || scope.connection_id != self.lease.binding.connection_id
+                || scope.namespace.as_str() != self.lease.operation.workspace_slug
+            {
+                return Err(failure(FailureKind::Denied, RateObservation::default()));
+            }
+            self.service
+                .repository
+                .credential(self.authority.clone(), self.lease.clone())
+                .await
+                .map_err(map_failure)?;
+            Ok(())
+        })
+    }
     fn authorize<'a>(
         &'a self,
         context: TenantContext,

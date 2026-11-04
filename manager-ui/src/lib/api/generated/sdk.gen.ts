@@ -75,6 +75,12 @@ import type {
   AdminReadProjectSettingsData,
   AdminReadProjectSettingsErrors,
   AdminReadProjectSettingsResponses,
+  AdminReadProjectSetupData,
+  AdminReadProjectSetupErrors,
+  AdminReadProjectSetupOperationData,
+  AdminReadProjectSetupOperationErrors,
+  AdminReadProjectSetupOperationResponses,
+  AdminReadProjectSetupResponses,
   AdminRefreshGitInstallationData,
   AdminRefreshGitInstallationErrors,
   AdminRefreshGitInstallationResponses,
@@ -87,6 +93,9 @@ import type {
   AdminReplaceProjectSettingsData,
   AdminReplaceProjectSettingsErrors,
   AdminReplaceProjectSettingsResponses,
+  AdminReplaceProjectWebhookData,
+  AdminReplaceProjectWebhookErrors,
+  AdminReplaceProjectWebhookResponses,
   AdminRequestGitCheckData,
   AdminRequestGitCheckErrors,
   AdminRequestGitCheckResponses,
@@ -96,6 +105,9 @@ import type {
   AdminRestoreProjectData,
   AdminRestoreProjectErrors,
   AdminRestoreProjectResponses,
+  AdminStartProjectSetupData,
+  AdminStartProjectSetupErrors,
+  AdminStartProjectSetupResponses,
   CallbackData,
   ChangeAdminMemberData,
   ChangeAdminMemberErrors,
@@ -199,6 +211,8 @@ import type {
   MeData,
   MeErrors,
   MeResponses,
+  PlaneSetupDeliveryData,
+  PlaneSetupDeliveryErrors,
   ProjectSettingsHistoryData,
   ProjectSettingsHistoryErrors,
   ProjectSettingsHistoryResponses,
@@ -229,6 +243,12 @@ import type {
   ReadProjectSettingsData,
   ReadProjectSettingsErrors,
   ReadProjectSettingsResponses,
+  ReadProjectSetupData,
+  ReadProjectSetupErrors,
+  ReadProjectSetupOperationData,
+  ReadProjectSetupOperationErrors,
+  ReadProjectSetupOperationResponses,
+  ReadProjectSetupResponses,
   RefreshGitInstallationData,
   RefreshGitInstallationErrors,
   RefreshGitInstallationResponses,
@@ -259,6 +279,9 @@ import type {
   ReplaceProjectSettingsData,
   ReplaceProjectSettingsErrors,
   ReplaceProjectSettingsResponses,
+  ReplaceProjectWebhookData,
+  ReplaceProjectWebhookErrors,
+  ReplaceProjectWebhookResponses,
   RequestGitCheckData,
   RequestGitCheckErrors,
   RequestGitCheckResponses,
@@ -268,6 +291,9 @@ import type {
   RestoreProjectData,
   RestoreProjectErrors,
   RestoreProjectResponses,
+  StartProjectSetupData,
+  StartProjectSetupErrors,
+  StartProjectSetupResponses,
   SuspendOrganizationData,
   SuspendOrganizationErrors,
   SuspendOrganizationResponses,
@@ -915,6 +941,86 @@ export const adminProjectSettingsHistory = <ThrowOnError extends boolean = false
     ...options,
   });
 
+/**
+ * # Errors
+ * Invalid extractors, stale conditions and current authorization failures use the stable API envelope.
+ */
+export const adminReadProjectSetup = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReadProjectSetupData, ThrowOnError>,
+): RequestResult<AdminReadProjectSetupResponses, AdminReadProjectSetupErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    AdminReadProjectSetupResponses,
+    AdminReadProjectSetupErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * Invalid extractors, stale conditions and current authorization failures use the stable API envelope.
+ */
+export const adminStartProjectSetup = <ThrowOnError extends boolean = false>(
+  options: Options<AdminStartProjectSetupData, ThrowOnError>,
+): RequestResult<AdminStartProjectSetupResponses, AdminStartProjectSetupErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AdminStartProjectSetupResponses,
+    AdminStartProjectSetupErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/operations',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Invalid extractors, stale conditions and current authorization failures use the stable API envelope.
+ */
+export const adminReadProjectSetupOperation = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReadProjectSetupOperationData, ThrowOnError>,
+): RequestResult<
+  AdminReadProjectSetupOperationResponses,
+  AdminReadProjectSetupOperationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    AdminReadProjectSetupOperationResponses,
+    AdminReadProjectSetupOperationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/operations/{operation_id}',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * Invalid extractors, stale conditions and current authorization failures use the stable API envelope.
+ */
+export const adminReplaceProjectWebhook = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReplaceProjectWebhookData, ThrowOnError>,
+): RequestResult<
+  AdminReplaceProjectWebhookResponses,
+  AdminReplaceProjectWebhookErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    AdminReplaceProjectWebhookResponses,
+    AdminReplaceProjectWebhookErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/webhook',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
 export const adminChangeProjectState = <ThrowOnError extends boolean = false>(
   options: Options<AdminChangeProjectStateData, ThrowOnError>,
 ): RequestResult<AdminChangeProjectStateResponses, AdminChangeProjectStateErrors, ThrowOnError> =>
@@ -1559,6 +1665,78 @@ export const projectSettingsHistory = <ThrowOnError extends boolean = false>(
     ...options,
   });
 
+/**
+ * # Errors
+ * Invalid extractors, stale conditions and current authorization failures use the stable API envelope.
+ */
+export const readProjectSetup = <ThrowOnError extends boolean = false>(
+  options: Options<ReadProjectSetupData, ThrowOnError>,
+): RequestResult<ReadProjectSetupResponses, ReadProjectSetupErrors, ThrowOnError> =>
+  (options.client ?? client).get<ReadProjectSetupResponses, ReadProjectSetupErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/projects/{project_id}/setup',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * Invalid extractors, stale conditions and current authorization failures use the stable API envelope.
+ */
+export const startProjectSetup = <ThrowOnError extends boolean = false>(
+  options: Options<StartProjectSetupData, ThrowOnError>,
+): RequestResult<StartProjectSetupResponses, StartProjectSetupErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    StartProjectSetupResponses,
+    StartProjectSetupErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/projects/{project_id}/setup/operations',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * Invalid extractors, stale conditions and current authorization failures use the stable API envelope.
+ */
+export const readProjectSetupOperation = <ThrowOnError extends boolean = false>(
+  options: Options<ReadProjectSetupOperationData, ThrowOnError>,
+): RequestResult<
+  ReadProjectSetupOperationResponses,
+  ReadProjectSetupOperationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ReadProjectSetupOperationResponses,
+    ReadProjectSetupOperationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/projects/{project_id}/setup/operations/{operation_id}',
+    ...options,
+  });
+
+/**
+ * # Errors
+ * Invalid extractors, stale conditions and current authorization failures use the stable API envelope.
+ */
+export const replaceProjectWebhook = <ThrowOnError extends boolean = false>(
+  options: Options<ReplaceProjectWebhookData, ThrowOnError>,
+): RequestResult<ReplaceProjectWebhookResponses, ReplaceProjectWebhookErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    ReplaceProjectWebhookResponses,
+    ReplaceProjectWebhookErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/projects/{project_id}/setup/webhook',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
 export const changeProjectState = <ThrowOnError extends boolean = false>(
   options: Options<ChangeProjectStateData, ThrowOnError>,
 ): RequestResult<ChangeProjectStateResponses, ChangeProjectStateErrors, ThrowOnError> =>
@@ -1678,4 +1856,20 @@ export const getReadiness = <ThrowOnError extends boolean = false>(
   (options?.client ?? client).get<GetReadinessResponses, GetReadinessErrors, ThrowOnError>({
     url: '/health/ready',
     ...options,
+  });
+
+/**
+ * # Errors
+ * Always returns a stable non-success envelope. Authentication is metadata only.
+ */
+export const planeSetupDelivery = <ThrowOnError extends boolean = false>(
+  options: Options<PlaneSetupDeliveryData, ThrowOnError>,
+): RequestResult<unknown, PlaneSetupDeliveryErrors, ThrowOnError> =>
+  (options.client ?? client).post<unknown, PlaneSetupDeliveryErrors, ThrowOnError>({
+    url: '/webhooks/plane/{locator}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
   });

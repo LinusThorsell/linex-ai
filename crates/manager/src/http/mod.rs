@@ -10,9 +10,11 @@ pub mod github_lifecycle;
 pub mod health;
 pub mod organizations;
 pub mod plane_connections;
+pub mod plane_webhook;
 pub mod project_management;
 pub mod project_roles;
 pub mod project_settings;
+pub mod project_setup;
 pub mod projects;
 pub mod request_context;
 
@@ -104,6 +106,31 @@ pub fn router_with_github_lifecycle(
     auth_state: Option<AuthState>,
     browser_security_policy: browser_security::BrowserSecurityPolicy,
     github_lifecycle: Option<github_lifecycle::GitLifecycleState>,
+) -> Router {
+    router_with_provider_ingress(
+        database_probe,
+        proxy_policy,
+        auth_state,
+        browser_security_policy,
+        github_lifecycle,
+        None,
+    )
+}
+
+/// Compose provider ingress independently of browser authentication.
+/// # Panics
+/// Only if a validated UI origin is not representable as an HTTP header.
+#[allow(
+    clippy::too_many_lines,
+    reason = "visible composition root preserves exact middleware boundaries"
+)]
+pub fn router_with_provider_ingress(
+    database_probe: Arc<dyn ReadinessProbe>,
+    proxy_policy: ProxyPolicy,
+    auth_state: Option<AuthState>,
+    browser_security_policy: browser_security::BrowserSecurityPolicy,
+    github_lifecycle: Option<github_lifecycle::GitLifecycleState>,
+    plane_webhook: Option<plane_webhook::PlaneWebhookState>,
 ) -> Router {
     let request_context_state = request_context::OAuthRequestContextState::new(
         proxy_policy,
@@ -315,13 +342,29 @@ pub fn router_with_github_lifecycle(
     }
     let api_router = api_router.fallback(api_not_found);
 
-    Router::new()
-        .nest("/health", health_router)
+    let mut root = Router::new();
+    if let Some(service) = plane_webhook {
+        root = root.merge(
+            Router::new()
+                .route(
+                    "/webhooks/plane/{locator}",
+                    post(plane_webhook::delivery).fallback(method_not_allowed),
+                )
+                .layer(DefaultBodyLimit::max(1_048_576))
+                .route_layer(middleware::from_fn_with_state(
+                    service.clone(),
+                    plane_webhook::admission,
+                ))
+                .with_state(service),
+        );
+    }
+    root.nest("/health", health_router)
         .route("/api/v1", any(api_not_found))
         .nest("/api/v1", api_router)
         .fallback(api_not_found)
         .layer(SetSensitiveResponseHeadersLayer::new([SET_COOKIE]))
         .layer(SetSensitiveRequestHeadersLayer::new([
+            axum::http::HeaderName::from_static("x-plane-signature"),
             AUTHORIZATION,
             COOKIE,
             browser_security::CSRF_HEADER.clone(),
@@ -377,6 +420,22 @@ fn project_management_router() -> Router<AuthState> {
                             get(project_settings::history).fallback(method_not_allowed),
                         )
                         .layer(DefaultBodyLimit::max(400 * 1024)),
+                )
+                .route(
+                    &format!("{prefix}/{{project_id}}/setup"),
+                    get(project_setup::read).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{project_id}}/setup/operations"),
+                    post(project_setup::start).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{project_id}}/setup/operations/{{operation_id}}"),
+                    get(project_setup::operation).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/{{project_id}}/setup/webhook"),
+                    axum::routing::put(project_setup::replace_webhook).fallback(method_not_allowed),
                 )
                 .route(
                     &format!("{prefix}/{{project_id}}/state"),

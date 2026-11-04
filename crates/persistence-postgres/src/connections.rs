@@ -683,7 +683,7 @@ async fn append_observation(
     Ok(())
 }
 
-async fn rate_state(
+pub(crate) async fn rate_state(
     tx: &mut Transaction<'_, Postgres>,
     org: OrganizationId,
     id: ProviderConnectionId,
@@ -700,7 +700,7 @@ async fn rate_state(
         ts(&r, "observed_at")?,
     ))
 }
-async fn save_rate(
+pub(crate) async fn save_rate(
     tx: &mut Transaction<'_, Postgres>,
     org: OrganizationId,
     id: ProviderConnectionId,

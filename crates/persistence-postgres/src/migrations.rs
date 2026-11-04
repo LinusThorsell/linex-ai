@@ -13,8 +13,8 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 13;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 13;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 14;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 14;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
@@ -42,6 +42,8 @@ const MIGRATION_12: &str =
     include_str!("../../../migrations/00000000000012_project_mappings_lifecycle.sql");
 const MIGRATION_13: &str =
     include_str!("../../../migrations/00000000000013_immutable_project_settings.sql");
+const MIGRATION_14: &str =
+    include_str!("../../../migrations/00000000000014_project_setup_readiness.sql");
 
 // Independently pinned from Git commit 83647b5. These are deliberately not
 // derived from Git, the current migration files, or SQLx's embedded migrator.
@@ -65,6 +67,10 @@ enum MigrationHistoryPreflight {
     Other,
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "explicit append-only migration bindings retain the independently verified frozen history"
+)]
 pub(crate) fn embedded_migrator() -> Migrator {
     let mut migrator = Migrator::with_migrations(vec![
         Migration::new(
@@ -156,6 +162,13 @@ pub(crate) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("immutable project settings"),
             MigrationType::Simple,
             MIGRATION_13.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            14,
+            Cow::Borrowed("project setup readiness"),
+            MigrationType::Simple,
+            MIGRATION_14.into_sql_str(),
             false,
         ),
     ]);

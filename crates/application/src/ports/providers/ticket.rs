@@ -75,6 +75,11 @@ pub struct TicketRequestPermit {
     pub continuation_binding: Vec<u8>,
 }
 pub trait TicketRequestAccess: Send + Sync {
+    fn recheck<'a>(
+        &'a self,
+        context: TenantContext,
+        scope: &'a ResourceScope,
+    ) -> BoxFuture<'a, Result<(), super::ProviderFailure>>;
     fn authorize<'a>(
         &'a self,
         context: TenantContext,

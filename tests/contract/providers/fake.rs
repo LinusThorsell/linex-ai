@@ -90,7 +90,12 @@ struct State {
 }
 fn kind(op: Operation) -> ProviderKind {
     match op {
-        Operation::TicketList
+        Operation::TicketProjects
+        | Operation::TicketLabels
+        | Operation::TicketStates
+        | Operation::TicketLabelCreate
+        | Operation::TicketWebhookVerify
+        | Operation::TicketList
         | Operation::TicketRead
         | Operation::TicketComment
         | Operation::TicketCommentRead => ProviderKind::Ticket,

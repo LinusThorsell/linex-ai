@@ -4,6 +4,83 @@ use linex_manager::openapi;
 use serde_json::Value;
 
 #[test]
+fn setup_contract_bounds_metadata_and_has_no_successful_ingestion_acknowledgement() {
+    let document: Value = serde_json::from_str(&openapi::canonical_json().unwrap()).unwrap();
+    let schemas = &document["components"]["schemas"];
+    assert_eq!(
+        schemas["ReplaceProjectWebhookRequest"]["properties"]["secret"]["writeOnly"],
+        true
+    );
+    assert_eq!(
+        schemas["ReplaceProjectWebhookRequest"]["properties"]["secret"]["maxLength"],
+        4096
+    );
+    assert_eq!(
+        schemas["PlaneSetupResponse"]["properties"]["labels"]["maxItems"],
+        6
+    );
+    assert_eq!(
+        schemas["PlaneSetupResponse"]["properties"]["states"]["maxItems"],
+        2000
+    );
+    assert_eq!(
+        schemas["GithubSetupResponse"]["properties"]["missing_permissions"]["maxItems"],
+        8
+    );
+    let responses = document["paths"]["/webhooks/plane/{locator}"]["post"]["responses"]
+        .as_object()
+        .unwrap();
+    assert!(responses.contains_key("503"));
+    assert!(!responses.keys().any(|status| status.starts_with('2')));
+    for prefix in ["/api/v1/organizations/", "/api/v1/admin/organizations/"] {
+        for (suffix, method) in [("/setup/operations", "post"), ("/setup/webhook", "put")] {
+            let path = format!("{prefix}{{organization_id}}/projects/{{project_id}}{suffix}");
+            let parameters = document["paths"][&path][method]["parameters"]
+                .as_array()
+                .unwrap();
+            for name in ["If-Match", "X-CSRF-Token"] {
+                assert!(
+                    parameters
+                        .iter()
+                        .any(|p| p["name"] == name && p["required"] == true)
+                );
+            }
+            if method == "put" {
+                assert!(
+                    document["paths"][&path][method]["responses"]
+                        .get("422")
+                        .is_some()
+                );
+            }
+            if method == "post" {
+                assert!(
+                    parameters
+                        .iter()
+                        .any(|p| p["name"] == "Idempotency-Key" && p["required"] == true)
+                );
+            }
+            if prefix.contains("/admin/") {
+                assert!(
+                    parameters
+                        .iter()
+                        .any(|p| p["name"] == "X-Linex-Admin-Reason" && p["required"] == true)
+                );
+            }
+        }
+    }
+    for schema in [
+        "WebhookSetupResponse",
+        "ProjectSetupResponse",
+        "ProjectSetupOperationResponse",
+        "GithubSetupResponse",
+    ] {
+        for field in ["secret", "ciphertext", "nonce", "key_version", "api_key"] {
+            assert!(schemas[schema]["properties"].get(field).is_none());
+        }
+    }
+}
+
+#[test]
 #[allow(
     clippy::too_many_lines,
     reason = "one generated-document contract verifies the exact complete public surface"
@@ -85,6 +162,15 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/authorizations".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/checks".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/operations/{operation_id}".to_owned(),
+            "/webhooks/plane/{locator}".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/setup".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/setup/operations".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/setup/operations/{operation_id}".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/setup/webhook".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/operations".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/operations/{operation_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/webhook".to_owned(),
             "/health/live".to_owned(),
             "/health/ready".to_owned(),
         ])
