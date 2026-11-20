@@ -36,9 +36,9 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE NOT success)
   INTO migration_count, dirty_count
   FROM linex._sqlx_migrations;
-  IF migration_count <> 14 OR dirty_count <> 0
-     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 14 THEN
-    RAISE EXCEPTION 'schema history is not clean at exact version 14';
+  IF migration_count <> 16 OR dirty_count <> 0
+     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 16 THEN
+    RAISE EXCEPTION 'schema history is not clean at exact version 16';
   END IF;
 
   IF (SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_catalog.pg_namespace WHERE nspname = 'linex')
@@ -75,10 +75,14 @@ BEGIN
         'project_webhooks','project_webhook_routes','project_webhook_versions',
         'project_setup_operations','project_setup_idempotency','project_setup_label_intents',
         'project_setup_label_results','project_setup_observations','project_webhook_receipts',
-        'project_setup_provider_leases','project_setup_label_coordination'
+        'project_setup_provider_leases','project_setup_label_coordination',
+        'tasks','task_deliveries','task_commands','task_events','executions',
+        'execution_snapshots','execution_snapshot_items','execution_events',
+        'execution_assignments','execution_runtime','execution_stage_results',
+        'execution_results','execution_corrections', 'provider_delivery_identities'
       )
       AND relation.relrowsecurity AND relation.relforcerowsecurity
-  ) <> 49 THEN
+  ) <> 63 THEN
     RAISE EXCEPTION 'M2.5 product-table RLS is not enabled and forced';
   END IF;
 END

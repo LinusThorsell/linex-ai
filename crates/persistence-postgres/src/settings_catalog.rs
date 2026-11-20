@@ -5,9 +5,9 @@ use sqlx::postgres::PgConnection;
 use std::fmt::Write as _;
 
 const TABLES: &[&str] = &["project_settings_revisions", "project_settings_heads"];
-const COLUMN_DIGEST: &str = "c2fc2cfe3117c2e738f7c36efae9b5c93ca36d5c4c3b8e8fb521f2658b0ae72c5d700f762952768545707fa575e12955";
-const CONSTRAINT_DIGEST: &str = "eed5fe3e6dd09afe4611c9d49d99e937fef1d6039174a8ff4c9eecb2a7b7384986b1ec635adf7b721f60915a7640cecb";
-const INDEX_DIGEST: &str = "d3ecf5080b4fbd40ca815f517023491307023c69b368d5545facfa993c272e34f9c28159e7cfc0dd06955d0c4c8d4f0b";
+const COLUMN_DIGEST: &str = "98912339cb474e6c46e322a142e0d1f3707a9a354aaf59c653c55a66dfab2ac2d2d47f3f29fe33709b73a01ea8ff3608";
+const CONSTRAINT_DIGEST: &str = "941e8dd53dfab2e976d1faa54947ca581d783a603f1dc549c24cceb26abf3dfb0d8eb969b5c9b40e3e5445868725f1be";
+const INDEX_DIGEST: &str = "4e858f0a3cdc9a458d4738bab130b540dcfca155a478139c5edcd569406d5507b4793102e398b5a504ca4daed3094ea5";
 
 fn failure() -> PersistenceError {
     PersistenceError::new(PersistenceErrorKind::InsecureStructure)

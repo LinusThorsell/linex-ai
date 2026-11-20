@@ -127,3 +127,13 @@ For every database-backed package after M2R:
   context plus server-side RBAC, and add negative cross-tenant/direct-DML tests; and
 - update compatibility catalogs, generated observations, traceability, threat evidence, clean and
   prefix-upgrade coverage, and representative plans together with the implementation.
+
+## M4.1 additive schema
+
+Migrations 15–16 add the [workflow foundation](task-execution-persistence.md) without
+changing the eleven ADR-0016 helpers or adding any routine/trigger/caller. Exact
+schema-16 readiness covers 63 forced-RLS product tables and 131 policies.
+The shared connection identity ledger permits runtime INSERT only; project
+references retain their original read boundary. Migrations 1–16 and their embedded
+bindings are frozen. Generated observations record the new policies; the fixed
+helper authority is unchanged.

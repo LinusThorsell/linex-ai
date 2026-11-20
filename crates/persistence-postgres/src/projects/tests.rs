@@ -540,3 +540,6 @@ async fn expired_creation_key(
 }
 #[path = "settings_tests.rs"]
 mod settings_contract;
+
+#[path = "../workflow/tests.rs"]
+mod workflow_contract;

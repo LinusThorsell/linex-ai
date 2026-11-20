@@ -135,7 +135,7 @@ a retained pin is never an authorization proof.
 Future consumers reference either unique
 `(organization_id, project_id, id)` or
 `(organization_id, project_id, number)` keys in `project_settings_revisions`.
-Runtime has no UPDATE or DELETE privilege on history. M4 adds actual task/execution
+Runtime has no UPDATE or DELETE privilege on history. M4.1 supplies actual task/execution
 foreign keys, and M9.6a owns authorized purge after reference/retention obligations.
 No task, execution, worker, outbox or purge table is introduced here.
 
@@ -166,3 +166,11 @@ required checks and does not by itself claim package completion.
 ## M3.6 setup extension
 
 [Project setup and readiness](project-setup.md) documents the new project-scoped verification flow, migration 14, current-observation and authorization fences, later readiness blockers and owner-approved webhook 503 boundary. Existing connection/settings history and authority boundaries remain binding. The [acceptance map](m3-6-plan.md) tracks the new contract, runtime-role, HTTP and browser checks; it does not claim later ingestion or execution is implemented.
+
+## M4.1 persistence consumers
+
+[Task and execution persistence](task-execution-persistence.md) documents schema
+15 and exact settings/retention foreign keys, immutable attempt snapshots,
+ordinary pin retention and restart-head binding. Only safe relational head
+metadata gains workflow SELECT; source-containing revisions retain configuration
+RLS. Full eligibility, readiness and transition decisions remain M4.2–M4.3.

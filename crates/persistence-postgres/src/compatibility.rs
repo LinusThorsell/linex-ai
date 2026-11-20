@@ -30,6 +30,106 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
         "bf7bcfd54475a99fb5702225f95bdc777b1aa10c2ef921fa96e2887ab17e62fef169f116aa55836a5484001e0324d736",
     ),
     (
+        "execution_assignments",
+        "execution_assignments_append",
+        "fbe11e41833b389eabe2a7e037673258a0f43f33d1c039d30e219740277cebfbe838ba22e770a657d906cc85d8fa9565",
+    ),
+    (
+        "execution_assignments",
+        "execution_assignments_read",
+        "d148b02e36fd0302aa37585bba58df086b7eb9b3f3d22ef418cdd68407a9d76ec60965b5bb1615d5e463a7bc0c1bd272",
+    ),
+    (
+        "execution_corrections",
+        "execution_corrections_append",
+        "584565259249fbd968192f633b253938a00ecf6e802a12beb566f02176d6cc983266d25858b0d4ce7dd8db5ac7866b67",
+    ),
+    (
+        "execution_corrections",
+        "execution_corrections_read",
+        "7bff37a20b7ea0fe5f498628ae5463e2e56a18f5100f217816eb148f5c29e8a68af2fea01d7a1f79b817b19b558bd681",
+    ),
+    (
+        "execution_events",
+        "execution_events_append",
+        "beab5ac41ffb2720bdd1967998de028baaaac9e2385507644c415f46cee07e746326fd76f5f362392966c669940f3cf7",
+    ),
+    (
+        "execution_events",
+        "execution_events_read",
+        "12accff0c9927d209c31ae4cdff8f8d136e3e04eb1b19900939dca5cee9ec924a2aa8c16205e23f834aae40d7e9003fe",
+    ),
+    (
+        "execution_results",
+        "execution_results_append",
+        "17bae293c951eeef260a2f8e549490d8d5b90d4459c2a7c2fcdd20eb841aeacdc87a6bc150989fbb098027e0126344f6",
+    ),
+    (
+        "execution_results",
+        "execution_results_read",
+        "00c9cd19feec01f5de06c33bf58227e1a38adacb1885520adee99f71a1b74973b3d3dd04175fc1fa951863901ee3c95a",
+    ),
+    (
+        "execution_runtime",
+        "execution_runtime_append",
+        "d925740a5701f202a525ca3ecb654b713be0f503a968d84da536d4c3b82e45a546239d0a0a68d17e4102a0926dc8ed56",
+    ),
+    (
+        "execution_runtime",
+        "execution_runtime_mutate",
+        "be44b5b4d6dc42671304e2b8725b80bf7934c90c25935eceeca925b4a3e269e5a2cf6a0c59e84267d1f677e122fcc8df",
+    ),
+    (
+        "execution_runtime",
+        "execution_runtime_read",
+        "b6b3e5d060d4436864136d59ac6a454ba48c07d75f14ff75f1c3e0490434dbc46c3bc5fae553ac0819bdab393f27ee3c",
+    ),
+    (
+        "execution_snapshot_items",
+        "execution_snapshot_items_append",
+        "f459d723a63154564058724c0001109bfebc5eef79abb2e7100e38cfbe985f3f6adc15c3777d1bf427cf56b5576d45b2",
+    ),
+    (
+        "execution_snapshot_items",
+        "execution_snapshot_items_read",
+        "ebf88e3ed8843c2587ca4f69dc42ddad75ff48e4cf53a8eb13570219027d7fdf09673cc1cd719bd8eb2b6b588e3cee7a",
+    ),
+    (
+        "execution_snapshot_items",
+        "execution_snapshot_items_sealed",
+        "b94121b32e12a1cd8275151c99569737e1c3fa9291aa5d8a8661393b1ffc0f38c320bc2ef21c71bf8c8d6560686dcc9e",
+    ),
+    (
+        "execution_snapshots",
+        "execution_snapshots_append",
+        "53b2b7734961e28b21048aaf897bf4d40c235d00ad7d6bfd920ad5ec410d84789cd6a847f3ff71cbd511f87d71d3afd8",
+    ),
+    (
+        "execution_snapshots",
+        "execution_snapshots_read",
+        "a9960eb2b9fe8d6618b70b946247c99536bbb274f59d03fe47263ed0965529dd358e7eb8251b2ffccb2a95351c8dab74",
+    ),
+    (
+        "execution_stage_results",
+        "execution_stage_results_append",
+        "69344aa119f82afa5596cbf0c5aa50157f6d581f0dcd7b7c45026be5dffcde1aa463f09c9880276a4978c2a852d8f31f",
+    ),
+    (
+        "execution_stage_results",
+        "execution_stage_results_read",
+        "11b7a1d84c3892f0f30889a8aed0f93f5f8529cc7bf5920f02da390f2a6978509d4d32cecf4cd3ff1c1eac5c4bd99634",
+    ),
+    (
+        "executions",
+        "executions_append",
+        "45f4efe9c1a19c29cc903b61c6689d0ad4824b3d0deef4348216e23655f2600d1493159c5d9800698f0884d46d8571ad",
+    ),
+    (
+        "executions",
+        "executions_read",
+        "46784588b7c90450d699c3f9affda292820b2f76901f3faf232edf95506ef302d65f40cd8c4663f4fd3447820c369387",
+    ),
+    (
         "github_app_user_budgets",
         "github_app_user_budgets_actor",
         "af2667e5d4c10d27ba7a8f1f0ecc3c3144fdac420902cc292376ad1d2871c68d1007cec715fe5256d9116c884e6db3bd",
@@ -355,6 +455,11 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
         "c330bd6997ef33caf08aab3d3ce1f4c17454f3bb81437aa6927a858204dd41e3206422220d72255cbfa234940c353170",
     ),
     (
+        "project_settings_heads",
+        "project_settings_heads_workflow_read",
+        "7418e025c6720167210006453eabf67a7cf39a050153f7f38c2a5ba9907754a8f1ff59d4bce3ed6dfd16d21d589ceb8f",
+    ),
+    (
         "project_settings_revisions",
         "project_settings_revisions_configuration",
         "6a22968e028dc6e77ca34d72b6e0307f6664ead579184b95470355858ebe1b169925f34c4ec4d6e7dd7c64e4f34cd0dd",
@@ -475,6 +580,16 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
         "0870da784a9f0f88caf1cfdffb52f19d2c90bde14c938631d63140103c4ae820c43d9efae824b36ca6c6fb78b833b14a",
     ),
     (
+        "projects",
+        "projects_workflow_lock",
+        "087511b5c07b2deac265146c3dcee72703a31fe58d689e7758a41b4a1914c74b94c9c046fe9e5cd473a6a6bf4fecd94d",
+    ),
+    (
+        "provider_delivery_identities",
+        "provider_delivery_identities_append",
+        "bbae65441ab5c4660e96eee73be55e320daf983bf6270235ddcd3bc012f045d300b12c0680e748428b60b2aa7786f7f1",
+    ),
+    (
         "sessions",
         "sessions_context_policy",
         "4b6433325bb09c1ad00a1cd21ed9af0547657cf7e7bc43e811e8acd3511e6e34e1ccdebb18141078e46351a9522602be",
@@ -488,6 +603,51 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
         "sessions",
         "sessions_owner_maintenance_policy",
         "27bf2ae093da5c8ca9e5db28cfeef1b0a7b9fd87e3b52fc399b70b65712c467d25476617ea7b41a57732369fa42b55f9",
+    ),
+    (
+        "task_commands",
+        "task_commands_append",
+        "870154f266a160b365810fae9c78f77111a1dc9b23431c6e50a4b86981c4f12865ffc9e95864e665b4bdf488d4fb78af",
+    ),
+    (
+        "task_commands",
+        "task_commands_read",
+        "0b5a5bf9d8dcbc59c2ee4f66bf19d757828db41a1fa32b6e01c905f9aa504500421cd12226f9738e8952a69a5182737d",
+    ),
+    (
+        "task_deliveries",
+        "task_deliveries_append",
+        "aac6e0ed8e9caead96ac473dcbb881b5d586496d31b2bdcfef974daf95802ff3b7e58bc6f5dad3167d73241ea0e7fd3b",
+    ),
+    (
+        "task_deliveries",
+        "task_deliveries_read",
+        "b75efef5a62b0f19024dad25a913998363e8f3f1739a401f32d01e6dabb7da4a15e85dcff37acfc497ed2c0821ff4e98",
+    ),
+    (
+        "task_events",
+        "task_events_append",
+        "f6abb4a8b16654d8a296b7e2d064d0f10140b6d958c82854564548c1dea7a0cf557f21019ccd02ef6a0d5e238e67c057",
+    ),
+    (
+        "task_events",
+        "task_events_read",
+        "72542637a812fd7425c722e0bf34b3684777fc3f2b4bddb2cb0800cef17a6a18b99152a88bdda16a17a68c9a72fbfba6",
+    ),
+    (
+        "tasks",
+        "tasks_append",
+        "751d1779db7d82287878243532ce10c8a57438b5fd8a13eb229bbc40d583b4b029f465f38b7cca73292dc533aec620e3",
+    ),
+    (
+        "tasks",
+        "tasks_mutate",
+        "1d21736ffc8343cea66bf0c3143d3fa63339d427ca29bcfbd9b77e0ee09475c28cbb9d14ca18e52900099b2ff24e2373",
+    ),
+    (
+        "tasks",
+        "tasks_read",
+        "9356f0e01e909b87c7d8004712973bb5bf285c25f91b56d996e6652caf1bd8af0acc5038a212ac0deaad7d0775ee1a77",
     ),
     (
         "users",
@@ -953,7 +1113,7 @@ async fn verify_acl_contract(
              CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE( \
                  namespace.nspacl, pg_catalog.acldefault('n', namespace.nspowner))) acl \
              WHERE namespace.nspname = 'linex' AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 124 \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 151 \
                  AND bool_and(acl.grantee = class.relowner \
                      OR (acl.grantee = capability.oid AND NOT acl.is_grantable AND ( \
                          (class.relname = 'organizations' AND acl.privilege_type IN \
@@ -977,6 +1137,8 @@ async fn verify_acl_contract(
                          OR (class.relname IN ('project_settings_revisions','project_settings_heads') AND acl.privilege_type IN ('SELECT','INSERT')) \
                          OR (class.relname IN ('project_webhooks', 'project_webhook_routes', 'project_webhook_versions', 'project_setup_operations', 'project_setup_idempotency', 'project_setup_label_intents', 'project_setup_label_results', 'project_setup_observations', 'project_webhook_receipts', 'project_setup_provider_leases', 'project_setup_label_coordination') AND acl.privilege_type IN ('SELECT','INSERT')) \
                          OR (class.relname='project_setup_idempotency' AND acl.privilege_type='DELETE') \
+                         OR (class.relname IN ('tasks','task_deliveries','task_commands','task_events','executions','execution_snapshots','execution_snapshot_items','execution_assignments','execution_events','execution_runtime','execution_stage_results','execution_results','execution_corrections') AND acl.privilege_type IN ('SELECT','INSERT')) \
+                         OR (class.relname='provider_delivery_identities' AND acl.privilege_type='INSERT') \
                          OR (class.relname = 'project_lifecycle_records' AND acl.privilege_type IN ('SELECT','INSERT')) \
                          OR (class.relname = 'project_creation_idempotency' AND acl.privilege_type IN ('SELECT','INSERT','DELETE')) \
                          OR (class.relname = 'project_role_assignments' \
@@ -1016,7 +1178,7 @@ async fn verify_acl_contract(
              WHERE namespace.nspname = 'linex' \
                  AND class.relkind IN ('r', 'v', 'm', 'p', 'f') \
                  AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) = 84 AND bool_and( \
+         AND (SELECT count(*) = 98 AND bool_and( \
                  ((class.relname = 'users' \
                        AND attribute.attname IN (\
                            'lifecycle_state', 'revision', 'updated_at', 'suspended_at')) \
@@ -1029,6 +1191,8 @@ async fn verify_acl_contract(
                   OR (class.relname='project_setup_label_intents' AND attribute.attname IN ('disposition')) \
                   OR (class.relname='project_setup_provider_leases' AND attribute.attname IN ('operation_id','generation','lease_until')) \
                   OR (class.relname='project_setup_label_coordination' AND attribute.attname IN ('effect_id','disposition','observed_id','observed_at')) \
+                  OR (class.relname='tasks' AND attribute.attname IN ('lifecycle_state','scheduling_status','pause_reason','pause_until','revision','updated_at')) \
+                  OR (class.relname='execution_runtime' AND attribute.attname IN ('revision','phase','fence','assignment_id','deadline','started_at','ended_at','updated_at')) \
                   OR (class.relname = 'projects' AND attribute.attname IN ('display_name','lifecycle_state','revision','updated_at','deleted_at','recovery_deadline','grant_generation')) \
                   OR (class.relname = 'plane_connection_limits' AND attribute.attname IN ('blocked_until', 'generation', 'remaining', 'resets_at')) \
                   OR (class.relname = 'plane_connection_operations' AND attribute.attname IN ('attempts', 'complete', 'fence', 'finished_at', 'health', 'lease_until', 'retry_at', 'state')) \
@@ -1096,7 +1260,7 @@ async fn verify_acl_contract(
 async fn verify_structure(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let structure: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 221 AND bool_and( \
+         (SELECT count(*) = 318 AND bool_and( \
                  (class.relkind = 'r' AND class.relname IN (\
                      '_sqlx_migrations', 'users', 'organizations', 'github_identities', \
                      'github_verified_emails', 'oauth_authorization_attempts', \
@@ -1104,7 +1268,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                      'organization_memberships', 'audit_events', \
                      'platform_idempotency_records', 'organization_idempotency_records', \
                      'projects', 'project_role_assignments', \
-                     'credential_key_references',                      'plane_connection_idempotency',                      'plane_connection_limits',                      'plane_connection_observations',                      'plane_connection_operations',                      'plane_connections',                      'plane_credential_versions',                      'plane_discovered_projects', 'github_app_user_budgets', 'github_connection_idempotency', 'github_connection_observations', 'github_connection_operations', 'github_connections', 'github_installation_budgets', 'github_installation_routes', 'github_lifecycle_deliveries', 'github_lifecycle_repository_removals', 'github_permission_observations', 'github_repositories', 'github_repository_selections', 'project_provider_mappings', 'project_lifecycle_records', 'project_creation_idempotency', 'project_settings_revisions', 'project_settings_heads', 'project_webhooks', 'project_webhook_routes', 'project_webhook_versions', 'project_setup_operations', 'project_setup_idempotency', 'project_setup_label_intents', 'project_setup_label_results', 'project_setup_observations', 'project_webhook_receipts', 'project_setup_provider_leases', 'project_setup_label_coordination')) \
+                     'credential_key_references',                      'plane_connection_idempotency',                      'plane_connection_limits',                      'plane_connection_observations',                      'plane_connection_operations',                      'plane_connections',                      'plane_credential_versions',                      'plane_discovered_projects', 'github_app_user_budgets', 'github_connection_idempotency', 'github_connection_observations', 'github_connection_operations', 'github_connections', 'github_installation_budgets', 'github_installation_routes', 'github_lifecycle_deliveries', 'github_lifecycle_repository_removals', 'github_permission_observations', 'github_repositories', 'github_repository_selections', 'project_provider_mappings', 'project_lifecycle_records', 'project_creation_idempotency', 'project_settings_revisions', 'project_settings_heads', 'project_webhooks', 'project_webhook_routes', 'project_webhook_versions', 'project_setup_operations', 'project_setup_idempotency', 'project_setup_label_intents', 'project_setup_label_results', 'project_setup_observations', 'project_webhook_receipts', 'project_setup_provider_leases', 'project_setup_label_coordination', 'tasks','task_deliveries','task_commands','task_events','executions','execution_snapshots','execution_snapshot_items','execution_assignments','execution_events','execution_runtime','execution_stage_results','execution_results','execution_corrections','provider_delivery_identities')) \
                  OR (class.relkind = 'i' AND class.relname IN (\
                      '_sqlx_migrations_pkey', 'users_pkey', 'organizations_pkey', \
                      'github_identities_pkey', 'github_identities_github_user_id_key', \
@@ -1134,11 +1298,11 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                      'project_role_assignments_membership_cleanup', \
                      'project_role_assignments_organization_project', \
                      'audit_events_project_time', \
-                     'credential_key_references_pkey',                      'plane_connection_idempotency_actor',                      'plane_connection_idempotency_connection',                      'plane_connection_idempotency_expiry',                      'plane_connection_idempotency_operation',                      'plane_connection_idempotency_pkey',                      'plane_connection_limits_pkey',                      'plane_connection_observations_latest',                      'plane_connection_observations_pkey',                      'plane_connection_operations_actor',                      'plane_connection_operations_organization_id_connection_id_i_key',                      'plane_connection_operations_organization_id_connection_id_s_key',                      'plane_connection_operations_pkey',                      'plane_connection_operations_recovery',                      'plane_connection_operations_versions',                      'plane_connections_organization_id_id_current_version_id_key',                      'plane_connections_organization_id_id_key',                      'plane_connections_page',                      'plane_connections_pkey',                      'plane_connections_version',                      'plane_credential_versions_key',                      'plane_credential_versions_key_version_nonce_key',                      'plane_credential_versions_organization_id_connection_id_id_key',                      'plane_credential_versions_pkey',                      'plane_discovered_projects_pkey', 'plane_operations_observation_binding', 'github_app_user_budgets_pkey', 'github_connection_idempotency_actor', 'github_connection_idempotency_expiry', 'github_connection_idempotency_operation', 'github_connection_idempotency_pkey', 'github_connection_observations_pkey', 'github_connection_observations_repository', 'github_connection_operations_actor', 'github_connection_operations_key', 'github_connection_operations_key_version_nonce_key', 'github_connection_operations_organization_id_connection_id__key', 'github_connection_operations_organization_id_connection_id_key1', 'github_connection_operations_pkey', 'github_connection_operations_recovery', 'github_connection_operations_repository', 'github_connections_active_installation', 'github_connections_organization_id_id_app_id_installation_i_key', 'github_connections_organization_id_id_key', 'github_connections_page', 'github_connections_pkey', 'github_installation_budgets_pkey', 'github_installation_routes_lookup', 'github_installation_routes_pkey', 'github_lifecycle_deliveries_pkey', 'github_lifecycle_repository_removals_pkey', 'github_operation_repository_binding', 'github_permission_observations_pkey', 'github_repositories_latest_operation', 'github_repositories_pkey', 'github_repositories_verification', 'github_repository_selections_pkey', 'github_repository_selections_repository', 'plane_operations_workspace_binding', 'project_creation_idempotency_actor', 'project_creation_idempotency_expiry', 'project_creation_idempotency_project', 'project_creation_idempotency_pkey', 'project_lifecycle_records_scope', 'project_lifecycle_records_pkey', 'project_lifecycle_records_project_id_revision_key', 'project_provider_mappings_github', 'project_provider_mappings_plane', 'project_provider_mappings_enabled_plane', 'project_provider_mappings_pkey', 'projects_recovery_page', 'projects_active_page', 'projects_access_binding', 'projects_lifecycle_binding', 'project_settings_heads_pkey', 'project_settings_heads_scope', 'project_settings_revisions_author', 'project_settings_revisions_organization_id_project_id_id_key', 'project_settings_revisions_organization_id_project_id_numbe_key', 'project_settings_revisions_organization_id_project_id_proje_key', 'project_settings_revisions_pkey', 'project_settings_revisions_project', 'project_setup_idempotency_actor', 'project_setup_idempotency_operation', 'project_setup_idempotency_pkey', 'project_setup_label_coordination_effect', 'project_setup_label_coordination_pkey', 'project_setup_label_intents_connection', 'project_setup_label_intents_operation', 'project_setup_label_intents_organization_id_plane_connectio_key', 'project_setup_label_intents_organization_id_project_id_id_key', 'project_setup_label_intents_pkey', 'project_setup_label_results_pkey', 'project_setup_label_results_scope', 'project_setup_observations_pkey', 'project_setup_observations_recent', 'project_setup_operations_active', 'project_setup_operations_actor', 'project_setup_operations_github', 'project_setup_operations_github_observation', 'project_setup_operations_organization_id_plane_connection_i_key', 'project_setup_operations_organization_id_project_id_id_key', 'project_setup_operations_organization_id_project_id_number_key', 'project_setup_operations_pkey', 'project_setup_operations_plane', 'project_setup_operations_settings', 'project_setup_operations_webhook', 'project_setup_provider_leases_operation', 'project_setup_provider_leases_pkey', 'project_webhook_receipts_organization_id_plane_connection_i_key', 'project_webhook_receipts_pkey', 'project_webhook_receipts_recent', 'project_webhook_routes_organization_id_project_id_key', 'project_webhook_routes_pkey', 'project_webhook_versions_author', 'project_webhook_versions_key_version_nonce_key', 'project_webhook_versions_organization_id_project_id_id_key', 'project_webhook_versions_organization_id_project_id_number_key', 'project_webhook_versions_pkey', 'project_webhooks_organization_id_project_id_key', 'project_webhooks_pkey', 'project_webhooks_version'))) \
+                     'credential_key_references_pkey',                      'plane_connection_idempotency_actor',                      'plane_connection_idempotency_connection',                      'plane_connection_idempotency_expiry',                      'plane_connection_idempotency_operation',                      'plane_connection_idempotency_pkey',                      'plane_connection_limits_pkey',                      'plane_connection_observations_latest',                      'plane_connection_observations_pkey',                      'plane_connection_operations_actor',                      'plane_connection_operations_organization_id_connection_id_i_key',                      'plane_connection_operations_organization_id_connection_id_s_key',                      'plane_connection_operations_pkey',                      'plane_connection_operations_recovery',                      'plane_connection_operations_versions',                      'plane_connections_organization_id_id_current_version_id_key',                      'plane_connections_organization_id_id_key',                      'plane_connections_page',                      'plane_connections_pkey',                      'plane_connections_version',                      'plane_credential_versions_key',                      'plane_credential_versions_key_version_nonce_key',                      'plane_credential_versions_organization_id_connection_id_id_key',                      'plane_credential_versions_pkey',                      'plane_discovered_projects_pkey', 'plane_operations_observation_binding', 'github_app_user_budgets_pkey', 'github_connection_idempotency_actor', 'github_connection_idempotency_expiry', 'github_connection_idempotency_operation', 'github_connection_idempotency_pkey', 'github_connection_observations_pkey', 'github_connection_observations_repository', 'github_connection_operations_actor', 'github_connection_operations_key', 'github_connection_operations_key_version_nonce_key', 'github_connection_operations_organization_id_connection_id__key', 'github_connection_operations_organization_id_connection_id_key1', 'github_connection_operations_pkey', 'github_connection_operations_recovery', 'github_connection_operations_repository', 'github_connections_active_installation', 'github_connections_organization_id_id_app_id_installation_i_key', 'github_connections_organization_id_id_key', 'github_connections_page', 'github_connections_pkey', 'github_installation_budgets_pkey', 'github_installation_routes_lookup', 'github_installation_routes_pkey', 'github_lifecycle_deliveries_pkey', 'github_lifecycle_repository_removals_pkey', 'github_operation_repository_binding', 'github_permission_observations_pkey', 'github_repositories_latest_operation', 'github_repositories_pkey', 'github_repositories_verification', 'github_repository_selections_pkey', 'github_repository_selections_repository', 'plane_operations_workspace_binding', 'project_creation_idempotency_actor', 'project_creation_idempotency_expiry', 'project_creation_idempotency_project', 'project_creation_idempotency_pkey', 'project_lifecycle_records_scope', 'project_lifecycle_records_pkey', 'project_lifecycle_records_project_id_revision_key', 'project_provider_mappings_github', 'project_provider_mappings_plane', 'project_provider_mappings_enabled_plane', 'project_provider_mappings_pkey', 'projects_recovery_page', 'projects_active_page', 'projects_access_binding', 'projects_lifecycle_binding', 'project_settings_heads_pkey', 'project_settings_heads_scope', 'project_settings_revisions_author', 'project_settings_revisions_organization_id_project_id_id_key', 'project_settings_revisions_organization_id_project_id_numbe_key', 'project_settings_revisions_organization_id_project_id_proje_key', 'project_settings_revisions_pkey', 'project_settings_revisions_project', 'project_setup_idempotency_actor', 'project_setup_idempotency_operation', 'project_setup_idempotency_pkey', 'project_setup_label_coordination_effect', 'project_setup_label_coordination_pkey', 'project_setup_label_intents_connection', 'project_setup_label_intents_operation', 'project_setup_label_intents_organization_id_plane_connectio_key', 'project_setup_label_intents_organization_id_project_id_id_key', 'project_setup_label_intents_pkey', 'project_setup_label_results_pkey', 'project_setup_label_results_scope', 'project_setup_observations_pkey', 'project_setup_observations_recent', 'project_setup_operations_active', 'project_setup_operations_actor', 'project_setup_operations_github', 'project_setup_operations_github_observation', 'project_setup_operations_organization_id_plane_connection_i_key', 'project_setup_operations_organization_id_project_id_id_key', 'project_setup_operations_organization_id_project_id_number_key', 'project_setup_operations_pkey', 'project_setup_operations_plane', 'project_setup_operations_settings', 'project_setup_operations_webhook', 'project_setup_provider_leases_operation', 'project_setup_provider_leases_pkey', 'project_webhook_receipts_organization_id_plane_connection_i_key', 'project_webhook_receipts_pkey', 'project_webhook_receipts_recent', 'project_webhook_routes_organization_id_project_id_key', 'project_webhook_routes_pkey', 'project_webhook_versions_author', 'project_webhook_versions_key_version_nonce_key', 'project_webhook_versions_organization_id_project_id_id_key', 'project_webhook_versions_organization_id_project_id_number_key', 'project_webhook_versions_pkey', 'project_webhooks_organization_id_project_id_key', 'project_webhooks_pkey', 'project_webhooks_version', 'execution_assignments_organization_id_project_id_task_id_e_key1','execution_assignments_organization_id_project_id_task_id_e_key2','execution_assignments_organization_id_project_id_task_id_ex_key','execution_assignments_pkey','execution_corrections_actor_user_id','execution_corrections_assignment_id','execution_corrections_event_id','execution_corrections_number_key','execution_corrections_organization_id_project_id_task_id_ex_key','execution_corrections_pkey','execution_corrections_predecessor_id_key','execution_corrections_result_execution_id','execution_corrections_root','execution_corrections_snapshot_id','execution_corrections_stage_result_id','execution_events_actor','execution_events_assignment','execution_events_kind_binding','execution_events_organization_id_project_id_task_id_execut_key1','execution_events_organization_id_project_id_task_id_executi_key','execution_events_pkey','execution_events_task_event','execution_results_organization_id_project_id_task_id_execu_key1','execution_results_organization_id_project_id_task_id_execut_key','execution_results_outcome_key','execution_results_pkey','execution_runtime_assignment','execution_runtime_one_nonterminal','execution_runtime_phase_key','execution_runtime_pkey','execution_snapshot_items_organization_id_project_id_snapsho_key','execution_snapshot_items_pkey','execution_snapshot_items_task','execution_snapshots_organization_id_project_id_id_key','execution_snapshots_organization_id_project_id_task_id_id_s_key','execution_snapshots_pkey','execution_snapshots_settings','execution_snapshots_task_key','execution_stage_results_organization_id_project_id_task_id__key','execution_stage_results_organization_id_project_id_task_id_key1','execution_stage_results_pkey','executions_command','executions_organization_id_project_id_id_key','executions_organization_id_project_id_task_id_attempt_numbe_key','executions_organization_id_project_id_task_id_id_key','executions_pkey','executions_retention','executions_snapshot','executions_snapshot_binding','project_settings_identity_number','project_settings_retention_binding','task_commands_actor','task_commands_delivery','task_commands_organization_id_project_id_id_key','task_commands_organization_id_project_id_task_id_id_key','task_commands_organization_id_project_id_task_id_origin_sou_key','task_commands_pkey','task_commands_provider_source','task_commands_ui_source','task_deliveries_command_binding','task_deliveries_github','task_deliveries_project_identity_key','task_deliveries_organization_id_project_id_id_key','task_deliveries_pkey','task_deliveries_plane','task_deliveries_project','task_events_actor_user_id','task_events_command_id','task_events_delivery_id','task_events_organization_id_project_id_id_key','task_events_organization_id_project_id_task_id_revision_key','task_events_pkey','tasks_nonterminal_project','tasks_organization_id_project_id_id_key','tasks_page','tasks_pkey','tasks_plane_connection_id_plane_work_item_id_key','tasks_plane_source','tasks_settings','provider_delivery_identities_pkey','provider_delivery_identities_metadata_key','provider_delivery_identities_plane','provider_delivery_identities_github'))) \
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 448 AND bool_and(attribute.atthasdef = ((class.relname='projects' AND attribute.attname IN ('ordinary_access','enabled_mapping_id')) OR (class.relname='project_role_assignments' AND attribute.attname='project_available'))) \
+         AND (SELECT count(*) = 661 AND bool_and(attribute.atthasdef = ((class.relname='provider_delivery_identities' AND attribute.attname='connection_id') OR (class.relname='task_deliveries' AND attribute.attname IN ('provider_api_identity','source_version_identity')) OR (class.relname='execution_corrections' AND attribute.attname='target_id') OR (class.relname='task_commands' AND attribute.attname='identity_delivery_id') OR (class.relname='projects' AND attribute.attname='ordinary_access') OR (class.relname='projects' AND attribute.attname='enabled_mapping_id') OR (class.relname='project_role_assignments' AND attribute.attname='project_available') OR (class.relname='execution_runtime' AND attribute.attname='terminal_execution_id') OR (class.relname='project_settings_revisions' AND attribute.attname='retention_days') OR (class.relname='task_deliveries' AND attribute.attname='connection_id') OR (class.relname='execution_stage_results' AND attribute.attname='event_kind') OR (class.relname='execution_results' AND attribute.attname='event_kind'))) \
              FROM pg_catalog.pg_attribute attribute \
              JOIN pg_catalog.pg_class class ON class.oid = attribute.attrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -1187,7 +1351,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                  ('project_role_assignments_membership_role_member', \
                     'CHECK ((membership_role = ''member''::text))') \
              ) expected(name, definition) ON expected.name = cst.conname) \
-         AND (SELECT count(*) = 170 AND bool_and(index.indisvalid AND index.indisready) \
+         AND (SELECT count(*) = 253 AND bool_and(index.indisvalid AND index.indisready) \
              FROM pg_catalog.pg_index index \
              JOIN pg_catalog.pg_class class ON class.oid = index.indrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -1229,7 +1393,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
 async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let rls: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 49 AND bool_and(class.relrowsecurity AND class.relforcerowsecurity) \
+         (SELECT count(*) = 63 AND bool_and(class.relrowsecurity AND class.relforcerowsecurity) \
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND class.relname IN ( \
@@ -1238,23 +1402,23 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
                  'oauth_rate_limit_buckets', 'organization_memberships', 'audit_events', \
                  'platform_idempotency_records', 'organization_idempotency_records', \
                  'projects', 'project_role_assignments', \
-                 'plane_connection_idempotency',                  'plane_connection_limits',                  'plane_connection_observations',                  'plane_connection_operations',                  'plane_connections',                  'plane_credential_versions',                  'plane_discovered_projects', 'github_app_user_budgets', 'github_connection_idempotency', 'github_connection_observations', 'github_connection_operations', 'github_connections', 'github_installation_budgets', 'github_installation_routes', 'github_lifecycle_deliveries', 'github_lifecycle_repository_removals', 'github_permission_observations', 'github_repositories', 'github_repository_selections', 'project_provider_mappings', 'project_lifecycle_records', 'project_creation_idempotency', 'project_settings_revisions', 'project_settings_heads', 'project_webhooks', 'project_webhook_routes', 'project_webhook_versions', 'project_setup_operations', 'project_setup_idempotency', 'project_setup_label_intents', 'project_setup_label_results', 'project_setup_observations', 'project_webhook_receipts', 'project_setup_provider_leases', 'project_setup_label_coordination')) \
+                 'plane_connection_idempotency',                  'plane_connection_limits',                  'plane_connection_observations',                  'plane_connection_operations',                  'plane_connections',                  'plane_credential_versions',                  'plane_discovered_projects', 'github_app_user_budgets', 'github_connection_idempotency', 'github_connection_observations', 'github_connection_operations', 'github_connections', 'github_installation_budgets', 'github_installation_routes', 'github_lifecycle_deliveries', 'github_lifecycle_repository_removals', 'github_permission_observations', 'github_repositories', 'github_repository_selections', 'project_provider_mappings', 'project_lifecycle_records', 'project_creation_idempotency', 'project_settings_revisions', 'project_settings_heads', 'project_webhooks', 'project_webhook_routes', 'project_webhook_versions', 'project_setup_operations', 'project_setup_idempotency', 'project_setup_label_intents', 'project_setup_label_results', 'project_setup_observations', 'project_webhook_receipts', 'project_setup_provider_leases', 'project_setup_label_coordination', 'tasks','task_deliveries','task_commands','task_events','executions','execution_snapshots','execution_snapshot_items','execution_assignments','execution_events','execution_runtime','execution_stage_results','execution_results','execution_corrections','provider_delivery_identities')) \
          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND class.relkind = 'r' \
                AND class.relname NOT IN ('_sqlx_migrations', 'credential_key_references') \
                AND (NOT class.relrowsecurity OR NOT class.relforcerowsecurity)) \
-         AND (SELECT count(*) = 99 FROM pg_catalog.pg_policy policy \
+         AND (SELECT count(*) = 131 FROM pg_catalog.pg_policy policy \
              JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 99 AND bool_and( \
+         AND (SELECT count(*) = 131 AND bool_and( \
                  policy.polpermissive = (expected.policy_name NOT IN (\
                      'sessions_expired_delete_policy', \
                      'platform_idempotency_expired_delete_policy', \
                      'organization_idempotency_expired_delete_policy', \
                      'platform_idempotency_cleanup_lock_policy', \
-                     'organization_idempotency_cleanup_lock_policy', 'projects_deletion_fence', 'project_roles_deletion_fence','project_setup_idempotency_expired')) \
+                     'organization_idempotency_cleanup_lock_policy', 'projects_deletion_fence', 'project_roles_deletion_fence','project_setup_idempotency_expired','execution_snapshot_items_sealed')) \
                  AND ((expected.runtime_only \
                        AND policy.polroles = ARRAY[(SELECT oid FROM pg_catalog.pg_roles \
                            WHERE rolname = 'linex_runtime')]) \
@@ -1264,6 +1428,38 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
              JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              JOIN (VALUES \
+                                  ('execution_assignments','execution_assignments_append','a'::\"char\",true), \
+                 ('execution_assignments','execution_assignments_read','r'::\"char\",true), \
+                 ('execution_corrections','execution_corrections_append','a'::\"char\",true), \
+                 ('execution_corrections','execution_corrections_read','r'::\"char\",true), \
+                 ('execution_events','execution_events_append','a'::\"char\",true), \
+                 ('execution_events','execution_events_read','r'::\"char\",true), \
+                 ('execution_results','execution_results_append','a'::\"char\",true), \
+                 ('execution_results','execution_results_read','r'::\"char\",true), \
+                 ('execution_runtime','execution_runtime_append','a'::\"char\",true), \
+                 ('execution_runtime','execution_runtime_mutate','w'::\"char\",true), \
+                 ('execution_runtime','execution_runtime_read','r'::\"char\",true), \
+                 ('execution_snapshot_items','execution_snapshot_items_append','a'::\"char\",true), \
+                 ('execution_snapshot_items','execution_snapshot_items_read','r'::\"char\",true), \
+                 ('execution_snapshot_items','execution_snapshot_items_sealed','a'::\"char\",true), \
+                 ('execution_snapshots','execution_snapshots_append','a'::\"char\",true), \
+                 ('execution_snapshots','execution_snapshots_read','r'::\"char\",true), \
+                 ('execution_stage_results','execution_stage_results_append','a'::\"char\",true), \
+                 ('execution_stage_results','execution_stage_results_read','r'::\"char\",true), \
+                 ('executions','executions_append','a'::\"char\",true), \
+                 ('executions','executions_read','r'::\"char\",true), \
+                 ('project_settings_heads','project_settings_heads_workflow_read','r'::\"char\",true), \
+                 ('projects','projects_workflow_lock','w'::\"char\",true), \
+                 ('task_commands','task_commands_append','a'::\"char\",true), \
+                 ('task_commands','task_commands_read','r'::\"char\",true), \
+                 ('task_deliveries','task_deliveries_append','a'::\"char\",true), \
+                 ('task_deliveries','task_deliveries_read','r'::\"char\",true), \
+                 ('task_events','task_events_append','a'::\"char\",true), \
+                 ('task_events','task_events_read','r'::\"char\",true), \
+                 ('tasks','tasks_append','a'::\"char\",true), \
+                 ('tasks','tasks_mutate','w'::\"char\",true), \
+                 ('tasks','tasks_read','r'::\"char\",true), \
+                 ('provider_delivery_identities','provider_delivery_identities_append','a'::\"char\",true), \
                  ('organizations','organizations_plane_setup_lock','w'::\"char\",true), \
                  ('organizations','organizations_plane_setup_read','r'::\"char\",true), \
                  ('plane_connection_limits','plane_connection_limits_project_setup','*'::\"char\",true), \
@@ -1379,6 +1575,7 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
     crate::project_catalog::verify(connection).await?;
     crate::settings_catalog::verify(connection).await?;
     crate::setup_catalog::verify(connection).await?;
+    crate::workflow_catalog::verify(connection).await?;
     Ok(())
 }
 
@@ -1571,7 +1768,9 @@ mod unit {
                     (11, true, sums[10].clone()),
                     (12, true, sums[11].clone()),
                     (13, true, sums[12].clone()),
-                    (14, true, sums[13].clone())
+                    (14, true, sums[13].clone()),
+                    (15, true, sums[14].clone()),
+                    (16, true, sums[15].clone())
                 ]
             )
             .is_ok()
@@ -1579,7 +1778,7 @@ mod unit {
 
         let previous = migrator
             .iter()
-            .take(13)
+            .take(15)
             .map(|migration| (migration.version, true, migration.checksum.to_vec()))
             .collect::<Vec<_>>();
         assert!(history_is_compatible(&migrator, &previous).is_err());

@@ -28,7 +28,7 @@ impl ScriptSyntaxValidator for Syntax {
         })
     }
 }
-fn pool(url: &str) -> Arc<PostgresPersistence> {
+pub(super) fn pool(url: &str) -> Arc<PostgresPersistence> {
     Arc::new(
         PostgresPersistence::connect_lazy(runtime_options(url), RuntimePoolConfig::new(4).unwrap())
             .unwrap()
@@ -55,7 +55,7 @@ async fn start(p: &PostgresPersistence, g: Grant, key: u8) -> SetupOperation {
     .await
     .unwrap()
 }
-async fn configured(
+pub(super) async fn configured(
     p: &PostgresPersistence,
     owner: OrganizationOwnerContext,
     user: AuthenticatedUserContext,

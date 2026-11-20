@@ -577,13 +577,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 14 ||
+    currentHistoryRows.length !== 16 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain fourteen SHA-384 checksums');
+    fail('current migration history did not contain fifteen SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(
@@ -1204,8 +1204,8 @@ ANALYZE linex.project_role_assignments;
   const cases = inventory
     .split('\n')
     .filter((line) => line.includes('postgres_m') && line.includes(': test'));
-  if (cases.length !== 9)
-    fail(`expected exactly nine PostgreSQL contract entry points, found ${cases.length}`);
+  if (cases.length !== 10)
+    fail(`expected exactly ten PostgreSQL contract entry points, found ${cases.length}`);
 
   const testOutput = run(
     'cargo',
@@ -1221,8 +1221,8 @@ ANALYZE linex.project_role_assignments;
     ],
     { env: testEnvironment, timeout: 300_000 },
   );
-  if (!testOutput.includes('9 passed'))
-    fail('PostgreSQL suite did not execute all nine contract entry points');
+  if (!testOutput.includes('10 passed'))
+    fail('PostgreSQL suite did not execute all ten contract entry points');
   assertNoCanary(testOutput, 'PostgreSQL test output');
   const planeVertical = run(
     'cargo',
