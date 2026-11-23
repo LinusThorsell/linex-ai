@@ -14,6 +14,7 @@ use linex_domain::{
     },
 };
 use thiserror::Error;
+pub mod transitions;
 
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 pub enum WorkflowFailure {
@@ -25,6 +26,10 @@ pub enum WorkflowFailure {
     Conflict,
     #[error("execution prerequisite unavailable")]
     PrerequisiteUnavailable,
+    #[error("stale workflow observation")]
+    StaleObservation,
+    #[error("retained branch is missing or divergent")]
+    RestartRequired,
 }
 
 impl From<TenancyFailure> for WorkflowFailure {

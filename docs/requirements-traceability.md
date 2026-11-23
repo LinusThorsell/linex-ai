@@ -473,3 +473,16 @@ package is qualified by these storage tests.
 | Callback locator confidentiality                  | Dedicated Traefik router with access logs and traces disabled                                                              | `make compose-smoke` rejects locator canaries in proxy and Manager logs and checks access logging on another webhook route            |
 | Honest setup and automation account settings      | Conditional setup response and optional immutable automation account identity                                              | `make generate-check` and focused setup/settings browser and accessibility tests in `make test-e2e`                                   |
 | Schema, catalog and plan compatibility            | Additive migration 17, unchanged RLS-helper authority and immutable migration bindings                                     | Clean and every-prefix upgrades in `make test-integration`, schema 17 `make compose-smoke`, fixed policy and migration freeze in lint |
+
+## M4.3 task transition acceptance
+
+| Requirement            | Implementation                                                                                                                             | Verification                                                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| ARCH-03–04, TASK-01–02 | Enumerated Rust reducer, internal verified facts, bound task/execution revisions and fences                                                | Command cross-product, verified progression table, invariant and completed-state properties, stale cancellation result contract |
+| AUTH-08, TASK-04       | Capability-specific commands, immutable command identity, reauthorization of the recorded claim or merge actor, and revision-bound intents | Current-authority, exact replay, conflicting reuse and competing command cases                                                  |
+| PLANE-04, TASK-02      | Independent Plane reads feed the same cancellation path as commands and project lifecycle barriers                                         | Plane change table, scoped trigger-removal ingestion, and runtime-role disable, deletion, and suspension cases                  |
+| DATA-06, AUD-01        | Atomic transition, event, audit, execution facts, intent uniqueness and scope FKs                                                          | Audit fault rollback and replay, schema upgrade, exact catalog, runtime-role isolation and unforced initial-scale plans         |
+
+See the [task transition contract](development/task-transitions.md) and the
+[M4.3 implementation record](implementation-plan.md#m43-implementation-record--complete-2026-11-23)
+for package status.

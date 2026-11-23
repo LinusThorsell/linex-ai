@@ -66,6 +66,7 @@ impl SecureRandom for Random {
 struct TicketOracle {
     trigger: ExternalId,
     open: AtomicBool,
+    has_trigger: AtomicBool,
     reads: AtomicU64,
 }
 
@@ -124,7 +125,11 @@ impl TicketProvider for Ticket {
                     description: Some(
                         UntrustedText::new("Independent synthetic description").unwrap(),
                     ),
-                    labels: vec![self.oracle.trigger.clone()],
+                    labels: if self.oracle.has_trigger.load(Ordering::SeqCst) {
+                        vec![self.oracle.trigger.clone()]
+                    } else {
+                        vec![]
+                    },
                     assignees: vec![],
                     state: if open {
                         WorkItemState::Open
@@ -263,28 +268,27 @@ async fn stats(migration: &str, project: ProjectId) -> (i64, i64, i64, i64) {
     result
 }
 
-async fn cancel_for_history(migration: &str, project: ProjectId) {
+async fn assert_trigger_cancellation(migration: &str, project: ProjectId) {
     let mut c = migration_connection(migration).await;
     let mut tx = c.begin().await.unwrap();
-    tx.execute("ALTER TABLE linex.tasks DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_events DISABLE ROW LEVEL SECURITY").await.unwrap();
-    sqlx::query(
-        "WITH canceled AS (
-            UPDATE linex.tasks SET lifecycle_state='canceled',scheduling_status='not_applicable',
-                revision=2,updated_at=clock_timestamp() WHERE project_id=$1 AND revision=1
-            RETURNING id,organization_id,project_id,updated_at)
-         INSERT INTO linex.task_events (id,organization_id,project_id,task_id,revision,prior_state,
-             lifecycle_state,origin,reason_code,correlation_id,recorded_at,scheduling_status)
-         SELECT $2,organization_id,project_id,id,2,'queued','canceled','manager','fixture_canceled',
-             $3,updated_at,'not_applicable' FROM canceled",
-    )
-    .bind(project.as_uuid())
-    .bind(linex_domain::DomainEventId::generate().as_uuid())
-    .bind(CorrelationId::generate().as_uuid())
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-    tx.execute("SET CONSTRAINTS ALL IMMEDIATE; ALTER TABLE linex.tasks ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_events ENABLE ROW LEVEL SECURITY").await.unwrap();
-    tx.commit().await.unwrap();
+    tx.execute("ALTER TABLE linex.tasks DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_events DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_transition_intents DISABLE ROW LEVEL SECURITY").await.unwrap();
+    let state: (String,String,String) = sqlx::query_as(
+        "SELECT t.lifecycle_state,e.reason_code,i.kind FROM linex.tasks t
+         JOIN linex.task_events e ON (e.organization_id,e.project_id,e.task_id,e.revision)=
+              (t.organization_id,t.project_id,t.id,t.revision)
+         JOIN linex.task_transition_intents i ON (i.organization_id,i.project_id,i.task_id,i.task_revision)=
+              (t.organization_id,t.project_id,t.id,t.revision)
+         WHERE t.project_id=$1 AND t.plane_work_item_id=$2 AND e.origin='plane' AND e.delivery_id IS NOT NULL",
+    ).bind(project.as_uuid()).bind(ITEM).fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(
+        state,
+        (
+            "canceled".into(),
+            "trigger_removed".into(),
+            "plane_clear_transient".into()
+        )
+    );
+    tx.rollback().await.unwrap();
 }
 
 async fn move_job_deadlines(migration: &str, project: ProjectId, stale: Option<PlaneWorkLease>) {
@@ -437,10 +441,10 @@ async fn task_audit_rollback(
         .await
         .unwrap();
     assert_eq!(result, Err(TenancyFailure::Unavailable));
-    assert_eq!(stats(migration, project).await, (2, 2, 7, 2));
+    assert_eq!(stats(migration, project).await, (2, 3, 7, 2));
     move_job_deadlines(migration, project, Some(lease)).await;
     peer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (3, 3, 7, 3));
+    assert_eq!(stats(migration, project).await, (3, 4, 7, 3));
 }
 
 #[allow(
@@ -473,6 +477,7 @@ pub(super) async fn run(
     let oracle = Arc::new(TicketOracle {
         trigger,
         open: true.into(),
+        has_trigger: true.into(),
         reads: 0.into(),
     });
     set_lifecycle(migration, project, "enabled").await;
@@ -518,11 +523,13 @@ pub(super) async fn run(
     second_consumer.poll_once().await.unwrap();
     assert_eq!(stats(migration, project).await, (1, 1, 4, 1));
 
-    cancel_for_history(migration, project).await;
     oracle.open.store(true, Ordering::SeqCst);
+    oracle.has_trigger.store(false, Ordering::SeqCst);
     assert_eq!(ingest(&a, hash, 5, ITEM, false).await, Ok(()));
     first_consumer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (1, 1, 5, 1));
+    assert_trigger_cancellation(migration, project).await;
+    oracle.has_trigger.store(true, Ordering::SeqCst);
+    assert_eq!(stats(migration, project).await, (1, 2, 5, 1));
 
     // Simulate a replica stopping after its durable claim and before any read.
     assert_eq!(ingest(&a, hash, 6, ITEM_B, false).await, Ok(()));
@@ -538,10 +545,10 @@ pub(super) async fn run(
     let (old_context, old_lease) = held.0.lock().unwrap().unwrap();
     assert_claim_and_raw_scope(&second, foreign_organization, old_context, old_lease.route).await;
     second_consumer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (1, 1, 6, 1));
+    assert_eq!(stats(migration, project).await, (1, 2, 6, 1));
     move_job_deadlines(migration, project, Some(old_lease)).await;
     second_consumer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (2, 2, 6, 2));
+    assert_eq!(stats(migration, project).await, (2, 3, 6, 2));
     assert_eq!(
         first.read_target(old_context, old_lease).await.unwrap_err(),
         TenancyFailure::Forbidden
@@ -571,13 +578,13 @@ pub(super) async fn run(
     );
     first_consumer.poll_once().await.unwrap();
     assert_eq!(oracle.reads.load(Ordering::SeqCst), read_count);
-    assert_eq!(stats(migration, project).await, (3, 3, 8, 3));
+    assert_eq!(stats(migration, project).await, (3, 4, 8, 3));
     suspend_organization(migration, org, false).await;
     assert_eq!(ingest(&a, hash, 9, item_d, false).await, Ok(()));
     secret(second.as_ref(), grant, 76).await;
     first_consumer.poll_once().await.unwrap();
     assert_eq!(oracle.reads.load(Ordering::SeqCst), read_count);
-    assert_eq!(stats(migration, project).await, (3, 3, 9, 3));
+    assert_eq!(stats(migration, project).await, (3, 4, 9, 3));
 
     let mut ordinary = crate::context::begin_member(&first.pool, owner.member())
         .await

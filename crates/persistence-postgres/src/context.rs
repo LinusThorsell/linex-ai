@@ -33,7 +33,8 @@ const INSTALL_CONTEXT: &str = "SELECT \
     pg_catalog.set_config('linex.project_setup_operation_id', '', true), \
     pg_catalog.set_config('linex.plane_callback_hash', '', true), \
     pg_catalog.set_config('linex.plane_callback_project', '', true), \
-    pg_catalog.set_config('linex.plane_callback_secret', '', true)";
+    pg_catalog.set_config('linex.plane_callback_secret', '', true), \
+    pg_catalog.set_config('linex.workflow_project', '', true)";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum IdentityOperation {

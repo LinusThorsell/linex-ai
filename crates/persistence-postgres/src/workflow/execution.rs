@@ -26,19 +26,29 @@ fn projection(row: &PgRow) -> Result<ExecutionProjection, WorkflowFailure> {
         updated_at: timestamp(row, "updated_at")?,
     })
 }
-async fn runtime(
+pub(super) async fn runtime(
     tx: &mut Tx<'_>,
     s: Scope,
     task: TaskId,
     id: ExecutionId,
 ) -> Result<ExecutionProjection, WorkflowFailure> {
-    let row=sqlx::query("SELECT revision,phase,fence,assignment_id,deadline,started_at,ended_at,updated_at FROM linex.execution_runtime WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND execution_id=$4 FOR UPDATE").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(task.as_uuid()).bind(id.as_uuid()).fetch_optional(&mut **tx).await.map_err(db)?.ok_or(TenancyFailure::NotFound)?;
-    let actual = projection(&row)?;
-    let history_matches=sqlx::query_scalar::<_,bool>("SELECT p.phase=e.phase AND p.fence=e.fence AND p.assignment_id IS NOT DISTINCT FROM e.assignment_id AND p.deadline IS NOT DISTINCT FROM e.deadline AND p.started_at IS NOT DISTINCT FROM e.started_at AND p.ended_at IS NOT DISTINCT FROM e.ended_at AND p.updated_at=e.recorded_at FROM linex.execution_runtime p JOIN linex.execution_events e USING(organization_id,project_id,task_id,execution_id,revision) WHERE p.organization_id=$1 AND p.project_id=$2 AND p.task_id=$3 AND p.execution_id=$4").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(task.as_uuid()).bind(id.as_uuid()).fetch_optional(&mut **tx).await.map_err(db)?.unwrap_or(false);
+    let (projection, history_matches) = runtime_integrity(tx, s, task, id).await?;
     if !history_matches {
         return Err(HistoryError::Inconsistent.into());
     }
-    Ok(actual)
+    Ok(projection)
+}
+
+pub(super) async fn runtime_integrity(
+    tx: &mut Tx<'_>,
+    s: Scope,
+    task: TaskId,
+    id: ExecutionId,
+) -> Result<(ExecutionProjection, bool), WorkflowFailure> {
+    let row=sqlx::query("SELECT revision,phase,fence,assignment_id,deadline,started_at,ended_at,updated_at FROM linex.execution_runtime WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND execution_id=$4 FOR UPDATE").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(task.as_uuid()).bind(id.as_uuid()).fetch_optional(&mut **tx).await.map_err(db)?.ok_or(TenancyFailure::NotFound)?;
+    let actual = projection(&row)?;
+    let history_matches=sqlx::query_scalar::<_,bool>("SELECT p.phase=e.phase AND p.fence=e.fence AND p.assignment_id IS NOT DISTINCT FROM e.assignment_id AND p.deadline IS NOT DISTINCT FROM e.deadline AND p.started_at IS NOT DISTINCT FROM e.started_at AND p.ended_at IS NOT DISTINCT FROM e.ended_at AND p.updated_at=e.recorded_at FROM linex.execution_runtime p JOIN linex.execution_events e USING(organization_id,project_id,task_id,execution_id,revision) WHERE p.organization_id=$1 AND p.project_id=$2 AND p.task_id=$3 AND p.execution_id=$4").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(task.as_uuid()).bind(id.as_uuid()).fetch_optional(&mut **tx).await.map_err(db)?.unwrap_or(false);
+    Ok((actual, history_matches))
 }
 struct AppendFact {
     task: TaskId,
@@ -57,7 +67,7 @@ async fn event(
 ) -> Result<(), WorkflowFailure> {
     let p = f.projection;
     sqlx::query("INSERT INTO linex.execution_events(id,organization_id,project_id,task_id,execution_id,revision,prior_revision,task_revision,kind,phase,fence,assignment_id,deadline,started_at,ended_at,actor_user_id,reason_code,correlation_id,recorded_at,origin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)")
-        .bind(f.event.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(f.task.as_uuid()).bind(f.execution.as_uuid()).bind(p.revision).bind(p.revision-1).bind(f.task_revision).bind(f.kind.as_str()).bind(p.phase.as_str()).bind(p.fence).bind(p.assignment_id.map(DomainEventId::as_uuid)).bind(p.deadline.map(UtcTimestamp::as_offset_datetime)).bind(p.started_at.map(UtcTimestamp::as_offset_datetime)).bind(p.ended_at.map(UtcTimestamp::as_offset_datetime)).bind(s.actor.as_uuid()).bind(reason).bind(s.correlation.as_uuid()).bind(p.updated_at.as_offset_datetime()).bind(f.origin.as_str()).execute(&mut **tx).await.map_err(db)?;
+        .bind(f.event.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(f.task.as_uuid()).bind(f.execution.as_uuid()).bind(p.revision).bind(p.revision-1).bind(f.task_revision).bind(f.kind.as_str()).bind(p.phase.as_str()).bind(p.fence).bind(p.assignment_id.map(DomainEventId::as_uuid)).bind(p.deadline.map(UtcTimestamp::as_offset_datetime)).bind(p.started_at.map(UtcTimestamp::as_offset_datetime)).bind(p.ended_at.map(UtcTimestamp::as_offset_datetime)).bind(s.actor.map(linex_domain::UserId::as_uuid)).bind(reason).bind(s.correlation.as_uuid()).bind(p.updated_at.as_offset_datetime()).bind(f.origin.as_str()).execute(&mut **tx).await.map_err(db)?;
     Ok(())
 }
 impl PostgresPersistence {
@@ -66,28 +76,10 @@ impl PostgresPersistence {
         g: AuthorizationGrant<StartTask>,
         seed: ExecutionSeed,
     ) -> Result<ExecutionProjection, WorkflowFailure> {
-        validate_snapshot(&seed.items)?;
-        if !valid_identifier(&seed.requested_cli, 128)
-            || seed
-                .requested_model
-                .as_ref()
-                .is_some_and(|v| !valid_identifier(v, 128))
-            || seed
-                .requested_reasoning
-                .as_ref()
-                .is_some_and(|v| !valid_identifier(v, 64))
-        {
-            return Err(HistoryError::InvalidInput.into());
-        }
-        for item in &seed.items {
-            if Sha256::digest(item.content.as_bytes()).as_slice() != item.content_sha256 {
-                return Err(HistoryError::InvalidInput.into());
-            }
-        }
+        validate_seed(&seed)?;
         let (mut tx, s) = begin(self, g, true).await?;
         let task =
             status(&check_task(&mut tx, s, seed.task_id, seed.expected_task_revision).await?)?;
-        let number=sqlx::query_scalar::<_,i64>("SELECT COALESCE(max(attempt_number),0)+1 FROM linex.executions WHERE organization_id=$1 AND project_id=$2 AND task_id=$3").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).fetch_one(&mut *tx).await.map_err(db)?;
         let task_settings=sqlx::query_scalar::<_,uuid::Uuid>("SELECT settings_revision_id FROM linex.tasks WHERE organization_id=$1 AND project_id=$2 AND id=$3").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).fetch_one(&mut *tx).await.map_err(db)?;
         let previous=sqlx::query_scalar::<_,uuid::Uuid>("SELECT settings_revision_id FROM linex.executions WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 ORDER BY attempt_number DESC LIMIT 1").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).fetch_optional(&mut *tx).await.map_err(db)?;
         let latest=sqlx::query_scalar::<_,i64>("SELECT number FROM linex.project_settings_heads WHERE organization_id=$1 AND project_id=$2").bind(s.org.as_uuid()).bind(s.project.as_uuid()).fetch_optional(&mut *tx).await.map_err(db)?;
@@ -104,32 +96,17 @@ impl PostgresPersistence {
             },
         )?;
         let at = now(&mut tx).await?;
-        sqlx::query("INSERT INTO linex.execution_snapshots(id,organization_id,project_id,task_id,settings_revision_id,created_at) VALUES($1,$2,$3,$4,$5,$6)").bind(seed.snapshot_id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(seed.settings_revision.as_uuid()).bind(at.as_offset_datetime()).execute(&mut *tx).await.map_err(db)?;
-        for (index, item) in seed.items.into_iter().enumerate() {
-            sqlx::query("INSERT INTO linex.execution_snapshot_items(id,organization_id,project_id,task_id,snapshot_id,ordinal,kind,source_identity,source_version,content_sha256,content) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
-                .bind(DomainEventId::generate().as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(seed.snapshot_id.as_uuid()).bind(i32::try_from(index+1).map_err(internal)?).bind(item.kind.as_str()).bind(item.source_identity).bind(item.source_version).bind(item.content_sha256.as_slice()).bind(item.content).execute(&mut *tx).await.map_err(db)?;
-        }
-        sqlx::query("INSERT INTO linex.executions(id,organization_id,project_id,task_id,attempt_number,attempt_type,origin,command_id,snapshot_id,settings_revision_id,requested_cli,requested_model,requested_reasoning,created_at,retention_days,settings_number) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)")
-            .bind(seed.id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(number).bind(seed.attempt_type.as_str()).bind(seed.origin.as_str()).bind(seed.command_id.map(DomainEventId::as_uuid)).bind(seed.snapshot_id.as_uuid()).bind(seed.settings_revision.as_uuid()).bind(seed.requested_cli).bind(seed.requested_model).bind(seed.requested_reasoning).bind(at.as_offset_datetime()).bind(i32::from(seed.retention_days)).bind(seed.settings_number.get()).execute(&mut *tx).await.map_err(db)?;
-        let initial = ExecutionProjection::initial(at);
-        event(
+        let command_id = seed.command_id;
+        let execution_id = seed.id;
+        let initial = insert_execution(&mut tx, s, seed, at).await?;
+        task_event(&mut tx, s, &task, "execution_created", at, command_id).await?;
+        audit(
             &mut tx,
             s,
-            AppendFact {
-                task: seed.task_id,
-                execution: seed.id,
-                task_revision: task.revision.get() + 1,
-                event: DomainEventId::generate(),
-                kind: ExecutionFactKind::Created,
-                origin: seed.origin,
-                projection: initial,
-            },
-            "execution_created",
+            "workflow.execution_create",
+            execution_id.as_uuid(),
         )
         .await?;
-        sqlx::query("INSERT INTO linex.execution_runtime(execution_id,organization_id,project_id,task_id,revision,phase,fence,updated_at) VALUES($1,$2,$3,$4,1,'pending',0,$5)").bind(seed.id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(at.as_offset_datetime()).execute(&mut *tx).await.map_err(db)?;
-        task_event(&mut tx, s, &task, "execution_created", at, seed.command_id).await?;
-        audit(&mut tx, s, "workflow.execution_create", seed.id.as_uuid()).await?;
         tx.commit().await.map_err(db)?;
         Ok(initial)
     }
@@ -141,49 +118,9 @@ impl PostgresPersistence {
         validate_execution_write(&w)?;
         let (mut tx, s) = begin(self, g, true).await?;
         let task = status(&check_task(&mut tx, s, w.task_id, w.expected_task_revision).await?)?;
-        let current = runtime(&mut tx, s, w.task_id, w.execution_id).await?;
         let at = now(&mut tx).await?;
-        let (kind, next) = append_projection(current, w.expected, w.change, at)?;
-        if let ExecutionAppend::Epoch { id, revoked } = w.change {
-            let epoch=sqlx::query_scalar::<_,i64>("SELECT COALESCE(max(epoch),0)+1 FROM linex.execution_assignments WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND execution_id=$4").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(w.execution_id.as_uuid()).fetch_one(&mut *tx).await.map_err(db)?;
-            sqlx::query("INSERT INTO linex.execution_assignments(id,organization_id,project_id,task_id,execution_id,epoch,fence,disposition,recorded_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)").bind(id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(w.execution_id.as_uuid()).bind(epoch).bind(next.fence).bind(if revoked{"revoked"}else{"reserved"}).bind(at.as_offset_datetime()).execute(&mut *tx).await.map_err(db)?;
-        }
-        let event_id = DomainEventId::generate();
-        event(
-            &mut tx,
-            s,
-            AppendFact {
-                task: w.task_id,
-                execution: w.execution_id,
-                task_revision: task.revision.get() + 1,
-                event: event_id,
-                kind,
-                origin: WorkflowOrigin::Manager,
-                projection: next,
-            },
-            &w.reason_code,
-        )
-        .await?;
-        if let Some(stage) = w.stage {
-            sqlx::query("INSERT INTO linex.execution_stage_results(id,organization_id,project_id,task_id,execution_id,event_id,stage,disposition,exit_code,base_sha,initial_sha,local_sha,pushed_sha,remote_sha,resolved_cli,resolved_model,resolved_reasoning,summary,recorded_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)")
-                .bind(DomainEventId::generate().as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(w.execution_id.as_uuid()).bind(event_id.as_uuid()).bind(stage.stage.as_str()).bind(stage.disposition.as_str()).bind(stage.exit_code).bind(stage.base_sha).bind(stage.initial_sha).bind(stage.local_sha).bind(stage.pushed_sha).bind(stage.remote_sha).bind(stage.resolved_cli).bind(stage.resolved_model).bind(stage.resolved_reasoning).bind(stage.summary).bind(at.as_offset_datetime()).execute(&mut *tx).await.map_err(db)?;
-        }
-        if let Some(result) = w.terminal {
-            // Retention is read from the exact immutable execution settings, not
-            // today's head. PostgreSQL time is sampled only after the locks.
-            let days=sqlx::query_scalar::<_,i32>("SELECT retention_days FROM linex.executions WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4")
-                .bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(w.execution_id.as_uuid()).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(WorkflowFailure::PrerequisiteUnavailable)?;
-            if !(1..=90).contains(&days) {
-                return Err(HistoryError::Inconsistent.into());
-            }
-            sqlx::query("INSERT INTO linex.execution_results(execution_id,organization_id,project_id,task_id,event_id,outcome,reason_code,started_at,ended_at,sealed_summary,retention_deadline) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$9+($11::integer * interval '1 day'))")
-                .bind(w.execution_id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(event_id.as_uuid()).bind(result.outcome.as_str()).bind(&w.reason_code).bind(next.started_at.map(UtcTimestamp::as_offset_datetime)).bind(at.as_offset_datetime()).bind(result.sealed_summary).bind(days).execute(&mut *tx).await.map_err(db)?;
-        }
-        let count=sqlx::query("UPDATE linex.execution_runtime SET revision=$5,phase=$6,fence=$7,assignment_id=$8,deadline=$9,started_at=$10,ended_at=$11,updated_at=$12 WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND execution_id=$4 AND revision=$13 AND fence=$14 AND assignment_id IS NOT DISTINCT FROM $15 AND ended_at IS NULL")
-            .bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(w.execution_id.as_uuid()).bind(next.revision).bind(next.phase.as_str()).bind(next.fence).bind(next.assignment_id.map(DomainEventId::as_uuid)).bind(next.deadline.map(UtcTimestamp::as_offset_datetime)).bind(next.started_at.map(UtcTimestamp::as_offset_datetime)).bind(next.ended_at.map(UtcTimestamp::as_offset_datetime)).bind(at.as_offset_datetime()).bind(w.expected.revision).bind(w.expected.fence).bind(w.expected.assignment_id.map(DomainEventId::as_uuid)).execute(&mut *tx).await.map_err(db)?.rows_affected();
-        if count != 1 {
-            return Err(HistoryError::Stale.into());
-        }
+        let next =
+            append_execution_fact(&mut tx, s, w.clone(), WorkflowOrigin::Manager, at).await?;
         task_event(&mut tx, s, &task, &w.reason_code, at, None).await?;
         audit(
             &mut tx,
@@ -249,4 +186,112 @@ impl PostgresPersistence {
         tx.commit().await.map_err(db)?;
         Ok(reconstructed)
     }
+}
+
+pub(super) async fn append_execution_fact(
+    tx: &mut Tx<'_>,
+    s: Scope,
+    w: ExecutionWrite,
+    origin: WorkflowOrigin,
+    at: UtcTimestamp,
+) -> Result<ExecutionProjection, WorkflowFailure> {
+    let current = runtime(tx, s, w.task_id, w.execution_id).await?;
+    let (kind, next) = append_projection(current, w.expected, w.change, at)?;
+    if let ExecutionAppend::Epoch { id, revoked } = w.change {
+        let epoch=sqlx::query_scalar::<_,i64>("SELECT COALESCE(max(epoch),0)+1 FROM linex.execution_assignments WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND execution_id=$4").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(w.execution_id.as_uuid()).fetch_one(&mut **tx).await.map_err(db)?;
+        sqlx::query("INSERT INTO linex.execution_assignments(id,organization_id,project_id,task_id,execution_id,epoch,fence,disposition,recorded_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)").bind(id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(w.execution_id.as_uuid()).bind(epoch).bind(next.fence).bind(if revoked{"revoked"}else{"reserved"}).bind(at.as_offset_datetime()).execute(&mut **tx).await.map_err(db)?;
+    }
+    let event_id = DomainEventId::generate();
+    event(
+        tx,
+        s,
+        AppendFact {
+            task: w.task_id,
+            execution: w.execution_id,
+            task_revision: w.expected_task_revision.get() + 1,
+            event: event_id,
+            kind,
+            origin,
+            projection: next,
+        },
+        &w.reason_code,
+    )
+    .await?;
+    if let Some(stage) = w.stage {
+        sqlx::query("INSERT INTO linex.execution_stage_results(id,organization_id,project_id,task_id,execution_id,event_id,stage,disposition,exit_code,base_sha,initial_sha,local_sha,pushed_sha,remote_sha,resolved_cli,resolved_model,resolved_reasoning,summary,recorded_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)")
+                .bind(DomainEventId::generate().as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(w.execution_id.as_uuid()).bind(event_id.as_uuid()).bind(stage.stage.as_str()).bind(stage.disposition.as_str()).bind(stage.exit_code).bind(stage.base_sha).bind(stage.initial_sha).bind(stage.local_sha).bind(stage.pushed_sha).bind(stage.remote_sha).bind(stage.resolved_cli).bind(stage.resolved_model).bind(stage.resolved_reasoning).bind(stage.summary).bind(at.as_offset_datetime()).execute(&mut **tx).await.map_err(db)?;
+    }
+    if let Some(result) = w.terminal {
+        // Retention is read from the exact immutable execution settings, not
+        // today's head. PostgreSQL time is sampled only after the locks.
+        let days=sqlx::query_scalar::<_,i32>("SELECT retention_days FROM linex.executions WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4")
+                .bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(w.execution_id.as_uuid()).fetch_optional(&mut **tx).await.map_err(db)?.ok_or(WorkflowFailure::PrerequisiteUnavailable)?;
+        if !(1..=90).contains(&days) {
+            return Err(HistoryError::Inconsistent.into());
+        }
+        sqlx::query("INSERT INTO linex.execution_results(execution_id,organization_id,project_id,task_id,event_id,outcome,reason_code,started_at,ended_at,sealed_summary,retention_deadline) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$9+($11::integer * interval '1 day'))")
+                .bind(w.execution_id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(event_id.as_uuid()).bind(result.outcome.as_str()).bind(&w.reason_code).bind(next.started_at.map(UtcTimestamp::as_offset_datetime)).bind(at.as_offset_datetime()).bind(result.sealed_summary).bind(days).execute(&mut **tx).await.map_err(db)?;
+    }
+    let count=sqlx::query("UPDATE linex.execution_runtime SET revision=$5,phase=$6,fence=$7,assignment_id=$8,deadline=$9,started_at=$10,ended_at=$11,updated_at=$12 WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND execution_id=$4 AND revision=$13 AND fence=$14 AND assignment_id IS NOT DISTINCT FROM $15 AND ended_at IS NULL")
+            .bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(w.task_id.as_uuid()).bind(w.execution_id.as_uuid()).bind(next.revision).bind(next.phase.as_str()).bind(next.fence).bind(next.assignment_id.map(DomainEventId::as_uuid)).bind(next.deadline.map(UtcTimestamp::as_offset_datetime)).bind(next.started_at.map(UtcTimestamp::as_offset_datetime)).bind(next.ended_at.map(UtcTimestamp::as_offset_datetime)).bind(at.as_offset_datetime()).bind(w.expected.revision).bind(w.expected.fence).bind(w.expected.assignment_id.map(DomainEventId::as_uuid)).execute(&mut **tx).await.map_err(db)?.rows_affected();
+    if count != 1 {
+        return Err(HistoryError::Stale.into());
+    }
+    Ok(next)
+}
+
+pub(super) fn validate_seed(seed: &ExecutionSeed) -> Result<(), WorkflowFailure> {
+    validate_snapshot(&seed.items)?;
+    if !valid_identifier(&seed.requested_cli, 128)
+        || seed
+            .requested_model
+            .as_ref()
+            .is_some_and(|v| !valid_identifier(v, 128))
+        || seed
+            .requested_reasoning
+            .as_ref()
+            .is_some_and(|v| !valid_identifier(v, 64))
+    {
+        return Err(HistoryError::InvalidInput.into());
+    }
+    for item in &seed.items {
+        if Sha256::digest(item.content.as_bytes()).as_slice() != item.content_sha256 {
+            return Err(HistoryError::InvalidInput.into());
+        }
+    }
+
+    Ok(())
+}
+pub(super) async fn insert_execution(
+    tx: &mut Tx<'_>,
+    s: Scope,
+    seed: ExecutionSeed,
+    at: UtcTimestamp,
+) -> Result<ExecutionProjection, WorkflowFailure> {
+    let number=sqlx::query_scalar::<_,i64>("SELECT COALESCE(max(attempt_number),0)+1 FROM linex.executions WHERE organization_id=$1 AND project_id=$2 AND task_id=$3").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).fetch_one(&mut **tx).await.map_err(db)?;
+    sqlx::query("INSERT INTO linex.execution_snapshots(id,organization_id,project_id,task_id,settings_revision_id,created_at) VALUES($1,$2,$3,$4,$5,$6)").bind(seed.snapshot_id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(seed.settings_revision.as_uuid()).bind(at.as_offset_datetime()).execute(&mut **tx).await.map_err(db)?;
+    for (index, item) in seed.items.into_iter().enumerate() {
+        sqlx::query("INSERT INTO linex.execution_snapshot_items(id,organization_id,project_id,task_id,snapshot_id,ordinal,kind,source_identity,source_version,content_sha256,content) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
+                .bind(DomainEventId::generate().as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(seed.snapshot_id.as_uuid()).bind(i32::try_from(index+1).map_err(internal)?).bind(item.kind.as_str()).bind(item.source_identity).bind(item.source_version).bind(item.content_sha256.as_slice()).bind(item.content).execute(&mut **tx).await.map_err(db)?;
+    }
+    sqlx::query("INSERT INTO linex.executions(id,organization_id,project_id,task_id,attempt_number,attempt_type,origin,command_id,snapshot_id,settings_revision_id,requested_cli,requested_model,requested_reasoning,created_at,retention_days,settings_number) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)")
+            .bind(seed.id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(number).bind(seed.attempt_type.as_str()).bind(seed.origin.as_str()).bind(seed.command_id.map(DomainEventId::as_uuid)).bind(seed.snapshot_id.as_uuid()).bind(seed.settings_revision.as_uuid()).bind(seed.requested_cli).bind(seed.requested_model).bind(seed.requested_reasoning).bind(at.as_offset_datetime()).bind(i32::from(seed.retention_days)).bind(seed.settings_number.get()).execute(&mut **tx).await.map_err(db)?;
+    let initial = ExecutionProjection::initial(at);
+    event(
+        tx,
+        s,
+        AppendFact {
+            task: seed.task_id,
+            execution: seed.id,
+            task_revision: seed.expected_task_revision.get() + 1,
+            event: DomainEventId::generate(),
+            kind: ExecutionFactKind::Created,
+            origin: seed.origin,
+            projection: initial,
+        },
+        "execution_created",
+    )
+    .await?;
+    sqlx::query("INSERT INTO linex.execution_runtime(execution_id,organization_id,project_id,task_id,revision,phase,fence,updated_at) VALUES($1,$2,$3,$4,1,'pending',0,$5)").bind(seed.id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(at.as_offset_datetime()).execute(&mut **tx).await.map_err(db)?;
+    Ok(initial)
 }

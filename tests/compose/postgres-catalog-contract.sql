@@ -36,9 +36,9 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE NOT success)
   INTO migration_count, dirty_count
   FROM linex._sqlx_migrations;
-  IF migration_count <> 17 OR dirty_count <> 0
-     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 17 THEN
-    RAISE EXCEPTION 'schema history is not clean at exact version 17';
+  IF migration_count <> 18 OR dirty_count <> 0
+     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 18 THEN
+    RAISE EXCEPTION 'schema history is not clean at exact version 18';
   END IF;
 
   IF (SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_catalog.pg_namespace WHERE nspname = 'linex')
@@ -80,10 +80,10 @@ BEGIN
         'execution_snapshots','execution_snapshot_items','execution_events',
         'execution_assignments','execution_runtime','execution_stage_results',
         'execution_results','execution_corrections', 'provider_delivery_identities',
-        'plane_ingested_deliveries','plane_ingestion_queue'
+        'plane_ingested_deliveries','plane_ingestion_queue','task_git_observations','task_transition_intents'
       )
       AND relation.relrowsecurity AND relation.relforcerowsecurity
-  ) <> 65 THEN
+  ) <> 67 THEN
     RAISE EXCEPTION 'M2.5 product-table RLS is not enabled and forced';
   END IF;
 END

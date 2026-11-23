@@ -9,6 +9,7 @@ mod webhook;
 use super::{Access, ProjectFailure};
 use linex_application::{TenancyFailure, project_setup::service::SetupAuthority};
 pub(crate) use operations::current as current_setup;
+pub(crate) use overview::observed_trigger_for_existing_task;
 pub(crate) use overview::overview as stored_setup;
 
 fn failure(value: ProjectFailure) -> TenancyFailure {

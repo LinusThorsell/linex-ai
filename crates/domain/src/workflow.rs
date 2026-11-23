@@ -1,7 +1,7 @@
 //! Relational workflow vocabulary and structural execution-history validation.
 //!
-//! These checks protect storage invariants. M4.3 owns task transition guards;
-//! an observation or a successful storage append is never verification authority.
+//! Storage checks protect immutable history. Task decisions require independently
+//! verified facts in addition to a current projection.
 use crate::{DomainEventId, UtcTimestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -34,6 +34,7 @@ impl TaskLifecycle {
     }
 }
 vocabulary!(SchedulingStatus { Eligible=>"eligible", Paused=>"paused", NotApplicable=>"not_applicable" });
+pub mod task;
 vocabulary!(PauseReason { PlatformMaintenance=>"platform_maintenance", OrganizationSuspended=>"organization_suspended", ProjectDisabled=>"project_disabled", CredentialRateLimited=>"credential_rate_limited", CredentialUnhealthy=>"credential_unhealthy", SecretUnavailable=>"secret_unavailable", WaitingForCapacity=>"waiting_for_capacity", ConcurrencyLimit=>"concurrency_limit", ProviderOutage=>"provider_outage", PrerequisitesUnavailable=>"prerequisites_unavailable" });
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TaskScheduling {

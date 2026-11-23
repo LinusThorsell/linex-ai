@@ -1,6 +1,10 @@
 //! Analyzed initial-scale statistical fixture; all plan reads use the runtime role.
 use super::*;
 use sqlx::Executor;
+#[allow(
+    clippy::too_many_lines,
+    reason = "one analyzed scale fixture supports related task and intent plans"
+)]
 pub(super) async fn run(f: &Fixture) {
     let project = f.grant.scope().project_id().unwrap();
     let h = ProjectSettingsRepository::current(f.first.as_ref(), f.config)
@@ -10,7 +14,7 @@ pub(super) async fn run(f: &Fixture) {
         .unwrap();
     let mut c = migration_connection(&f.migration).await;
     let mut tx = c.begin().await.unwrap();
-    tx.execute("ALTER TABLE linex.provider_delivery_identities DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.tasks DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_events DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_deliveries DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_commands DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_snapshots DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_snapshot_items DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.executions DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_events DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_runtime DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_results DISABLE ROW LEVEL SECURITY;").await.unwrap();
+    tx.execute("ALTER TABLE linex.provider_delivery_identities DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.tasks DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_events DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_deliveries DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_commands DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_snapshots DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_snapshot_items DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.executions DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_events DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_runtime DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_results DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_transition_intents DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_git_observations DISABLE ROW LEVEL SECURITY;").await.unwrap();
     sqlx::query("INSERT INTO linex.tasks(id,organization_id,project_id,plane_connection_id,plane_discovery_id,plane_workspace,plane_project_id,plane_work_item_id,settings_revision_id,settings_number,lifecycle_state,scheduling_status,revision,created_at,updated_at) SELECT ('019f0000-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid,$1,$2,$3,$4,$5,$6,'scale-item-'||n,$7,$8,CASE WHEN n<=20 THEN 'awaiting_review' WHEN n%3=0 THEN 'completed' WHEN n%3=1 THEN 'canceled' ELSE 'failed' END,'not_applicable',1,transaction_timestamp(),transaction_timestamp() FROM generate_series(1,10000) n")
         .bind(f.owner.organization_id().as_uuid()).bind(project.as_uuid()).bind(f.mappings.plane_connection_id.as_uuid()).bind(f.mappings.plane_discovery_id.as_uuid()).bind(&f.mappings.plane_workspace).bind(&f.mappings.plane_project_id).bind(h.id.as_uuid()).bind(h.number.get()).execute(&mut *tx).await.unwrap();
     sqlx::query("INSERT INTO linex.task_events(id,organization_id,project_id,task_id,revision,prior_state,lifecycle_state,scheduling_status,origin,actor_user_id,reason_code,correlation_id,recorded_at) SELECT ('019f0003-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid,t.organization_id,t.project_id,t.id,1,NULL,t.lifecycle_state,t.scheduling_status,'manager',$1,'scale_fixture',$2,transaction_timestamp() FROM generate_series(1,10000) n JOIN linex.tasks t ON t.id=('019f0000-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid").bind(f.user.user_id().as_uuid()).bind(CorrelationId::generate().as_uuid()).execute(&mut *tx).await.unwrap();
@@ -23,11 +27,24 @@ pub(super) async fn run(f: &Fixture) {
     sqlx::query("INSERT INTO linex.provider_delivery_identities(organization_id,provider,plane_connection_id,provider_delivery_id,event_kind,provider_api_version,source_version,body_sha256,received_at) SELECT t.organization_id,'plane',t.plane_connection_id,'scale-delivery-'||n,'workitem.updated','','1',sha256(convert_to('synthetic digest input','UTF8')),transaction_timestamp() FROM generate_series(1,10000) n JOIN linex.tasks t ON t.id=('019f0000-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid").execute(&mut *tx).await.unwrap();
     sqlx::query("INSERT INTO linex.task_deliveries(id,organization_id,project_id,provider,plane_connection_id,provider_delivery_id,event_kind,source_version,body_sha256,received_at) SELECT ('019f0006-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid,t.organization_id,t.project_id,'plane',t.plane_connection_id,'scale-delivery-'||n,'workitem.updated','1',sha256(convert_to('synthetic digest input','UTF8')),transaction_timestamp() FROM generate_series(1,10000) n JOIN linex.tasks t ON t.id=('019f0000-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid").execute(&mut *tx).await.unwrap();
     sqlx::query("INSERT INTO linex.task_commands(id,organization_id,project_id,task_id,origin,kind,source_id,source_version,source_connection_id,delivery_id,actor_user_id,authorization_generation,authorization_basis,expected_task_revision,request_fingerprint,accepted_at) SELECT ('019f0007-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid,t.organization_id,t.project_id,t.id,'plane','continue','scale-comment-'||n,'1',t.plane_connection_id,('019f0006-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid,$1,1,'owner',1,sha256(convert_to('synthetic command','UTF8')),transaction_timestamp() FROM generate_series(1,10000) n JOIN linex.tasks t ON t.id=('019f0000-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid").bind(f.user.user_id().as_uuid()).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO linex.task_transition_intents(id,organization_id,project_id,task_id,task_revision,kind,available_at,attempt_type,settings_number,branch_lineage_id)
+        SELECT ('019f0009-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid,t.organization_id,t.project_id,t.id,t.revision,
+            'prepare_attempt',transaction_timestamp(),'readiness',t.settings_number,
+            ('019f000a-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid
+        FROM generate_series(1,10000) n JOIN linex.tasks t
+          ON t.id=('019f0000-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid")
+      .execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO linex.task_git_observations(organization_id,project_id,task_id,task_revision,branch_lineage_id,repository_id,connection_id,pull_request_number,head_sha)
+        SELECT i.organization_id,i.project_id,i.task_id,i.task_revision,i.branch_lineage_id,$1,$2,n,repeat('a',40)
+        FROM generate_series(1,10000) n JOIN linex.task_transition_intents i
+          ON i.id=('019f0009-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid")
+      .bind(f.mappings.github_repository_id.to_string()).bind(f.mappings.github_connection_id.as_uuid())
+      .execute(&mut *tx).await.unwrap();
     tx.execute("SET CONSTRAINTS ALL IMMEDIATE").await.unwrap();
-    tx.execute("ALTER TABLE linex.provider_delivery_identities ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.tasks ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_events ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_deliveries ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_commands ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_snapshots ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_snapshot_items ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.executions ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_events ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_runtime ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_results ENABLE ROW LEVEL SECURITY;").await.unwrap();
+    tx.execute("ALTER TABLE linex.provider_delivery_identities ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.tasks ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_events ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_deliveries ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_commands ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_snapshots ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_snapshot_items ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.executions ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_events ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_runtime ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.execution_results ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_transition_intents ENABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_git_observations ENABLE ROW LEVEL SECURITY;").await.unwrap();
     tx.execute("SET CONSTRAINTS ALL IMMEDIATE").await.unwrap();
     tx.commit().await.unwrap();
-    c.execute("ANALYZE linex.tasks; ANALYZE linex.task_events; ANALYZE linex.task_deliveries; ANALYZE linex.task_commands; ANALYZE linex.execution_snapshots; ANALYZE linex.execution_snapshot_items; ANALYZE linex.executions; ANALYZE linex.execution_events; ANALYZE linex.execution_runtime; ANALYZE linex.execution_results;").await.unwrap();
+    c.execute("ANALYZE linex.tasks; ANALYZE linex.task_events; ANALYZE linex.task_deliveries; ANALYZE linex.task_commands; ANALYZE linex.execution_snapshots; ANALYZE linex.execution_snapshot_items; ANALYZE linex.executions; ANALYZE linex.execution_events; ANALYZE linex.execution_runtime; ANALYZE linex.execution_results; ANALYZE linex.task_transition_intents; ANALYZE linex.task_git_observations;").await.unwrap();
     let mut tx = crate::context::begin_active_tenant(&f.first.pool, f.grant.tenant_context())
         .await
         .unwrap();
@@ -59,6 +76,34 @@ pub(super) async fn run(f: &Fixture) {
         !plan.join("\n").contains("Seq Scan on execution_events"),
         "{plan:?}"
     );
+    for (query, relation) in [
+        (
+            sqlx::query_scalar::<_, String>(
+                "EXPLAIN (FORMAT TEXT) SELECT settings_number FROM linex.task_transition_intents WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND kind='prepare_attempt' ORDER BY task_revision DESC LIMIT 1",
+            ),
+            "task_transition_intents",
+        ),
+        (
+            sqlx::query_scalar::<_, String>(
+                "EXPLAIN (FORMAT TEXT) SELECT head_sha FROM linex.task_git_observations WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 ORDER BY task_revision DESC LIMIT 1",
+            ),
+            "task_git_observations",
+        ),
+    ] {
+        let plan: Vec<String> = query
+            .bind(f.owner.organization_id().as_uuid())
+            .bind(project.as_uuid())
+            .bind(task.as_uuid())
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(
+            plan.contains(&format!("on {relation}"))
+                && !plan.contains(&format!("Seq Scan on {relation}")),
+            "{plan}"
+        );
+    }
     tx.commit().await.unwrap();
     assert_eq!(
         WorkflowRepository::reconstruct_execution(f.second.as_ref(), f.source, task, execution)

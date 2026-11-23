@@ -1420,6 +1420,29 @@ verticals. The Compose smoke also verified proxy routing and callback locator
 confidentiality in Manager and Traefik logs. Provider checks used synthetic
 fixtures. See the [M4.2 acceptance map](requirements-traceability.md#m42-plane-ingestion-acceptance).
 
+### M4.3 implementation record — complete 2026-11-23
+
+The [task transition contract](development/task-transitions.md) documents the
+Rust reducer, application command capabilities, and atomic PostgreSQL writes.
+[ADR-0025](adr/0025-task-transition-intents.md) and forward migration 18 define
+the durable transition intents and verified PR observations. Migration 18
+applies forward from schema 17. Migrations 1–17 and their executable bindings
+were preserved, and the completed freeze includes migration 18.
+
+The focused Rust and PostgreSQL checks passed the transition matrices,
+command replay and rollback, role revocation, retry and restart pins,
+cancellation fencing, Plane trigger removal, and project lifecycle cases.
+The unforced plans used scoped indexes on the 10,000-task fixture, including
+the new intent and PR observation relations. Compose smoke qualified schema 18,
+startup and private service boundaries. The full integration run passed
+all eleven PostgreSQL contracts and both HTTP verticals. It qualified clean
+and every-prefix upgrades, exact catalogs, runtime-role isolation and TLS.
+The root Nix shell checks passed `make fmt`, `make lint`, `make test-unit`,
+`make test-integration`, `make compose-smoke`, `make check-versions`,
+`make check-license`, `make check-targets`, `make check-secrets`, and
+`git diff --check`. Provider behavior used synthetic fixtures. The intent
+ledger is the handoff to the M4.4 and M4.5 consumers.
+
 ## Milestone 5 — Credentials and secrets
 
 | Package                                                        | Relevant spec       | Dependencies     | Concrete deliverables                                                                                                                                                    | Required tests                                                                                                  | Completion criteria                                                                                              | Security implications                                                                                         |

@@ -24,6 +24,7 @@ mod rate_limit;
 mod session;
 mod settings_catalog;
 mod setup_catalog;
+mod task_transition_catalog;
 mod tenancy;
 
 pub use error::{PersistenceError, PersistenceErrorKind};

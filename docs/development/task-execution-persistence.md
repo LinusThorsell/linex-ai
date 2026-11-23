@@ -177,3 +177,7 @@ coverage still requires the read audit to commit before returning status.
 
 The completed migration freeze includes version 16 and its executable binding.
 Every subsequent SQL correction requires migration 17 or later.
+
+The M4.3 [task transition contract](task-transitions.md) builds on these storage
+classes. It uses forward migration 18 for transition intents and verified PR
+observations. Migrations 1–17 remain frozen.

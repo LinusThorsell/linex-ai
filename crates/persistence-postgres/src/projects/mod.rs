@@ -584,6 +584,22 @@ impl PostgresPersistence {
             .get()
             .checked_add(1)
             .ok_or_else(|| internal(()))?;
+        sqlx::query("INSERT INTO linex.project_lifecycle_records(id,organization_id,project_id,revision,lifecycle_state,grant_generation,cancellation,revoke_grants,recorded_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+            .bind(AuditEventId::generate().as_uuid()).bind(a.org()?.as_uuid()).bind(id.as_uuid()).bind(next_revision).bind(decision.next.as_str()).bind(grants).bind(match decision.cancellation {ProjectCancellation::None=>"none",ProjectCancellation::Queued=>"queued",ProjectCancellation::All=>"all"}).bind(decision.revoke_grants).bind(now.as_offset_datetime()).execute(&mut *tx).await.map_err(db)?;
+        crate::workflow::consume_project_barrier(
+            &mut tx,
+            (a.org()?, id),
+            (a.actor(), a.correlation()),
+            old.revision,
+            linex_application::projects::ProjectLifecycleBarrier {
+                revision: Revision::new(next_revision).map_err(internal)?,
+                grant_generation: Revision::new(grants).map_err(internal)?,
+                cancellation: decision.cancellation,
+                recorded_at: now,
+            },
+            a.reason().map(AdministrativeReason::as_str),
+        )
+        .await?;
         let changed=sqlx::query("UPDATE linex.projects SET lifecycle_state=$3,revision=$4,updated_at=$5,deleted_at=$6,recovery_deadline=$7,grant_generation=$8 WHERE organization_id=$1 AND id=$2 AND revision=$9")
             .bind(a.org()?.as_uuid()).bind(id.as_uuid()).bind(decision.next.as_str()).bind(next_revision).bind(now.as_offset_datetime()).bind(if decision.next==ProjectLifecycle::Deleting {Some(now.as_offset_datetime())} else {None}).bind(decision.recovery_deadline.map(UtcTimestamp::as_offset_datetime)).bind(grants).bind(old.revision.get()).execute(&mut *tx).await.map_err(db)?.rows_affected();
         if changed != 1 {
@@ -595,8 +611,6 @@ impl PostgresPersistence {
             sqlx::query("UPDATE linex.project_role_assignments SET project_available=$3 WHERE organization_id=$1 AND project_id=$2")
                 .bind(a.org()?.as_uuid()).bind(id.as_uuid()).bind(decision.next.permits_ordinary_read()).execute(&mut *tx).await.map_err(db)?;
         }
-        sqlx::query("INSERT INTO linex.project_lifecycle_records(id,organization_id,project_id,revision,lifecycle_state,grant_generation,cancellation,revoke_grants,recorded_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
-            .bind(AuditEventId::generate().as_uuid()).bind(a.org()?.as_uuid()).bind(id.as_uuid()).bind(next_revision).bind(decision.next.as_str()).bind(grants).bind(match decision.cancellation {ProjectCancellation::None=>"none",ProjectCancellation::Queued=>"queued",ProjectCancellation::All=>"all"}).bind(decision.revoke_grants).bind(now.as_offset_datetime()).execute(&mut *tx).await.map_err(db)?;
         increment_generation(&mut tx, a.org()?).await?;
         audit(&mut tx,&a,id,match command.transition {ProjectTransition::Enable=>"project.enable",ProjectTransition::Disable=>"project.disable",ProjectTransition::Delete=>"project.delete",ProjectTransition::Restore=>"project.restore"},Some(json!({"lifecycle":old.lifecycle.as_str(),"revision":old.revision.get()})),Some(json!({"lifecycle":decision.next.as_str(),"revision":next_revision,"grant_generation":grants}))).await?;
         let result = load(&mut tx, a.org()?, id).await?;

@@ -6,14 +6,12 @@ and later PostgreSQL 18 minors. The Manager checks this range, the session
 contract, installed migration history, role capabilities, object ownership,
 grants, and forced RLS before reporting ready.
 
-The current compatibility target is **schema 17**. Forward migration 17 adds the
-[Plane delivery intake and processing queue](../development/plane-delivery-ingestion.md).
-It reuses migration 16's shared identity ledger and project delivery references,
-and migration 15's task and execution records. Migrations 1–16 and their executable
-bindings remain frozen. The canonical schema-17 checks cover 65
-forced-RLS product tables, 160 policies and the unchanged eleven policy-only
-helper identities. No application-callable routine or business trigger is
-introduced. The schema-8 figures below remain the historical M2R baseline.
+The current compatibility target is **schema 18**. Forward migration 18 adds
+[task transition intents and verified PR observations](../development/task-transitions.md).
+Migrations 1–18 and their executable bindings are frozen. The schema-18
+checks cover 67 forced-RLS product tables, 165 policies and the eleven
+policy-only helper identities. Apply migration 18 before starting schema-18
+Managers. The schema-8 figures below describe the historical M2R baseline.
 
 ## M2R transition and mandatory local reset
 
@@ -368,7 +366,7 @@ Any future destructive migration requires a separate ADR, a verified recovery po
 
 `make test-integration` requires Docker and OpenSSL from the Nix shell. It first performs a bounded locked Manager build, then uses the digest-pinned official PostgreSQL 18.6 image, creates unique synthetic roles/database/container/network/temp files, runs a blank-database `serve` check, invokes `make migrate`, and executes the Rust migration/role/RLS/history/TLS contract. Building before the service-start deadline keeps the liveness assertion independent of cold CI compilation time. A Manager that exits or misses that deadline reports only bounded, credential-canary-checked startup output. The suite also runs unforced representative-scale plan assertions and every current migration prefix before executing all ten aggregate Rust database contract entry points. Each Rust database contract runs sequentially with its own five-minute deadline. The suite fails if Docker/PostgreSQL is unavailable or any expected case does not run. Its cleanup removes only that run's exact container, network, and temporary directory; it performs no prune or broad deletion.
 
-`make compose-smoke` separately verifies the local bootstrap identities, exact ownership/grants/RLS catalog, schema version 17, migration-service gating, runtime-only Manager environment, readiness, zero-exit graceful PostgreSQL stop, restart without crash recovery, persistence, and exact isolated cleanup. It never substitutes for the TLS integration suite.
+`make compose-smoke` separately verifies the local bootstrap identities, exact ownership/grants/RLS catalog, schema version 18, migration-service gating, runtime-only Manager environment, readiness, zero-exit graceful PostgreSQL stop, restart without crash recovery, persistence, and exact isolated cleanup. It never substitutes for the TLS integration suite.
 
 ## M4.1 workflow rollout and recovery boundary
 

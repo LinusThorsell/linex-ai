@@ -1,4 +1,4 @@
-//! Independent exact schema-16 workflow column, constraint and index contract.
+//! Independent exact workflow column, constraint and index contract.
 use crate::{PersistenceError, PersistenceErrorKind};
 use sha2::{Digest, Sha384};
 use sqlx::postgres::PgConnection;
@@ -21,7 +21,7 @@ const TABLES: &[&str] = &[
     "execution_corrections",
 ];
 const COLUMN_DIGEST: &str = "18459c9bc4e07c7775bfc1fede3d42abfc3d1708950cbf1b8939dc830bbd9330aae0addd38f7241432a1e193b1738862";
-const CONSTRAINT_DIGEST: &str = "19bbf363ea953cfd361c8ace3f6f5528264ea1aaf35603144e917404e391b7418127ff9c7483fab1eee6774309b4a3d8";
+const CONSTRAINT_DIGEST: &str = "860668a28eec0510d09a43b1c0896fc33c97ff7506a21fcd7b072f9040ab1431710365d770881cb5e8bcd2aa76b91577";
 const INDEX_DIGEST: &str = "cad51a0bcd8382cfd9571cffcc856d364620e5b75d5d0ec8f79302396ee7595ff17b8a84cd67826340860f443dc7bb12";
 
 fn failure() -> PersistenceError {

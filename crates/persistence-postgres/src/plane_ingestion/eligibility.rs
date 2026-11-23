@@ -3,7 +3,7 @@ use crate::{
     PostgresPersistence,
     connections::{rate_state, save_rate},
     context::begin_plane_work,
-    projects::setup::{current_setup, stored_setup},
+    projects::setup::{current_setup, observed_trigger_for_existing_task, stored_setup},
 };
 use linex_application::{
     BoxFuture, TenancyFailure, TenantContext,
@@ -72,9 +72,9 @@ async fn current_target(
     let route = lease.route;
     let revision =
         Revision::new(input.try_get("project_revision").map_err(invalid)?).map_err(invalid)?;
-    let ready = sqlx::query_scalar::<_, bool>(
-        "SELECT true FROM linex.projects WHERE organization_id=$1 AND id=$2 AND ordinary_access
-         AND lifecycle_state='enabled' AND revision=$3 FOR UPDATE",
+    let lifecycle = sqlx::query_scalar::<_, String>(
+        "SELECT lifecycle_state FROM linex.projects WHERE organization_id=$1 AND id=$2 AND ordinary_access
+         AND lifecycle_state IN ('enabled','disabled') AND revision=$3 FOR UPDATE",
     )
     .bind(route.organization.as_uuid())
     .bind(route.project.as_uuid())
@@ -82,9 +82,9 @@ async fn current_target(
     .fetch_optional(&mut **tx)
     .await
     .map_err(unavailable)?;
-    if ready != Some(true) {
+    let Some(lifecycle) = lifecycle else {
         return Ok(None);
-    }
+    };
     let (binding, head) = match current_setup(tx, route.organization, route.project).await {
         Ok(value) => value,
         Err(
@@ -135,21 +135,44 @@ async fn current_target(
     if connection_current != Some(true) {
         return Ok(None);
     }
-    let Some(trigger_label) =
+    let scope = &binding.plane_scope;
+    let work_item = input.try_get::<&str, _>("work_item_id").map_err(invalid)?;
+    let create_trigger = if lifecycle == "enabled" {
         qualified_trigger(tx, lease, revision, &head.effective.trigger_label).await?
-    else {
-        return Ok(None);
+    } else {
+        None
     };
-    // The enabled lifecycle is granted only by the project's readiness gate.
-    // Its unimplemented Codex, machine and secret validators remain blockers.
-    let pin = pin_latest_settings(
-        ProjectLifecycle::Enabled,
-        true,
-        route.project,
-        route.organization,
-        head.clone(),
-    )
-    .map_err(invalid)?;
+    let (trigger_label, existing_task_only, settings_id, settings_number) = if let Some(label) =
+        create_trigger
+    {
+        // The enabled lifecycle is granted only by the project's readiness gate.
+        // Its unimplemented Codex, machine and secret validators remain blockers.
+        let pin = pin_latest_settings(
+            ProjectLifecycle::Enabled,
+            true,
+            route.project,
+            route.organization,
+            head.clone(),
+        )
+        .map_err(invalid)?;
+
+        (label, false, pin.reference().id(), pin.reference().number())
+    } else {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM linex.tasks WHERE organization_id=$1 AND project_id=$2
+              AND plane_connection_id=$3 AND plane_work_item_id=$4 AND lifecycle_state NOT IN ('completed','canceled','failed'))",
+        ).bind(route.organization.as_uuid()).bind(route.project.as_uuid()).bind(scope.connection_id.as_uuid()).bind(work_item)
+        .fetch_one(&mut **tx).await.map_err(unavailable)?;
+        if !exists {
+            return Ok(None);
+        }
+        let Some(label) =
+            observed_trigger_for_existing_task(tx, &binding, &head.effective.trigger_label).await?
+        else {
+            return Ok(None);
+        };
+        (label, true, head.id, head.number)
+    };
     Ok(Some(PlaneReadTarget {
         resource: Resource {
             scope: binding.plane_scope,
@@ -163,8 +186,9 @@ async fn current_target(
         workspace: mappings.plane_workspace.clone(),
         plane_project_id: ExternalId::new(mappings.plane_project_id.as_str()).map_err(invalid)?,
         plane_discovery_id: mappings.plane_discovery_id,
-        settings_id: pin.reference().id(),
-        settings_number: pin.reference().number(),
+        settings_id,
+        settings_number,
+        existing_task_only,
         credential_version: binding.plane_credential_version,
         trigger_label,
         automation_identity: head
@@ -223,7 +247,8 @@ async fn verify_target(
          JOIN linex.project_settings_revisions r ON r.organization_id=s.organization_id AND r.project_id=s.project_id AND r.number=s.number
          JOIN linex.plane_connections c ON c.organization_id=m.organization_id AND c.id=m.plane_connection_id
          WHERE p.organization_id=$1 AND p.id=$2 AND d.delivery_id=$3 AND d.processing_status='pending'
-           AND p.ordinary_access AND p.lifecycle_state='enabled' AND p.revision=d.project_revision
+           AND p.ordinary_access AND p.revision=d.project_revision
+           AND (p.lifecycle_state='enabled' OR ($10 AND p.lifecycle_state='disabled'))
            AND c.removed_at IS NULL AND c.revision=d.connection_revision AND c.current_version_id=$4
            AND h.current_version_id=d.secret_version_id AND m.plane_connection_id=d.connection_id
            AND m.plane_connection_id=$5 AND m.plane_project_id=d.plane_project_id AND d.work_item_id=$6
@@ -233,7 +258,7 @@ async fn verify_target(
     .bind(route.organization.as_uuid()).bind(route.project.as_uuid()).bind(route.delivery.as_uuid())
     .bind(target.credential_version.as_uuid()).bind(target.resource.scope.connection_id.as_uuid())
     .bind(target.resource.id.as_str()).bind(&target.workspace).bind(target.plane_discovery_id.as_uuid())
-    .bind(target.settings_id.as_uuid())
+    .bind(target.settings_id.as_uuid()).bind(target.existing_task_only)
     .fetch_optional(&mut **tx).await.map_err(unavailable)?;
     if current != Some(true) {
         return Err(TenancyFailure::Forbidden);
@@ -412,17 +437,31 @@ async fn consider_task(
     let project = route.project.as_uuid();
     let connection = target.resource.scope.connection_id.as_uuid();
     let item_id = target.resource.id.as_str();
-    let existing = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM linex.tasks WHERE organization_id=$1 AND plane_connection_id=$2 AND plane_work_item_id=$3)",
+    let existing = sqlx::query_scalar::<_, uuid::Uuid>(
+        "SELECT id FROM linex.tasks WHERE organization_id=$1 AND project_id=$2 AND plane_connection_id=$3 AND plane_work_item_id=$4",
     )
-    .bind(org).bind(connection).bind(item_id).fetch_one(&mut **tx).await.map_err(unavailable)?;
-    if evaluate_eligibility(&EligibilityFacts {
-        item,
-        trigger_label: &target.trigger_label,
-        automation_identity: target.automation_identity.as_ref(),
-        existing_task: existing,
-        authority: SchedulingAuthority::Current,
-    }) != Eligibility::Eligible
+    .bind(org).bind(project).bind(connection).bind(item_id).fetch_optional(&mut **tx).await.map_err(unavailable)?;
+    if let Some(id) = existing {
+        let task = TaskId::from_uuid(id).map_err(invalid)?;
+        let correlation = linex_domain::CorrelationId::from_uuid(
+            input.try_get("correlation_id").map_err(invalid)?,
+        )
+        .map_err(invalid)?;
+        let change = linex_application::workflow::transitions::classify_plane_change(
+            item,
+            &target.trigger_label,
+            target.automation_identity.as_ref(),
+        );
+        return crate::workflow::observe_plane(tx, route, correlation, task, change).await;
+    }
+    if target.existing_task_only
+        || evaluate_eligibility(&EligibilityFacts {
+            item,
+            trigger_label: &target.trigger_label,
+            automation_identity: target.automation_identity.as_ref(),
+            existing_task: false,
+            authority: SchedulingAuthority::Current,
+        }) != Eligibility::Eligible
     {
         return Ok(());
     }

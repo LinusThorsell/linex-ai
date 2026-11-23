@@ -2,6 +2,7 @@
 use linex_application::workflow::require_workflow_access;
 mod execution;
 mod records;
+mod transitions;
 use crate::{
     PostgresPersistence,
     connections::context_error,
@@ -29,6 +30,7 @@ use linex_domain::{
 };
 pub(crate) use records::append_delivery_reference;
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
+pub(crate) use transitions::{consume_project_barrier, observe_plane, suspend_organization};
 type Tx<'a> = Transaction<'a, Postgres>;
 fn internal<T>(_: T) -> WorkflowFailure {
     TenancyFailure::Internal.into()
@@ -62,7 +64,7 @@ fn optional_timestamp(row: &PgRow, key: &str) -> Result<Option<UtcTimestamp>, Wo
 struct Scope {
     org: OrganizationId,
     project: ProjectId,
-    actor: UserId,
+    actor: Option<UserId>,
     correlation: CorrelationId,
     generation: i64,
     basis: &'static str,
@@ -136,7 +138,7 @@ async fn begin<C: Capability>(
         Scope {
             org,
             project,
-            actor: g.actor_user_id(),
+            actor: Some(g.actor_user_id()),
             correlation: g.correlation_id(),
             generation: row.try_get("authorization_generation").map_err(internal)?,
             basis,
@@ -174,7 +176,7 @@ fn status(row: &PgRow) -> Result<TaskStatus, WorkflowFailure> {
     })
 }
 async fn task(tx: &mut Tx<'_>, s: Scope, id: TaskId) -> Result<PgRow, WorkflowFailure> {
-    sqlx::query("SELECT id,project_id,lifecycle_state,scheduling_status,pause_reason,pause_until,revision,settings_revision_id,created_at FROM linex.tasks WHERE organization_id=$1 AND project_id=$2 AND id=$3 FOR UPDATE").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(id.as_uuid()).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(||TenancyFailure::NotFound.into())
+    sqlx::query("SELECT id,project_id,lifecycle_state,scheduling_status,pause_reason,pause_until,revision,settings_revision_id,settings_number,plane_connection_id,plane_workspace,plane_project_id,plane_work_item_id,created_at FROM linex.tasks WHERE organization_id=$1 AND project_id=$2 AND id=$3 FOR UPDATE").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(id.as_uuid()).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(||TenancyFailure::NotFound.into())
 }
 async fn check_task(
     tx: &mut Tx<'_>,
@@ -200,18 +202,62 @@ async fn task_event(
     at: UtcTimestamp,
     command: Option<DomainEventId>,
 ) -> Result<(), WorkflowFailure> {
-    let revision = t
-        .revision
-        .get()
-        .checked_add(1)
-        .ok_or(HistoryError::Inconsistent)?;
-    sqlx::query("INSERT INTO linex.task_events(id,organization_id,project_id,task_id,revision,prior_state,lifecycle_state,origin,actor_user_id,reason_code,command_id,correlation_id,recorded_at,scheduling_status,pause_reason,pause_until) VALUES($1,$2,$3,$4,$5,$6,$6,'manager',$7,$8,$9,$10,$11,$12,$13,$14)")
-        .bind(DomainEventId::generate().as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(t.id.as_uuid()).bind(revision).bind(t.lifecycle.as_str()).bind(s.actor.as_uuid()).bind(reason).bind(command.map(DomainEventId::as_uuid)).bind(s.correlation.as_uuid()).bind(at.as_offset_datetime()).bind(t.scheduling.status.as_str()).bind(t.scheduling.reason.map(PauseReason::as_str)).bind(t.scheduling.until.map(UtcTimestamp::as_offset_datetime)).execute(&mut **tx).await.map_err(db)?;
-    let count=sqlx::query("UPDATE linex.tasks SET revision=$4,updated_at=$5 WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND revision=$6").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(t.id.as_uuid()).bind(revision).bind(at.as_offset_datetime()).bind(t.revision.get()).execute(&mut **tx).await.map_err(db)?.rows_affected();
+    append_task_transition(
+        tx,
+        s,
+        *t,
+        t.lifecycle,
+        t.scheduling,
+        WorkflowOrigin::Manager,
+        reason,
+        at,
+        command,
+        None,
+    )
+    .await?;
+    Ok(())
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "all event and CAS attribution must share the same transaction"
+)]
+async fn append_task_transition(
+    tx: &mut Tx<'_>,
+    s: Scope,
+    t: TaskStatus,
+    lifecycle: TaskLifecycle,
+    scheduling: TaskScheduling,
+    origin: WorkflowOrigin,
+    reason: &str,
+    at: UtcTimestamp,
+    command: Option<DomainEventId>,
+    delivery: Option<DomainEventId>,
+) -> Result<(TaskStatus, DomainEventId), WorkflowFailure> {
+    let next_revision = Revision::new(
+        t.revision
+            .get()
+            .checked_add(1)
+            .ok_or(HistoryError::Inconsistent)?,
+    )
+    .map_err(internal)?;
+    let id = DomainEventId::generate();
+    sqlx::query("INSERT INTO linex.task_events(id,organization_id,project_id,task_id,revision,prior_state,lifecycle_state,origin,actor_user_id,reason_code,command_id,correlation_id,recorded_at,scheduling_status,pause_reason,pause_until,delivery_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)")
+        .bind(id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(t.id.as_uuid()).bind(next_revision.get()).bind(t.lifecycle.as_str()).bind(lifecycle.as_str()).bind(origin.as_str()).bind(s.actor.map(UserId::as_uuid)).bind(reason).bind(command.map(DomainEventId::as_uuid)).bind(s.correlation.as_uuid()).bind(at.as_offset_datetime()).bind(scheduling.status.as_str()).bind(scheduling.reason.map(PauseReason::as_str)).bind(scheduling.until.map(UtcTimestamp::as_offset_datetime)).bind(delivery.map(DomainEventId::as_uuid)).execute(&mut **tx).await.map_err(db)?;
+    let count=sqlx::query("UPDATE linex.tasks SET revision=$4,updated_at=$5,lifecycle_state=$7,scheduling_status=$8,pause_reason=$9,pause_until=$10 WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND revision=$6")
+        .bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(t.id.as_uuid()).bind(next_revision.get()).bind(at.as_offset_datetime()).bind(t.revision.get()).bind(lifecycle.as_str()).bind(scheduling.status.as_str()).bind(scheduling.reason.map(PauseReason::as_str)).bind(scheduling.until.map(UtcTimestamp::as_offset_datetime)).execute(&mut **tx).await.map_err(db)?.rows_affected();
     if count != 1 {
         return Err(HistoryError::Stale.into());
     }
-    Ok(())
+    Ok((
+        TaskStatus {
+            revision: next_revision,
+            lifecycle,
+            scheduling,
+            ..t
+        },
+        id,
+    ))
 }
 async fn audit(
     tx: &mut Tx<'_>,
@@ -221,7 +267,7 @@ async fn audit(
 ) -> Result<(), WorkflowFailure> {
     // Workflow actions use the existing project-attributed audit class. Safe IDs only.
     sqlx::query("INSERT INTO linex.audit_events(id,actor_type,actor_user_id,effective_scope,organization_id,project_id,action,target_type,target_id,after_state,correlation_id,occurred_at) VALUES($1,'authenticated_user',$2,'organization',$3,$5,$4,'project',$5,$6::jsonb,$7,clock_timestamp())")
-        .bind(linex_domain::AuditEventId::generate().as_uuid()).bind(s.actor.as_uuid()).bind(s.org.as_uuid()).bind(action).bind(s.project.as_uuid()).bind(serde_json::json!({"record_id":target.to_string()}).to_string()).bind(s.correlation.as_uuid()).execute(&mut **tx).await.map_err(db)?;
+        .bind(linex_domain::AuditEventId::generate().as_uuid()).bind(s.actor.map(UserId::as_uuid)).bind(s.org.as_uuid()).bind(action).bind(s.project.as_uuid()).bind(serde_json::json!({"record_id":target.to_string()}).to_string()).bind(s.correlation.as_uuid()).execute(&mut **tx).await.map_err(db)?;
     Ok(())
 }
 impl WorkflowRepository for PostgresPersistence {
@@ -304,7 +350,7 @@ impl PlatformWorkflowRepository for PostgresPersistence {
             let s = Scope {
                 org,
                 project,
-                actor: a.administrator_id(),
+                actor: Some(a.administrator_id()),
                 correlation: a.correlation_id(),
                 generation: 0,
                 basis: "admin",

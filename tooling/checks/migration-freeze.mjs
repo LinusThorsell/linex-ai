@@ -42,6 +42,8 @@ export const FROZEN_MIGRATIONS = Object.freeze({
     '7b60d4266159f472edffc5c5c6f035a1f700a55e4e3135bd501822e5496c63cb660653b1fd7d736225a4fca0d2ba3b70',
   '00000000000017_plane_delivery_ingestion.sql':
     '9f53b35596b15e3e24dd293b7beca8ee5f8869663dbe3370bbc2b20d415c4323bf49b509a8b7cbb5f8df657acc0b1340',
+  '00000000000018_task_transition_intents.sql':
+    '03c74522a50ea092b492737c2b8f73c39152026d0132b28c47b2dc976e6ef3a71005038c73fc3b06987ae8c70ae93992',
 });
 
 const lastFrozenVersion = Object.keys(FROZEN_MIGRATIONS).length;

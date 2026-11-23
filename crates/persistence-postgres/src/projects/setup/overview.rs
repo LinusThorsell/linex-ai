@@ -208,3 +208,34 @@ impl PostgresPersistence {
         Ok(result)
     }
 }
+
+/// Resolves an already verified label identity through matching immutable
+/// settings and Plane authority. Used for existing work only, including after
+/// a lifecycle revision invalidates readiness to create a new task.
+pub(crate) async fn observed_trigger_for_existing_task(
+    tx: &mut Tx<'_>,
+    binding: &linex_application::project_setup::SetupBinding,
+    label: &str,
+) -> Result<Option<ExternalId>, TenancyFailure> {
+    let observation = sqlx::query(
+        "SELECT o.labels::text,o.states::text
+         FROM linex.project_setup_operations s JOIN linex.project_setup_observations o
+           ON (o.organization_id,o.project_id,o.operation_id)=(s.organization_id,s.project_id,s.id)
+         WHERE s.organization_id=$1 AND s.project_id=$2 AND s.settings_id=$3 AND s.state='succeeded'
+           AND s.plane_connection_id=$4 AND s.plane_connection_revision=$5 AND s.plane_credential_version=$6
+         ORDER BY s.number DESC LIMIT 1",
+    )
+    .bind(binding.organization_id.as_uuid()).bind(binding.project_id.as_uuid())
+    .bind(binding.settings_id.as_uuid()).bind(binding.plane_connection_id.as_uuid())
+    .bind(binding.plane_connection_revision.get()).bind(binding.plane_credential_version.as_uuid())
+    .fetch_optional(&mut **tx).await.map_err(db)?;
+    let Some(observation) = observation else {
+        return Ok(None);
+    };
+    let (labels, _) = decode_catalog(&observation, &binding.plane_scope)?;
+    let mut matching = labels
+        .into_iter()
+        .filter(|candidate| candidate.name.as_str() == label);
+    let id = matching.next().map(|candidate| candidate.resource.id);
+    Ok(if matching.next().is_none() { id } else { None })
+}

@@ -1522,6 +1522,15 @@ impl PostgresPersistence {
             if before.state == state {
                 return Err(TenancyFailure::InvalidTransition);
             }
+            if state == OrganizationState::Suspended {
+                crate::workflow::suspend_organization(
+                    &mut transaction,
+                    organization_id,
+                    admin,
+                    &reason,
+                )
+                .await?;
+            }
             let row = sqlx::query(
                 "UPDATE linex.organizations SET lifecycle_state = $2, revision = revision + 1, \
                     authorization_generation = authorization_generation + 1, \

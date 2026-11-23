@@ -30,6 +30,7 @@ pub struct PlaneReadTarget {
     pub credential_version: CredentialVersionId,
     pub trigger_label: ExternalId,
     pub automation_identity: Option<ExternalId>,
+    pub existing_task_only: bool,
 }
 
 pub enum PlaneCredentialAdmission {

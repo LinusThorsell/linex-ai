@@ -4,7 +4,7 @@
   "authority": "tooling/policies/postgres-boundary-policy.json",
   "catalog_references": [
     {
-      "line": 828,
+      "line": 853,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.can_access_organization(uuid)/function": 1
@@ -12,7 +12,7 @@
       "text_sha256": "5783f5add9dfecab0fcd9d2e206655564ac7a248a54e830d36b25741db89eb4c"
     },
     {
-      "line": 832,
+      "line": 857,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -20,7 +20,7 @@
       "text_sha256": "024aa42cde93148df257ec3eb4f4e1534d401be5fcaa2f8d22976bdbce14421e"
     },
     {
-      "line": 836,
+      "line": 861,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_can_access_user(uuid)/function": 1
@@ -28,7 +28,7 @@
       "text_sha256": "f4bf15b466ab7696c0e3be1c09df4f88c5a7509f12bff1d9bf72aa5a03a8afef"
     },
     {
-      "line": 840,
+      "line": 865,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_is_valid()/function": 1
@@ -36,7 +36,7 @@
       "text_sha256": "2654b870a920a8968590446ff891d5c8df2313b2262016a5fc5b683ea80ad36e"
     },
     {
-      "line": 844,
+      "line": 869,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_organization_id()/function": 1
@@ -44,7 +44,7 @@
       "text_sha256": "237023c279d1a6c317418fe4120c0ce297cbd4a828fbd6f53cb12264e90e324c"
     },
     {
-      "line": 848,
+      "line": 873,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_id()/function": 1
@@ -52,7 +52,7 @@
       "text_sha256": "c84df542b82d501a194d558b4e495dd4fa883cedad1b8d517a19b2bee1acaf9a"
     },
     {
-      "line": 852,
+      "line": 877,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 1
@@ -60,7 +60,7 @@
       "text_sha256": "3b942ab494740989eddb71cb99f856fd74b61425e6e68c888ef0cc0bfb3df25f"
     },
     {
-      "line": 856,
+      "line": 881,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_has_project_access(uuid,uuid)/function": 1
@@ -68,7 +68,7 @@
       "text_sha256": "86c13e278b21ba71649a89d5365f2b19da6efe5ee0e2af71e4f3bfb8e38c43b4"
     },
     {
-      "line": 860,
+      "line": 885,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_member(uuid)/function": 1
@@ -76,7 +76,7 @@
       "text_sha256": "4934ce26256dfadf412b2aa455b2794fb4bb2e5b8d75d6dbce0fc61587860296"
     },
     {
-      "line": 864,
+      "line": 889,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_owner(uuid)/function": 1
@@ -84,7 +84,7 @@
       "text_sha256": "78143e6f53284fbe8b7c8faf1f9b332c555a4e8b44ca90067ca3551fee8a7315"
     },
     {
-      "line": 868,
+      "line": 893,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1
@@ -92,7 +92,7 @@
       "text_sha256": "a862fe2d2a0e468ea07d3399708036a094aa97292676a8c09eee737057e48c4c"
     },
     {
-      "line": 1155,
+      "line": 1180,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -120,12 +120,12 @@
       "text_sha256": "4719d8425ea5a207fa23f406e6b68bb19a2ed9f78681aa43960be178457d7cdd"
     },
     {
-      "line": 1410,
+      "line": 1435,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 2
       },
-      "text_sha256": "7549763ce8406248562a3f1b67e514121bc8747ab6c818e89d78ead93b3adc69"
+      "text_sha256": "4166ba1db2b9caa0ea56619e5858c12a250e32eea3ef6035238cd8f10203d38a"
     },
     {
       "line": 189,
@@ -1959,6 +1959,60 @@
       "name": "audit_plane_work_task_create",
       "table": "linex.audit_events",
       "version": 17
+    },
+    {
+      "definition_sha256": "beed487bc69e8ca85f0e84d37cf37c405aebf0ed884c8cc6803f095c783ee690",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000018_task_transition_intents.sql",
+      "name": "task_transition_intents_workflow",
+      "table": "linex.task_transition_intents",
+      "version": 18
+    },
+    {
+      "definition_sha256": "49ba65da1e204610d0287018a815143ee9e045be1970eb6f75c775f2e0b7ff7d",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000018_task_transition_intents.sql",
+      "name": "audit_workflow_manager_transition",
+      "table": "linex.audit_events",
+      "version": 18
+    },
+    {
+      "definition_sha256": "cc4e19f974b231a1f1aabd346610d97261afbe712ac091e842629adcd512810c",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000018_task_transition_intents.sql",
+      "name": "task_git_observations_workflow",
+      "table": "linex.task_git_observations",
+      "version": 18
+    },
+    {
+      "definition_sha256": "7be5710cff4d470c838ed45b8711ea7c4d376844cd78731801835f67f4521949",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000018_task_transition_intents.sql",
+      "name": "projects_task_transition_lock",
+      "table": "linex.projects",
+      "version": 18
+    },
+    {
+      "definition_sha256": "91a05c6d49c473679874e2c8aafbee62ef54d9e6892d0d55ca24b99238b3cda1",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000018_task_transition_intents.sql",
+      "name": "project_provider_mappings_task_transition_read",
+      "table": "linex.project_provider_mappings",
+      "version": 18
     }
   ],
   "routine_definitions": [
@@ -5190,6 +5244,60 @@
       "name": "audit_plane_work_task_create",
       "table": "linex.audit_events",
       "version": 17
+    },
+    {
+      "definition_sha256": "beed487bc69e8ca85f0e84d37cf37c405aebf0ed884c8cc6803f095c783ee690",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000018_task_transition_intents.sql",
+      "name": "task_transition_intents_workflow",
+      "table": "linex.task_transition_intents",
+      "version": 18
+    },
+    {
+      "definition_sha256": "49ba65da1e204610d0287018a815143ee9e045be1970eb6f75c775f2e0b7ff7d",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000018_task_transition_intents.sql",
+      "name": "audit_workflow_manager_transition",
+      "table": "linex.audit_events",
+      "version": 18
+    },
+    {
+      "definition_sha256": "cc4e19f974b231a1f1aabd346610d97261afbe712ac091e842629adcd512810c",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000018_task_transition_intents.sql",
+      "name": "task_git_observations_workflow",
+      "table": "linex.task_git_observations",
+      "version": 18
+    },
+    {
+      "definition_sha256": "7be5710cff4d470c838ed45b8711ea7c4d376844cd78731801835f67f4521949",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000018_task_transition_intents.sql",
+      "name": "projects_task_transition_lock",
+      "table": "linex.projects",
+      "version": 18
+    },
+    {
+      "definition_sha256": "91a05c6d49c473679874e2c8aafbee62ef54d9e6892d0d55ca24b99238b3cda1",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000018_task_transition_intents.sql",
+      "name": "project_provider_mappings_task_transition_read",
+      "table": "linex.project_provider_mappings",
+      "version": 18
     }
   ],
   "rust_call_sites": [],

@@ -17,6 +17,8 @@ mod deliveries;
 mod plans;
 #[path = "reference_tests.rs"]
 mod references;
+#[path = "transition_tests.rs"]
+mod transitions;
 type WorkGrant = AuthorizationGrant<StartTask>;
 struct Fixture {
     first: Arc<PostgresPersistence>,

@@ -79,3 +79,7 @@ Codex health, machine authority, and secret verification remain prerequisites
 to enabling a project. The integration fixtures seed a schedulable project
 to exercise the task transaction without creating a production readiness
 override. No worker or execution starts from this package.
+
+For an existing task, the M4.3 transition path consumes the same independent
+read and can commit a human-change transition with its delivery disposition.
+See [task transitions](task-transitions.md#plane-and-project-lifecycle).
