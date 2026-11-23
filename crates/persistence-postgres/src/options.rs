@@ -80,7 +80,12 @@ impl RuntimeDatabaseOptions {
     /// Returns a value-free invalid-configuration category if the driver cannot
     /// parse the URL or verified production TLS cannot be installed.
     pub fn parse(url: &str, security: ConnectionSecurity) -> Result<Self, PersistenceError> {
-        PrivateOptions::parse(url, security, "linex-manager").map(Self)
+        PrivateOptions::parse(url, security, "linex-manager").map(|mut options| {
+            // Short RLS-scoped transactions can plan several policy branches.
+            // Keep their cold request cost independent of LLVM compilation.
+            options.connect = options.connect.options([("jit", "off")]);
+            Self(options)
+        })
     }
 
     pub(crate) fn connect(&self) -> &PgConnectOptions {

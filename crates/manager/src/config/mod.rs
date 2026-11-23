@@ -242,7 +242,7 @@ pub struct MigrationConfig {
     pub migration_url: SecretText,
 }
 
-/// Deferred S3 adapter settings.
+/// Private S3-compatible object storage settings.
 #[derive(Debug)]
 pub struct S3Config {
     pub endpoint: Url,

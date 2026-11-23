@@ -1,5 +1,14 @@
 http:
   routers:
+    plane-webhook:
+      entryPoints: [web]
+      rule: PathPrefix(`/webhooks/plane/`)
+      priority: 110
+      middlewares: [edge-forwarding]
+      service: manager
+      observability:
+        accessLogs: false
+        tracing: false
     manager:
       entryPoints: [web]
       rule: PathPrefix(`/api/`) || PathPrefix(`/webhooks/`) || PathPrefix(`/worker/`) || PathPrefix(`/health/`)

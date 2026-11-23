@@ -1,4 +1,4 @@
-//! Setup authentication seam. No successful event acknowledgement until M4.2.
+//! Bounded Plane admission and durable-delivery acknowledgement.
 use super::{error::ApiError, request_context::RequestMetadata};
 use axum::{
     Extension,
@@ -7,13 +7,14 @@ use axum::{
         Path, Request, State,
         rejection::{BytesRejection, PathRejection},
     },
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use linex_application::{
-    AuthFailure, PreAuthRateLimiter,
+    AuthFailure, PreAuthRateLimiter, TenancyFailure,
+    plane_ingestion::PlaneIngestionService,
     project_setup::webhook::{ProjectWebhookService, WebhookProbe},
 };
 use linex_domain::{CorrelationId, ErrorCode};
@@ -22,6 +23,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct PlaneWebhookState {
     pub service: Arc<ProjectWebhookService>,
+    pub ingestion: Option<Arc<PlaneIngestionService>>,
     pub rate_limiter: Arc<dyn PreAuthRateLimiter>,
 }
 pub async fn admission(
@@ -54,16 +56,16 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         Some(value)
     }
 }
-#[utoipa::path(post,path="/webhooks/plane/{locator}",operation_id="plane_setup_delivery",tag="project-setup",params(("locator"=String,Path,description="Opaque project routing locator; never authentication"),("X-Plane-Delivery"=String,Header),("X-Plane-Event"=String,Header),("X-Plane-Signature"=String,Header)),request_body(content=serde_json::Value,content_type="application/json",description="Exact signed bytes; at most 1 MiB; raw content is never stored in setup"),responses((status=400,body=super::error::ApiErrorEnvelope),(status=429,body=super::error::ApiErrorEnvelope),(status=503,body=super::error::ApiErrorEnvelope,description="Ingestion unavailable, including after authenticated setup observation")))]
+#[utoipa::path(post,path="/webhooks/plane/{locator}",operation_id="plane_setup_delivery",tag="project-setup",params(("locator"=String,Path,description="Opaque project routing locator; never authentication"),("X-Plane-Delivery"=String,Header),("X-Plane-Event"=String,Header),("X-Plane-Signature"=String,Header)),request_body(content=serde_json::Value,content_type="application/json",description="Exact signed bytes, at most 1 MiB"),responses((status=200,description="Delivery durably accepted"),(status=400,body=super::error::ApiErrorEnvelope),(status=429,body=super::error::ApiErrorEnvelope),(status=503,body=super::error::ApiErrorEnvelope,description="Durable ingestion unavailable")))]
 /// # Errors
-/// Always returns a stable non-success envelope. Authentication is metadata only.
+/// Returns a safe envelope for protocol, admission or storage failure.
 pub async fn delivery(
     State(state): State<PlaneWebhookState>,
     Extension(id): Extension<CorrelationId>,
     path: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
-) -> Result<(), ApiError> {
+) -> Result<StatusCode, ApiError> {
     let invalid = || ApiError::new(ErrorCode::InvalidRequest, id);
     let Path(locator) = path.map_err(|_| invalid())?;
     let locator = if locator.len() == 43 {
@@ -74,10 +76,20 @@ pub async fn delivery(
     .filter(|b| b.len() == 32)
     .ok_or_else(invalid)?;
     let content_type = header(&headers, "content-type").ok_or_else(invalid)?;
+    if content_type.len() > 128 {
+        return Err(invalid());
+    }
+    let mut content_type = content_type.split(';').map(str::trim);
     if !content_type
-        .split(';')
         .next()
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"))
+        .is_some_and(|v| v.eq_ignore_ascii_case("application/json"))
+        || content_type.next().is_some_and(|v| {
+            !v.eq_ignore_ascii_case("charset=utf-8") && !v.eq_ignore_ascii_case("charset=\"utf-8\"")
+        })
+        || content_type.next().is_some()
+        || (headers.contains_key("content-encoding")
+            && !header(&headers, "content-encoding")
+                .is_some_and(|v| v.eq_ignore_ascii_case("identity")))
     {
         return Err(invalid());
     }
@@ -88,11 +100,23 @@ pub async fn delivery(
         signature: header(&headers, "x-plane-signature").ok_or_else(invalid)?,
         body: &body,
     };
-    // Generic response for unknown routes, invalid signatures and valid probes.
-    // Neither the callback URL nor provider material reaches logging/errors.
-    let _ = state
-        .service
-        .observe(Sha256::digest(locator).into(), probe)
-        .await;
-    Err(ApiError::new(ErrorCode::ServiceUnavailable, id))
+    if probe.event.len() > 32 || probe.delivery_id.len() > 36 || probe.signature.len() > 64 {
+        return Err(invalid());
+    }
+    let hash = Sha256::digest(locator).into();
+    let unavailable = || ApiError::new(ErrorCode::ServiceUnavailable, id);
+    let Some(ingestion) = state.ingestion else {
+        let _ = state.service.observe(hash, probe).await;
+        return Err(unavailable());
+    };
+    ingestion
+        .ingest(hash, id, probe)
+        .await
+        .map_err(|failure| match failure {
+            TenancyFailure::Forbidden | TenancyFailure::InvalidInput | TenancyFailure::NotFound => {
+                invalid()
+            }
+            _ => unavailable(),
+        })?;
+    Ok(StatusCode::OK)
 }

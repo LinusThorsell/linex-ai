@@ -5,6 +5,7 @@ pub mod config;
 pub mod database;
 pub mod encryption;
 pub mod http;
+pub mod object_storage;
 pub mod openapi;
 pub mod script_syntax;
 pub mod shutdown;

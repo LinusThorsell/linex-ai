@@ -26,6 +26,7 @@ pub(super) fn state(
         platform_webhooks: p.clone(),
         encryption: encryption.clone(),
         public_url: "http://localhost".into(),
+        ingestion_available: false,
         service: Arc::new(ProjectSetupService {
             repository: p,
             encryption,

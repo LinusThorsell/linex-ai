@@ -257,3 +257,19 @@ policy tests cover unknown/empty/initialized independently.
 ## M3.6 setup extension
 
 [Project setup and readiness](project-setup.md) documents the new project-scoped verification flow, migration 14, current-observation and authorization fences, later readiness blockers and owner-approved webhook 503 boundary. Existing connection/settings history and authority boundaries remain binding. The [acceptance map](m3-6-plan.md) tracks the new contract, runtime-role, HTTP and browser checks; it does not claim later ingestion or execution is implemented.
+
+## M4.2 Plane delivery ingestion
+
+The adapter implements `TicketWebhookVerifier` for exact-byte authentication
+and normalization of work item and comment events. Its setup-verification
+function still requires a project identity. Ingestion can separately retain
+minimal deletes and comments as unconfirmed events. Provider versions remain
+unknown unless supplied as versions by the provider. Delivery and event IDs
+identify observations and never order work-item state.
+
+`TicketReadFactory` creates the existing fixed-origin adapter with fresh,
+lease-bound credential admission through the shared Plane limiter. The
+eligibility service uses its independent exact-item read. Raw payloads use
+the private S3 `ObjectStore` adapter and conditional exact-key writes. See
+[Plane delivery ingestion](plane-delivery-ingestion.md) for the operational
+contract.

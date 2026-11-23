@@ -146,6 +146,7 @@ pub struct StartProjectSetup {
 }
 #[derive(Clone, Debug)]
 pub struct SetupOverview {
+    pub ingestion_available: bool,
     pub webhook: super::webhook::ProjectWebhookConfiguration,
     pub latest_operation: Option<SetupOperation>,
     pub observed_at: Option<UtcTimestamp>,

@@ -62,6 +62,7 @@ impl Repository {
                     ciphertext: vec![2; 48],
                 },
                 plane_connection_id: ProviderConnectionId::generate(),
+                plane_connection_revision: Revision::new(1).unwrap(),
                 plane_project_id: linex_application::ports::providers::ExternalId::new(PROJECT)
                     .unwrap(),
                 locator_hash: Sha256::digest([7; 32]).into(),
@@ -144,6 +145,7 @@ fn app(repo: Arc<Repository>, limiter: Arc<Limiter>) -> axum::Router {
         BrowserSecurityPolicy::development(),
         None,
         Some(PlaneWebhookState {
+            ingestion: None,
             service: Arc::new(ProjectWebhookService {
                 repository: repo,
                 encryption: Arc::new(Encryption(binding)),
@@ -257,8 +259,18 @@ async fn admission_and_bounded_extractors_precede_lookup_or_signature_work() {
     duplicate
         .headers_mut()
         .append("x-plane-event", "issue".parse().unwrap());
+    let mut compressed = request([7; 32], "issue", "bad", "bad");
+    compressed
+        .headers_mut()
+        .insert("content-encoding", "gzip".parse().unwrap());
+    let mut wrong_type = request([7; 32], "issue", "bad", "bad");
+    wrong_type
+        .headers_mut()
+        .insert("content-type", "text/plain".parse().unwrap());
     for request in [
         duplicate,
+        compressed,
+        wrong_type,
         request([7; 32], "issue", &"x".repeat(1_048_577), "bad"),
     ] {
         assert_safe(

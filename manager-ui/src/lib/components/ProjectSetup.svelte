@@ -376,9 +376,8 @@
   {:else if configuration && setup}
     <Alert.Root
       ><Alert.Title>Scheduling remains blocked</Alert.Title><Alert.Description
-        >Completing setup does not enable this project. Codex health, authoritative machine
-        availability, secret verification and durable event ingestion are unavailable until their
-        owning packages ship.</Alert.Description
+        >Codex health, authoritative machine availability and secret verification still block
+        scheduling.</Alert.Description
       ></Alert.Root
     >
     <Card.Root
@@ -580,15 +579,25 @@
             Create or update a synthetic work item in the selected Plane project, then refresh this
             status.
           </li>
-          <li>Disable the Plane webhook after testing until ingestion is available.</li>
+          {#if !setup.webhook.ingestion_available}
+            <li>Disable the Plane webhook after testing until ingestion is available.</li>
+          {/if}
         </ol>
-        <Alert.Root
-          ><Alert.Title>Authenticated delivery is not ingestion</Alert.Title><Alert.Description
-            >Every work delivery currently receives HTTP 503, including valid signed deliveries.
-            Plane may retry and eventually disable the webhook. Linex retains only safe verification
-            metadata; task ingestion is unavailable.</Alert.Description
-          ></Alert.Root
-        >
+        <Alert.Root>
+          {#if setup.webhook.ingestion_available}
+            <Alert.Title>Durable ingestion is available</Alert.Title>
+            <Alert.Description>
+              HTTP 200 confirms Linex stored the delivery for processing. Tasks are queued only when
+              the work item is eligible and the project is ready to schedule.
+            </Alert.Description>
+          {:else}
+            <Alert.Title>Delivery verification only</Alert.Title>
+            <Alert.Description>
+              Work deliveries receive HTTP 503 while ingestion is unavailable. Plane may retry and
+              eventually disable the webhook. Linex retains only safe verification metadata.
+            </Alert.Description>
+          {/if}
+        </Alert.Root>
         <p role="status">
           Secret: {setup.webhook.secret_number
             ? `version ${setup.webhook.secret_number}, replaced ${setup.webhook.replaced_at}`

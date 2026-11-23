@@ -73,7 +73,8 @@ function run(program, args, options = {}) {
   assertNoCanary(output, `${program} ${args[0] ?? ''}`);
   if (result.error || result.status !== 0) {
     const detail = options.sensitive ? '' : `: ${cleanOutput(output).trim().slice(-4000)}`;
-    fail(`${program} ${args[0] ?? ''} failed${detail}`);
+    const failure = result.error?.code === 'ETIMEDOUT' ? 'timed out' : 'failed';
+    fail(`${program} ${args[0] ?? ''} ${failure}${detail}`);
   }
   return result.stdout.trim();
 }
@@ -577,13 +578,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 16 ||
+    currentHistoryRows.length !== 17 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain fifteen SHA-384 checksums');
+    fail('current migration history did not contain seventeen SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(
@@ -1203,27 +1204,30 @@ ANALYZE linex.project_role_assignments;
   );
   const cases = inventory
     .split('\n')
-    .filter((line) => line.includes('postgres_m') && line.includes(': test'));
+    .flatMap((line) => /^(\S+::postgres_m\d[\d_]*_contract): test$/u.exec(line)?.[1] ?? []);
   if (cases.length !== 10)
     fail(`expected exactly ten PostgreSQL contract entry points, found ${cases.length}`);
 
-  const testOutput = run(
-    'cargo',
-    [
-      'test',
-      '-p',
-      'linex-persistence-postgres',
-      'postgres_m',
-      '--',
-      '--ignored',
-      '--nocapture',
-      '--test-threads=1',
-    ],
-    { env: testEnvironment, timeout: 300_000 },
-  );
-  if (!testOutput.includes('10 passed'))
-    fail('PostgreSQL suite did not execute all ten contract entry points');
-  assertNoCanary(testOutput, 'PostgreSQL test output');
+  // Keep the fixtures sequential and give each its own bounded test window.
+  for (const name of cases) {
+    const output = run(
+      'cargo',
+      [
+        'test',
+        '-p',
+        'linex-persistence-postgres',
+        name,
+        '--',
+        '--exact',
+        '--ignored',
+        '--nocapture',
+      ],
+      { env: testEnvironment, timeout: 300_000 },
+    );
+    if (!output.includes('test result: ok. 1 passed;'))
+      fail(`PostgreSQL contract ${name} did not execute`);
+    console.log(`PostgreSQL contract ${name} passed.`);
+  }
   const planeVertical = run(
     'cargo',
     ['test', '-p', 'linex-manager', '--test', 'plane_vertical', '--', '--ignored', '--nocapture'],

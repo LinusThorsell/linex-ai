@@ -519,6 +519,12 @@
           "merge_method": {
             "$ref": "#/components/schemas/MergeMethodDto"
           },
+          "plane_automation_identity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "public_recursive_submodules": {
             "type": "boolean"
           },
@@ -1617,7 +1623,7 @@
       },
       "ProjectSettingsDto": {
         "additionalProperties": false,
-        "description": "All fields are required when deserializing a replacement document. Initial\napplication construction uses Default; PATCH omission cannot erase overrides.",
+        "description": "Replacement settings with an optional Plane automation account.",
         "properties": {
           "agent_instructions": {
             "$ref": "#/components/schemas/SettingDto_String"
@@ -1663,6 +1669,12 @@
           },
           "merge_method": {
             "$ref": "#/components/schemas/SettingDto_MergeMethodDto"
+          },
+          "plane_automation_identity": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "public_recursive_submodules": {
             "$ref": "#/components/schemas/SettingDto_bool"
@@ -21793,10 +21805,23 @@
               "schema": {}
             }
           },
-          "description": "Exact signed bytes; at most 1 MiB; raw content is never stored in setup",
+          "description": "Exact signed bytes, at most 1 MiB",
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "Delivery durably accepted",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Authoritative UUIDv7 request correlation identifier",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "400": {
             "content": {
               "application/json": {
@@ -21845,7 +21870,7 @@
                 }
               }
             },
-            "description": "Ingestion unavailable, including after authenticated setup observation",
+            "description": "Durable ingestion unavailable",
             "headers": {
               "X-Request-ID": {
                 "description": "Authoritative UUIDv7 request correlation identifier",
@@ -21858,7 +21883,7 @@
             }
           }
         },
-        "summary": "# Errors\nAlways returns a stable non-success envelope. Authentication is metadata only.",
+        "summary": "# Errors\nReturns a safe envelope for protocol, admission or storage failure.",
         "tags": [
           "project-setup"
         ]

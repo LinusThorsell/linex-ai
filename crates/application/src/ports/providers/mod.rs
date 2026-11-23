@@ -23,6 +23,7 @@ mod git_setup;
 mod object;
 mod ticket;
 mod ticket_setup;
+mod ticket_webhook;
 mod values;
 
 pub use agent::*;
@@ -33,4 +34,5 @@ pub use git_setup::*;
 pub use object::*;
 pub use ticket::*;
 pub use ticket_setup::*;
+pub use ticket_webhook::*;
 pub use values::*;

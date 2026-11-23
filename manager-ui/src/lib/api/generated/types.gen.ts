@@ -151,6 +151,7 @@ export type EffectiveProjectSettingsDto = {
   in_progress_state: string | null;
   machine: null | MachineSelectionDto;
   merge_method: MergeMethodDto;
+  plane_automation_identity?: string | null;
   public_recursive_submodules: boolean;
   reasoning_effort: string | null;
   retention_days: number;
@@ -430,8 +431,7 @@ export type ProjectRoleAssignmentResponse = {
 export type ProjectRoleDto = 'operator' | 'developer' | 'viewer';
 
 /**
- * All fields are required when deserializing a replacement document. Initial
- * application construction uses Default; PATCH omission cannot erase overrides.
+ * Replacement settings with an optional Plane automation account.
  */
 export type ProjectSettingsDto = {
   agent_instructions: SettingDtoString;
@@ -446,6 +446,7 @@ export type ProjectSettingsDto = {
   in_progress_state: string | null;
   machine: SettingDtoOptionMachineSelectionDto;
   merge_method: SettingDtoMergeMethodDto;
+  plane_automation_identity?: string | null;
   public_recursive_submodules: SettingDtoBool;
   reasoning_effort: string | null;
   retention_days: SettingDtoU16;
@@ -5425,7 +5426,7 @@ export type GetReadinessResponse = GetReadinessResponses[keyof GetReadinessRespo
 
 export type PlaneSetupDeliveryData = {
   /**
-   * Exact signed bytes; at most 1 MiB; raw content is never stored in setup
+   * Exact signed bytes, at most 1 MiB
    */
   body: unknown;
   headers: {
@@ -5447,9 +5448,16 @@ export type PlaneSetupDeliveryErrors = {
   400: ApiErrorEnvelope;
   429: ApiErrorEnvelope;
   /**
-   * Ingestion unavailable, including after authenticated setup observation
+   * Durable ingestion unavailable
    */
   503: ApiErrorEnvelope;
 };
 
 export type PlaneSetupDeliveryError = PlaneSetupDeliveryErrors[keyof PlaneSetupDeliveryErrors];
+
+export type PlaneSetupDeliveryResponses = {
+  /**
+   * Delivery durably accepted
+   */
+  200: unknown;
+};

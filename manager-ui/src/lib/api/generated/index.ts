@@ -512,6 +512,7 @@ export type {
   PlaneSetupDeliveryData,
   PlaneSetupDeliveryError,
   PlaneSetupDeliveryErrors,
+  PlaneSetupDeliveryResponses,
   PlaneSetupResponse,
   ProjectChoiceProvider,
   ProjectConfigurationResponse,

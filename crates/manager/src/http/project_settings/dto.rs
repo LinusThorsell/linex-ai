@@ -106,12 +106,13 @@ pub struct SecretReferenceDto {
     pub stages: Vec<EnvironmentStageDto>,
 }
 
-/// All fields are required when deserializing a replacement document. Initial
-/// application construction uses Default; PATCH omission cannot erase overrides.
+/// Replacement settings with an optional Plane automation account.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectSettingsDto {
     pub trigger_label: SettingDto<String>,
+    #[serde(default)]
+    pub plane_automation_identity: Option<String>,
     #[serde(deserialize_with = "required_option")]
     #[schema(required = true)]
     pub in_progress_state: Option<String>,
@@ -171,6 +172,8 @@ pub struct SettingsDefaultsDto {
 #[serde(deny_unknown_fields)]
 pub struct EffectiveProjectSettingsDto {
     pub trigger_label: String,
+    #[serde(default)]
+    pub plane_automation_identity: Option<String>,
     #[serde(deserialize_with = "required_option")]
     #[schema(required = true)]
     pub in_progress_state: Option<String>,

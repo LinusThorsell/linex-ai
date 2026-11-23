@@ -174,6 +174,34 @@ pub(crate) enum PlaneSetupCallbackMode {
     Read,
     Verified,
 }
+
+pub(crate) async fn begin_plane_dispatch(
+    pool: &PgPool,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let mut values = ContextValues::identity(IdentityOperation::SessionProtocol);
+    values.mode = "plane_ingestion_dispatch";
+    values.bootstrap_operation = "";
+    values.system_actor = "manager";
+    values.correlation_id = CorrelationId::generate().to_string();
+    begin_with_context(pool, values).await
+}
+
+pub(crate) async fn begin_plane_work(
+    pool: &PgPool,
+    context: TenantContext,
+    route: linex_application::plane_ingestion::PlaneWorkRoute,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    if context.actor() != Actor::System(SystemActor::Manager)
+        || context.organization_id() != route.organization
+    {
+        return Err(PersistenceError::new(PersistenceErrorKind::InvalidSession));
+    }
+    let mut tx = begin_with_context(pool, ContextValues::tenant(context)).await?;
+    sqlx::query("SELECT pg_catalog.set_config('linex.plane_job_project',$1,true),pg_catalog.set_config('linex.plane_job_delivery',$2,true),pg_catalog.set_config('linex.plane_job_kind',$3,true)")
+        .bind(route.project.to_string()).bind(route.delivery.to_string()).bind(route.kind.as_str())
+        .execute(&mut *tx).await.map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    Ok(tx)
+}
 pub(crate) struct PlaneSetupCallbackContext<'a> {
     pub(crate) locator_hash: &'a str,
     pub(crate) organization: linex_domain::OrganizationId,

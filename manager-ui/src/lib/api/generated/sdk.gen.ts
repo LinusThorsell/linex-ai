@@ -213,6 +213,7 @@ import type {
   MeResponses,
   PlaneSetupDeliveryData,
   PlaneSetupDeliveryErrors,
+  PlaneSetupDeliveryResponses,
   ProjectSettingsHistoryData,
   ProjectSettingsHistoryErrors,
   ProjectSettingsHistoryResponses,
@@ -1860,12 +1861,16 @@ export const getReadiness = <ThrowOnError extends boolean = false>(
 
 /**
  * # Errors
- * Always returns a stable non-success envelope. Authentication is metadata only.
+ * Returns a safe envelope for protocol, admission or storage failure.
  */
 export const planeSetupDelivery = <ThrowOnError extends boolean = false>(
   options: Options<PlaneSetupDeliveryData, ThrowOnError>,
-): RequestResult<unknown, PlaneSetupDeliveryErrors, ThrowOnError> =>
-  (options.client ?? client).post<unknown, PlaneSetupDeliveryErrors, ThrowOnError>({
+): RequestResult<PlaneSetupDeliveryResponses, PlaneSetupDeliveryErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PlaneSetupDeliveryResponses,
+    PlaneSetupDeliveryErrors,
+    ThrowOnError
+  >({
     url: '/webhooks/plane/{locator}',
     ...options,
     headers: {

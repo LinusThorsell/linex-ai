@@ -27,6 +27,7 @@ use linex_domain::{
         TaskScheduling, WorkflowOrigin, append_projection, reconstruct_execution,
     },
 };
+pub(crate) use records::append_delivery_reference;
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 type Tx<'a> = Transaction<'a, Postgres>;
 fn internal<T>(_: T) -> WorkflowFailure {

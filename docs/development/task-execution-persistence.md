@@ -140,20 +140,20 @@ only. Runtime has no DELETE on any workflow table.
 Physical purge remains the scoped, audited M9.6a operation; this package grants
 no general delete permission as a retention shortcut.
 
-| Owning package | Boundary                                                                                                                                                                                                                           |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| M4.2           | Verified durable ingestion, normalized provider events, raw body storage/seven-day retention, trigger eligibility and successful acknowledgement. Setup receipts remain separate. The production Plane callback still returns 503. |
-| M4.3           | Enumerated task transitions, independently verified guards, actual commands/retry/restart/cancel policy, lifecycle barrier consumption and atomic scheduling intents                                                               |
-| M4.4–M4.5      | Operational jobs/leases, worker assignment consumers, outboxes, delivery and reconciliation; no operational lease or provider effect exists here                                                                                   |
-| M4.6–M4.7      | Task routes/UI/SSE and the real-path walking skeleton; `make test-walking-skeleton` remains deferred                                                                                                                               |
-| M5             | Real credential versions and verified secret grants. `credential_version_id` must remain null until a forward migration adds real constrained ownership and availability.                                                          |
-| M6             | Worker/server/boot identity and execution capabilities. M4.1 reservation epochs have null worker/server/generation fields and grant no tenant data access.                                                                         |
-| M7             | Complete authoritative input/result builders, independent validation and real artifact references. Snapshot artifact IDs are constrained unavailable; no blob or validator is invented.                                            |
-| M9.6a          | Scoped destructive purge after retention/deletion obligations, without rewriting immutable history                                                                                                                                 |
+| Owning package | Boundary                                                                                                                                                                                          |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M4.2           | [Verified durable ingestion](plane-delivery-ingestion.md), normalized provider events, seven-day raw retention, trigger eligibility, and durable acknowledgement. Setup receipts remain separate. |
+| M4.3           | Enumerated task transitions, independently verified guards, actual commands/retry/restart/cancel policy, lifecycle barrier consumption and atomic scheduling intents                              |
+| M4.4–M4.5      | Operational jobs/leases, worker assignment consumers, outboxes, delivery and reconciliation; no operational lease or provider effect exists here                                                  |
+| M4.6–M4.7      | Task routes/UI/SSE and the real-path walking skeleton; `make test-walking-skeleton` remains deferred                                                                                              |
+| M5             | Real credential versions and verified secret grants. `credential_version_id` must remain null until a forward migration adds real constrained ownership and availability.                         |
+| M6             | Worker/server/boot identity and execution capabilities. M4.1 reservation epochs have null worker/server/generation fields and grant no tenant data access.                                        |
+| M7             | Complete authoritative input/result builders, independent validation and real artifact references. Snapshot artifact IDs are constrained unavailable; no blob or validator is invented.           |
+| M9.6a          | Scoped destructive purge after retention/deletion obligations, without rewriting immutable history                                                                                                |
 
-Codex health, authoritative machine availability, secret verification and durable
-Plane ingestion remain explicit scheduling blockers. No test fixture has a
-production selector or grants authority to an agent claim.
+Codex health, authoritative machine availability, and secret verification
+remain scheduling blockers. Plane ingestion is available on deployments that
+configure its private object storage and Manager processor.
 
 ## Verification
 

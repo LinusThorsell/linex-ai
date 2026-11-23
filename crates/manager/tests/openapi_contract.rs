@@ -4,7 +4,7 @@ use linex_manager::openapi;
 use serde_json::Value;
 
 #[test]
-fn setup_contract_bounds_metadata_and_has_no_successful_ingestion_acknowledgement() {
+fn setup_contract_bounds_metadata_and_describes_durable_acknowledgement() {
     let document: Value = serde_json::from_str(&openapi::canonical_json().unwrap()).unwrap();
     let schemas = &document["components"]["schemas"];
     assert_eq!(
@@ -31,7 +31,14 @@ fn setup_contract_bounds_metadata_and_has_no_successful_ingestion_acknowledgemen
         .as_object()
         .unwrap();
     assert!(responses.contains_key("503"));
-    assert!(!responses.keys().any(|status| status.starts_with('2')));
+    assert_eq!(
+        responses
+            .keys()
+            .filter(|status| status.starts_with('2'))
+            .collect::<Vec<_>>(),
+        ["200"],
+    );
+    assert!(responses["200"].get("content").is_none());
     for prefix in ["/api/v1/organizations/", "/api/v1/admin/organizations/"] {
         for (suffix, method) in [("/setup/operations", "post"), ("/setup/webhook", "put")] {
             let path = format!("{prefix}{{organization_id}}/projects/{{project_id}}{suffix}");
@@ -567,6 +574,25 @@ fn project_contract_has_scoped_choices_exact_ids_and_explicit_lifecycle_precondi
 }
 
 #[test]
+fn plane_automation_identity_is_an_additive_settings_field() {
+    let document: Value = serde_json::from_str(&openapi::canonical_json().unwrap()).unwrap();
+    for name in ["ProjectSettingsDto", "EffectiveProjectSettingsDto"] {
+        let schema = &document["components"]["schemas"][name];
+        assert_eq!(
+            schema["properties"]["plane_automation_identity"]["type"],
+            serde_json::json!(["string", "null"]),
+        );
+        assert!(
+            !schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| field == "plane_automation_identity")
+        );
+    }
+}
+
+#[test]
 fn settings_contract_has_complete_documents_safe_fields_and_conditional_history() {
     let document: Value = serde_json::from_str(&openapi::canonical_json().unwrap()).unwrap();
     let schemas = &document["components"]["schemas"];
@@ -574,7 +600,7 @@ fn settings_contract_has_complete_documents_safe_fields_and_conditional_history(
     let required = requested["required"].as_array().unwrap();
     assert_eq!(
         required.len(),
-        requested["properties"].as_object().unwrap().len()
+        requested["properties"].as_object().unwrap().len() - 1
     );
     for field in [
         "trigger_label",

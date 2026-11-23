@@ -6,13 +6,12 @@ and later PostgreSQL 18 minors. The Manager checks this range, the session
 contract, installed migration history, role capabilities, object ownership,
 grants, and forced RLS before reporting ready.
 
-The current M4.1 compatibility target is **schema 16**. Forward migration 15 adds
-the [task/execution persistence foundation](../development/task-execution-persistence.md)
-on top of migration 14's setup records. Review correction 16 separates shared
-connection delivery identity from project references, preserving existing IDs and
-timestamps under ADR-0023. Migrations 1–15 and their executable bindings remain
-frozen and unchanged. The canonical schema-16 checks cover 63
-forced-RLS product tables, 131 policies and the unchanged eleven policy-only
+The current compatibility target is **schema 17**. Forward migration 17 adds the
+[Plane delivery intake and processing queue](../development/plane-delivery-ingestion.md).
+It reuses migration 16's shared identity ledger and project delivery references,
+and migration 15's task and execution records. Migrations 1–16 and their executable
+bindings remain frozen. The canonical schema-17 checks cover 65
+forced-RLS product tables, 160 policies and the unchanged eleven policy-only
 helper identities. No application-callable routine or business trigger is
 introduced. The schema-8 figures below remain the historical M2R baseline.
 
@@ -367,9 +366,9 @@ Any future destructive migration requires a separate ADR, a verified recovery po
 
 ## Disposable integration suite
 
-`make test-integration` requires Docker and OpenSSL from the Nix shell. It first performs a bounded locked Manager build, then uses the digest-pinned official PostgreSQL 18.6 image, creates unique synthetic roles/database/container/network/temp files, runs a blank-database `serve` check, invokes `make migrate`, and executes the Rust migration/role/RLS/history/TLS contract. Building before the service-start deadline keeps the liveness assertion independent of cold CI compilation time. A Manager that exits or misses that deadline reports only bounded, credential-canary-checked startup output. The suite also runs unforced representative-scale plan assertions and every current migration prefix before executing all ten aggregate Rust database contract entry points. It fails if Docker/PostgreSQL is unavailable or any expected case does not run. Its cleanup removes only that run's exact container, network, and temporary directory; it performs no prune or broad deletion.
+`make test-integration` requires Docker and OpenSSL from the Nix shell. It first performs a bounded locked Manager build, then uses the digest-pinned official PostgreSQL 18.6 image, creates unique synthetic roles/database/container/network/temp files, runs a blank-database `serve` check, invokes `make migrate`, and executes the Rust migration/role/RLS/history/TLS contract. Building before the service-start deadline keeps the liveness assertion independent of cold CI compilation time. A Manager that exits or misses that deadline reports only bounded, credential-canary-checked startup output. The suite also runs unforced representative-scale plan assertions and every current migration prefix before executing all ten aggregate Rust database contract entry points. Each Rust database contract runs sequentially with its own five-minute deadline. The suite fails if Docker/PostgreSQL is unavailable or any expected case does not run. Its cleanup removes only that run's exact container, network, and temporary directory; it performs no prune or broad deletion.
 
-`make compose-smoke` separately verifies the local bootstrap identities, exact ownership/grants/RLS catalog, schema version 15, migration-service gating, runtime-only Manager environment, readiness, zero-exit graceful PostgreSQL stop, restart without crash recovery, persistence, and exact isolated cleanup. It never substitutes for the TLS integration suite.
+`make compose-smoke` separately verifies the local bootstrap identities, exact ownership/grants/RLS catalog, schema version 17, migration-service gating, runtime-only Manager environment, readiness, zero-exit graceful PostgreSQL stop, restart without crash recovery, persistence, and exact isolated cleanup. It never substitutes for the TLS integration suite.
 
 ## M4.1 workflow rollout and recovery boundary
 
@@ -379,8 +378,23 @@ unqualified binary. Workflow history has no runtime UPDATE/DELETE grant. A
 reconstruction mismatch is a closed failure requiring investigation; this package
 provides no automatic repair or purge command. Retain the definition, snapshot,
 facts, assignments, result and correction chain together. M9.6a owns authorized
-physical purge. M4.2 still owns ingestion and raw-body retention; Plane work
-callbacks continue returning 503 and later readiness prerequisites stay blocked.
+physical purge.
 
-The completed migration freeze includes version 16 and its executable binding.
-Every subsequent SQL correction requires migration 17 or later.
+## M4.2 rollout
+
+Apply migration 17 once before rolling out schema-17 Managers. Configure the
+existing S3 credential family on each replica and verify the bucket is private.
+Use the same database and private bucket across replicas. Without S3, the
+Manager can verify setup requests but returns HTTP 503 for Plane callback
+delivery. With S3, failed writes or database commits also return a non-success
+response. Pending deliveries, leases and raw expiry work survive replacement
+of a Manager process.
+
+The Manager disables PostgreSQL JIT on its runtime connections. In the
+disposable schema-17 runtime-role fixture a credential-policy count took
+under 200 ms with JIT off, while compiling the same policy-expanded query
+with JIT on exceeded the query deadline. RLS, grants and the migration
+connection remain in force.
+
+Migration 17 applies forward from schema 16. Its exact bytes and executable
+binding join the migration freeze. Subsequent schema changes start at 18.

@@ -85,7 +85,7 @@ pub(super) async fn read_operation(
     sqlx::query("SELECT *,clock_timestamp() AS observed_now FROM linex.project_setup_operations WHERE organization_id=$1 AND project_id=$2 AND id=$3 FOR UPDATE")
         .bind(org.as_uuid()).bind(project.as_uuid()).bind(id.as_uuid()).fetch_optional(&mut **tx).await.map_err(db)?.ok_or(TenancyFailure::NotFound)
 }
-pub(super) async fn current(
+pub(crate) async fn current(
     tx: &mut Tx<'_>,
     org: OrganizationId,
     project: ProjectId,

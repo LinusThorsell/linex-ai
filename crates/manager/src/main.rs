@@ -33,6 +33,8 @@ enum StartupError {
     OpenApi,
     Authentication,
     Encryption,
+    ObjectStorage,
+    PlaneIngestion,
     InvalidCommand,
 }
 
@@ -54,6 +56,8 @@ impl fmt::Display for StartupError {
             Self::OpenApi => formatter.write_str("OpenAPI generation failed"),
             Self::Authentication => formatter.write_str("authentication service could not start"),
             Self::Encryption => formatter.write_str("credential encryption keyring unavailable"),
+            Self::ObjectStorage => formatter.write_str("private object storage configuration is invalid"),
+            Self::PlaneIngestion => formatter.write_str("Plane ingestion configuration is invalid"),
             Self::InvalidCommand => {
                 formatter.write_str("expected command: serve, migrate, or openapi")
             }
@@ -109,35 +113,18 @@ async fn serve() -> Result<(), StartupError> {
     let started_at = SystemClock.now();
     tracing::info!(target: "linex_manager", started_at = %started_at, "manager_starting");
 
-    let persistence = if let Some(runtime_url) = loaded.config.database.runtime_url.as_ref() {
-        let security = connection_security(loaded.config.runtime.environment);
-        let options =
-            runtime_url.expose_secret(|url| RuntimeDatabaseOptions::parse(url, security))?;
-        let pool_config = RuntimePoolConfig::new(loaded.config.database.max_connections)?;
-        let session_policy = SessionPolicy::new(
-            loaded.config.session.inactivity_timeout,
-            loaded.config.session.absolute_lifetime,
-        )?;
-        let mut settings_defaults = linex_domain::SettingsDefaults::v1(
-            loaded.config.defaults.script_timeout_min_seconds,
-            loaded.config.defaults.script_timeout_max_seconds,
-        );
-        settings_defaults.retention_days = loaded.config.defaults.artifact_retention_days;
-        settings_defaults.concurrency = u16::from(loaded.config.defaults.project_concurrency);
-        Some(Arc::new(
-            PostgresPersistence::connect_lazy_with_session_policy(
-                options,
-                pool_config,
-                session_policy,
-            )?
-            .with_project_settings(
-                settings_defaults,
-                Arc::new(linex_manager::script_syntax::BashSyntaxValidator::default()),
-            ),
-        ))
-    } else {
-        None
-    };
+    let objects = loaded
+        .config
+        .s3
+        .as_ref()
+        .map(linex_manager::object_storage::S3WebhookStore::new)
+        .transpose()
+        .map_err(|_| StartupError::ObjectStorage)?
+        .map(Arc::new);
+    let persistence = runtime_persistence(
+        &loaded.config,
+        objects.is_some() && loaded.config.encryption.is_some(),
+    )?;
     let keyring = loaded
         .config
         .encryption
@@ -180,7 +167,16 @@ async fn serve() -> Result<(), StartupError> {
     } else {
         BrowserSecurityPolicy::development()
     };
-    let plane_webhook = plane_webhook_state(persistence.as_ref(), keyring.as_ref());
+    let plane_webhook =
+        plane_webhook_state(persistence.as_ref(), keyring.as_ref(), objects.as_ref());
+    let (stop_ingestion, ingestion_stopped) = tokio::sync::watch::channel(false);
+    let ingestion_processor = plane_ingestion_processor(
+        &loaded.config,
+        persistence.as_ref(),
+        keyring.as_ref(),
+        objects.as_ref(),
+    )?
+    .map(|processor| tokio::spawn(run_plane_ingestion(processor, ingestion_stopped)));
     let app = router_with_provider_ingress(
         database_probe,
         proxy_policy,
@@ -194,20 +190,123 @@ async fn serve() -> Result<(), StartupError> {
         .map_err(|_| StartupError::Bind)?;
     let service: IntoMakeServiceWithConnectInfo<_, std::net::SocketAddr> =
         app.into_make_service_with_connect_info();
-    axum::serve(listener, service)
-        .with_graceful_shutdown(shutdown::signal())
-        .await
-        .map_err(|_| StartupError::Serve)
+    let result = axum::serve(listener, service)
+        .with_graceful_shutdown(async move {
+            shutdown::signal().await;
+            let _ = stop_ingestion.send(true);
+        })
+        .await;
+    if let Some(processor) = ingestion_processor {
+        let _ = processor.await;
+    }
+    result.map_err(|_| StartupError::Serve)
+}
+
+fn runtime_persistence(
+    config: &ManagerConfig,
+    ingestion_available: bool,
+) -> Result<Option<Arc<PostgresPersistence>>, StartupError> {
+    let Some(runtime_url) = config.database.runtime_url.as_ref() else {
+        return Ok(None);
+    };
+    let security = connection_security(config.runtime.environment);
+    let options = runtime_url.expose_secret(|url| RuntimeDatabaseOptions::parse(url, security))?;
+    let pool_config = RuntimePoolConfig::new(config.database.max_connections)?;
+    let session_policy = SessionPolicy::new(
+        config.session.inactivity_timeout,
+        config.session.absolute_lifetime,
+    )?;
+    let mut settings_defaults = linex_domain::SettingsDefaults::v1(
+        config.defaults.script_timeout_min_seconds,
+        config.defaults.script_timeout_max_seconds,
+    );
+    settings_defaults.retention_days = config.defaults.artifact_retention_days;
+    settings_defaults.concurrency = u16::from(config.defaults.project_concurrency);
+    let persistence = PostgresPersistence::connect_lazy_with_session_policy(
+        options,
+        pool_config,
+        session_policy,
+    )?
+    .with_project_settings(
+        settings_defaults,
+        Arc::new(linex_manager::script_syntax::BashSyntaxValidator::default()),
+    )
+    .with_plane_ingestion(ingestion_available);
+    Ok(Some(Arc::new(persistence)))
+}
+
+fn plane_ingestion_processor(
+    config: &ManagerConfig,
+    persistence: Option<&Arc<PostgresPersistence>>,
+    keyring: Option<&Arc<linex_manager::encryption::Keyring>>,
+    objects: Option<&Arc<linex_manager::object_storage::S3WebhookStore>>,
+) -> Result<Option<linex_application::plane_ingestion::PlaneDeliveryProcessor>, StartupError> {
+    Ok(match (persistence, keyring, objects) {
+        (Some(repository), Some(encryption), Some(objects)) => {
+            let rate_policy = linex_provider_plane::PlaneAdapter::rate_policy(
+                config.defaults.plane_critical_reserve,
+            )
+            .map_err(|_| StartupError::PlaneIngestion)?;
+            Some(linex_application::plane_ingestion::PlaneDeliveryProcessor {
+                queue: repository.clone(),
+                eligibility: Arc::new(
+                    linex_application::plane_ingestion::PlaneEligibilityService {
+                        repository: repository.clone(),
+                        encryption: encryption.clone(),
+                        factory: Arc::new(linex_provider_plane::PlaneFactory),
+                        rate_policy,
+                    },
+                ),
+                objects: objects.clone(),
+            })
+        }
+        _ => None,
+    })
+}
+
+async fn run_plane_ingestion(
+    processor: linex_application::plane_ingestion::PlaneDeliveryProcessor,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            _ = shutdown.changed() => return,
+            _ = interval.tick() => {}
+        }
+        tokio::select! {
+            biased;
+            _ = shutdown.changed() => return,
+            result = processor.poll_once() => {
+                if let Err(error) = result {
+                    tracing::debug!(target: "linex_manager", category = ?error, "plane_ingestion_poll_failed");
+                }
+            }
+        }
+    }
 }
 
 fn plane_webhook_state(
     persistence: Option<&Arc<PostgresPersistence>>,
     keyring: Option<&Arc<linex_manager::encryption::Keyring>>,
+    objects: Option<&Arc<linex_manager::object_storage::S3WebhookStore>>,
 ) -> Option<linex_manager::http::plane_webhook::PlaneWebhookState> {
     match (persistence, keyring) {
         (Some(repository), Some(encryption)) => {
             Some(linex_manager::http::plane_webhook::PlaneWebhookState {
                 rate_limiter: repository.clone(),
+                ingestion: objects.map(|objects| {
+                    Arc::new(linex_application::plane_ingestion::PlaneIngestionService {
+                        routing: repository.clone(),
+                        repository: repository.clone(),
+                        encryption: encryption.clone(),
+                        verifier: Arc::new(linex_provider_plane::PlaneSetupWebhookVerifier),
+                        objects: objects.clone(),
+                        random: Arc::new(linex_manager::auth::OsSecureRandom),
+                    })
+                }),
                 service: Arc::new(
                     linex_application::project_setup::webhook::ProjectWebhookService {
                         repository: repository.clone(),
@@ -233,6 +332,7 @@ fn project_setup_state(
         platform_webhooks: persistence.clone(),
         encryption: encryption.clone(),
         public_url: config.runtime.public_url.to_string(),
+        ingestion_available: config.s3.is_some(),
         service: Arc::new(
             linex_application::project_setup::service::ProjectSetupService {
                 repository: persistence.clone(),

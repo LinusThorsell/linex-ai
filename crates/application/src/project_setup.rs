@@ -200,7 +200,7 @@ pub fn observation_is_current(
 }
 
 /// Qualifies only independently observed setup facts. Later validators retain
-/// their existing blockers; receiving a signed probe cannot enable ingestion.
+/// their existing blockers. Ingestion availability comes from Manager composition.
 pub fn apply_setup_readiness(
     blockers: &mut Vec<crate::projects::ProjectReadinessBlocker>,
     overview: &service::SetupOverview,
@@ -238,8 +238,9 @@ pub fn apply_setup_readiness(
     if overview.webhook.last_authenticated_at.is_none() {
         blockers.push(B::PlaneWebhookUnverified);
     }
-    // M4.2 must replace this fixed gate with its durable ingestion implementation.
-    blockers.push(B::PlaneIngestionPending);
+    if !overview.ingestion_available {
+        blockers.push(B::PlaneIngestionPending);
+    }
 }
 
 #[cfg(test)]

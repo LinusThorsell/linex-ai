@@ -94,6 +94,7 @@ export async function replaceProjectSettings(
   const field = response.result.response?.headers.get('X-Linex-Validation-Field');
   const allowedFields = new Set([
     'trigger_label',
+    'plane_automation_identity',
     'target_branch',
     'in_progress_state',
     'done_state',

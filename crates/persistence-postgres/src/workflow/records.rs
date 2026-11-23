@@ -6,6 +6,42 @@ use super::{
 };
 use linex_application::workflow::{command_fingerprint_material, validate_command_record};
 use sha2::{Digest, Sha256};
+pub(crate) async fn append_delivery_reference(
+    tx: &mut super::Tx<'_>,
+    organization: linex_domain::OrganizationId,
+    project: linex_domain::ProjectId,
+    r: &DeliveryRecord,
+) -> Result<DomainEventId, WorkflowFailure> {
+    let plane = r.provider == DeliveryProvider::Plane;
+    // The insert-only ledger is never read by runtime. The project reference's
+    // composite FK independently rejects conflicting metadata under a shared key.
+    // No conflict target: PostgreSQL otherwise requires SELECT on its columns.
+    // Both unique constraints contain the same connection/delivery key.
+    sqlx::query("INSERT INTO linex.provider_delivery_identities(organization_id,provider,plane_connection_id,github_connection_id,provider_delivery_id,event_kind,provider_api_version,source_version,body_sha256,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp()) ON CONFLICT DO NOTHING")
+        .bind(organization.as_uuid()).bind(if plane{"plane"}else{"github"}).bind(if plane{Some(r.connection_id.as_uuid())}else{None}).bind(if plane{None}else{Some(r.connection_id.as_uuid())}).bind(&r.external_id).bind(&r.event_kind).bind(r.api_version.as_deref().unwrap_or("")).bind(r.source_version.as_deref().unwrap_or("")).bind(r.body_sha256.as_slice()).execute(&mut **tx).await.map_err(db)?;
+    sqlx::query("INSERT INTO linex.task_deliveries(id,organization_id,project_id,provider,plane_connection_id,github_connection_id,provider_delivery_id,event_kind,provider_api_version,source_version,body_sha256,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()) ON CONFLICT(organization_id,project_id,connection_id,provider_delivery_id) DO NOTHING")
+        .bind(r.id.as_uuid()).bind(organization.as_uuid()).bind(project.as_uuid()).bind(if plane{"plane"}else{"github"}).bind(if plane{Some(r.connection_id.as_uuid())}else{None}).bind(if plane{None}else{Some(r.connection_id.as_uuid())}).bind(&r.external_id).bind(&r.event_kind).bind(&r.api_version).bind(&r.source_version).bind(r.body_sha256.as_slice()).execute(&mut **tx).await.map_err(db)?;
+    let row=sqlx::query("SELECT id,provider,event_kind,provider_api_version,source_version,body_sha256 FROM linex.task_deliveries WHERE organization_id=$1 AND project_id=$2 AND connection_id=$3 AND provider_delivery_id=$4")
+        .bind(organization.as_uuid()).bind(project.as_uuid()).bind(r.connection_id.as_uuid()).bind(&r.external_id).fetch_optional(&mut **tx).await.map_err(db)?.ok_or(WorkflowFailure::Conflict)?;
+    if row.try_get::<String, _>("provider").map_err(internal)?
+        != (if plane { "plane" } else { "github" })
+        || row.try_get::<String, _>("event_kind").map_err(internal)? != r.event_kind
+        || row
+            .try_get::<Option<String>, _>("provider_api_version")
+            .map_err(internal)?
+            != r.api_version
+        || row
+            .try_get::<Option<String>, _>("source_version")
+            .map_err(internal)?
+            != r.source_version
+        || row.try_get::<Vec<u8>, _>("body_sha256").map_err(internal)? != r.body_sha256
+    {
+        return Err(WorkflowFailure::Conflict);
+    }
+    let id = DomainEventId::from_uuid(row.try_get("id").map_err(internal)?).map_err(internal)?;
+    Ok(id)
+}
+
 impl PostgresPersistence {
     pub(super) async fn workflow_create_task(
         &self,
@@ -81,33 +117,7 @@ impl PostgresPersistence {
         if !selected {
             return Err(WorkflowFailure::Conflict);
         }
-        // The insert-only ledger is never read by runtime. The project reference's
-        // composite FK independently rejects conflicting metadata under a shared key.
-        // No conflict target: PostgreSQL otherwise requires SELECT on its columns.
-        // Both unique constraints contain the same connection/delivery key.
-        sqlx::query("INSERT INTO linex.provider_delivery_identities(organization_id,provider,plane_connection_id,github_connection_id,provider_delivery_id,event_kind,provider_api_version,source_version,body_sha256,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp()) ON CONFLICT DO NOTHING")
-            .bind(s.org.as_uuid()).bind(if plane{"plane"}else{"github"}).bind(if plane{Some(r.connection_id.as_uuid())}else{None}).bind(if plane{None}else{Some(r.connection_id.as_uuid())}).bind(&r.external_id).bind(&r.event_kind).bind(r.api_version.as_deref().unwrap_or("")).bind(r.source_version.as_deref().unwrap_or("")).bind(r.body_sha256.as_slice()).execute(&mut *tx).await.map_err(db)?;
-        sqlx::query("INSERT INTO linex.task_deliveries(id,organization_id,project_id,provider,plane_connection_id,github_connection_id,provider_delivery_id,event_kind,provider_api_version,source_version,body_sha256,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()) ON CONFLICT(organization_id,project_id,connection_id,provider_delivery_id) DO NOTHING")
-            .bind(r.id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(if plane{"plane"}else{"github"}).bind(if plane{Some(r.connection_id.as_uuid())}else{None}).bind(if plane{None}else{Some(r.connection_id.as_uuid())}).bind(&r.external_id).bind(&r.event_kind).bind(&r.api_version).bind(&r.source_version).bind(r.body_sha256.as_slice()).execute(&mut *tx).await.map_err(db)?;
-        let row=sqlx::query("SELECT id,provider,event_kind,provider_api_version,source_version,body_sha256 FROM linex.task_deliveries WHERE organization_id=$1 AND project_id=$2 AND connection_id=$3 AND provider_delivery_id=$4")
-            .bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(r.connection_id.as_uuid()).bind(&r.external_id).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(WorkflowFailure::Conflict)?;
-        if row.try_get::<String, _>("provider").map_err(internal)?
-            != (if plane { "plane" } else { "github" })
-            || row.try_get::<String, _>("event_kind").map_err(internal)? != r.event_kind
-            || row
-                .try_get::<Option<String>, _>("provider_api_version")
-                .map_err(internal)?
-                != r.api_version
-            || row
-                .try_get::<Option<String>, _>("source_version")
-                .map_err(internal)?
-                != r.source_version
-            || row.try_get::<Vec<u8>, _>("body_sha256").map_err(internal)? != r.body_sha256
-        {
-            return Err(WorkflowFailure::Conflict);
-        }
-        let id =
-            DomainEventId::from_uuid(row.try_get("id").map_err(internal)?).map_err(internal)?;
+        let id = append_delivery_reference(&mut tx, s.org, s.project, &r).await?;
         tx.commit().await.map_err(db)?;
         Ok(id)
     }

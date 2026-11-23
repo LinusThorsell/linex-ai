@@ -58,24 +58,31 @@ Only version/time/delivery metadata can be returned afterward. The input clears
 before CSRF acquisition or network dispatch and is never stored in browser
 storage. After a conflict, deliberately refresh and re-enter the secret.
 
-Create/update a synthetic work item in the selected Plane project and refresh
-setup status. Exact raw-byte HMAC authentication precedes parsing. Both supported
-formats require a matching project identity; a minimal delete/comment payload
-without that identity cannot qualify project setup. A successful observation
-means **authenticated delivery observed**, never ingested or processed.
+Create or update a synthetic work item in the selected Plane project and
+refresh setup status. A matching, signed delivery updates the current
+secret generation's **authenticated delivery observed** timestamp. An
+unconfirmed delete or comment can be retained for later processing, but
+does not qualify project setup.
 
-**Every work delivery receives HTTP 503 until M4.2 supplies durable ingestion,
-including authenticated deliveries. Disable the Plane webhook after testing.**
-Plane can retry and eventually disable a webhook receiving non-success responses.
-Setup stores only safe delivery IDs, format, body digest, timestamps and version
-bindings. It neither stores raw payloads nor acknowledges discarded work. M4.2
-owns normalization, durable event deduplication, raw retention and successful
-acknowledgement. Callback knowledge alone grants no authority.
+With private object storage and durable ingestion configured, HTTP 200 means
+the delivery survived both storage commits. Task eligibility is evaluated
+asynchronously against the current Plane work item and project readiness.
+Without durable ingestion, the callback records only the setup observation
+and returns HTTP 503. In that deployment, disable the webhook after testing
+to avoid Plane retrying and eventually disabling it.
+
+Set **Plane automation account ID** on the project's settings revision only
+when that exact Plane user UUID represents your automation account. A work
+item assigned to anyone else is ineligible. The trigger label itself is a
+scheduling request and does not depend on a linked Linex user account.
+
+See [Plane delivery ingestion](plane-delivery-ingestion.md) for the storage
+and processing guarantees.
 
 ## Durable observations and limits
 
-Migration **14**, `00000000000014_project_setup_readiness.sql`, is the only new
-SQL migration. Migrations **1–13 remain unchanged**. Schema-14 Managers require
+M3.6 introduced migration **14**, `00000000000014_project_setup_readiness.sql`.
+Migrations **1–13 remain unchanged**. Schema-14 Managers require
 the explicit migration workflow before startup; rollback uses a compatible
 binary, a forward correction or a verified restore. The completed migration baseline through 14 is frozen; further SQL corrections
 require migration 15 or later. There are no new routines,
@@ -106,9 +113,10 @@ callback shares the existing durable 600-per-10-minute per-IP webhook budget
 with GitHub (the persisted legacy bucket name remains `github_webhook`). Admission
 precedes body reads and signature work.
 
-The Rust readiness composer clears only current, independently verified provider
-prerequisites. Codex health, authoritative machine selection, secret verification
-and Plane ingestion remain blockers. This milestone cannot enable a project.
+The readiness composer clears current, independently verified provider
+prerequisites and reports ingestion availability from Manager configuration.
+Codex health, authoritative machine selection, and secret verification remain
+blocked until their validators are implemented.
 
 ## API and verification
 
@@ -124,7 +132,8 @@ Ordinary routes share the project Configure capability:
 The same handlers have separate `/api/v1/admin/organizations/...` ports requiring
 `X-Linex-Admin-Reason`. Browser mutations require CSRF. The independent public
 `POST /webhooks/plane/{locator}` requires bounded raw bytes and unambiguous Plane
-delivery/event/signature headers and always uses a non-success envelope.
+delivery, event, and signature headers. Durable acceptance returns an empty
+HTTP 200 response.
 Malformed extractors and unavailable/unauthorized resources use stable safe API
 errors. Callback URLs and secret/provider material never enter logs or audits.
 

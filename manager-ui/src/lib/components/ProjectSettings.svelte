@@ -325,7 +325,9 @@
   const errors = $derived.by(() => {
     const result: Record<string, string> = {};
     if (!draft || !saved) return result;
-    if (serverField)
+    if (serverField === 'plane_automation_identity') {
+      result[serverField] = 'Enter a valid Plane user UUID.';
+    } else if (serverField)
       result[serverField] = scripts.some((script) => script.key === serverField)
         ? 'Check this script and its timeout. Bash syntax validation does not run submitted code.'
         : 'The Manager rejected this field. Check its value and limits.';
@@ -656,6 +658,33 @@
                 disabled={busy}
                 onchange={(value) => setPrimitive(field.key, value)}
               />{/each}
+            <Field.Field data-invalid={!!errors.plane_automation_identity} data-disabled={busy}>
+              <Field.Label for="settings-plane-automation"
+                >Plane automation account ID (optional)</Field.Label
+              >
+              <Input
+                id="settings-plane-automation"
+                value={draft.plane_automation_identity ?? ''}
+                oninput={(event) => {
+                  if (draft) draft.plane_automation_identity = optionalText(event);
+                }}
+                disabled={busy}
+                maxlength={255}
+                aria-invalid={!!errors.plane_automation_identity}
+                aria-describedby={errors.plane_automation_identity
+                  ? 'settings-plane-automation-hint settings-plane-automation-error'
+                  : 'settings-plane-automation-hint'}
+              />
+              <Field.Description id="settings-plane-automation-hint">
+                Enter the Plane user UUID for a dedicated automation account. Work items assigned
+                exclusively to this account can qualify alongside unassigned work items.
+              </Field.Description>
+              {#if errors.plane_automation_identity}
+                <Field.Error id="settings-plane-automation-error">
+                  {errors.plane_automation_identity}
+                </Field.Error>
+              {/if}
+            </Field.Field>
             <Field.Field data-invalid={!!errors.in_progress_state}
               ><Field.Label for="settings-in-progress">Plane In Progress state ID</Field.Label
               ><Input

@@ -609,8 +609,8 @@ async function main() {
     "SELECT count(*)::text||':'||max(version)::text||':'||bool_and(success)::text FROM linex._sqlx_migrations;",
   );
   assert(
-    migrationState.trim() === '16:16:true',
-    'Compose did not apply the complete schema-16 history',
+    migrationState.trim() === '17:17:true',
+    'Compose did not apply the complete schema-17 history',
   );
   await waitFor(`http://127.0.0.1:${uiPort}/@vite/client`);
   await waitFor(`http://127.0.0.1:${githubOAuthPort}/health`);
@@ -719,6 +719,20 @@ async function main() {
   compose(['--profile', 'proxy', 'up', '--detach', 'traefik']);
   await waitFor(`http://127.0.0.1:${proxyPort}/health/live`);
   await waitFor(`http://127.0.0.1:${proxyPort}/api/v1/not-implemented`, 404);
+  const callbackLocator = randomBytes(32).toString('base64url');
+  canaries.push(callbackLocator);
+  const callback = await fetch(`http://127.0.0.1:${proxyPort}/webhooks/plane/${callbackLocator}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+    signal: AbortSignal.timeout(3_000),
+  });
+  const callbackBody = await callback.text();
+  assertNoCanary(callbackBody, 'Plane callback response');
+  assert(
+    callback.status === 400 && JSON.parse(callbackBody).error?.code === 'invalid_request',
+    'Traefik did not route Plane callback to Manager admission',
+  );
   await waitFor(`http://127.0.0.1:${proxyPort}/webhooks/not-implemented`, 404);
   await waitFor(`http://127.0.0.1:${proxyPort}/worker/not-implemented`, 404);
   await waitFor(`http://127.0.0.1:${proxyPort}/@vite/client`);
@@ -740,6 +754,8 @@ async function main() {
     'Traefik mounts the Docker socket',
   );
   await waitFor(`http://127.0.0.1:${proxyPort}/api/rawdata`, 404);
+  const proxyLogs = compose(['--profile', 'proxy', 'logs', '--no-color', 'traefik', 'manager']);
+  assert(proxyLogs.includes('/webhooks/not-implemented'), 'Traefik access-log control was absent');
 
   const marker = '01991e31-6b31-7000-8000-000000000161';
   const markerUser = '01991e31-6b31-7000-8000-000000000162';
@@ -786,7 +802,7 @@ async function main() {
   assertNoCanary(logs, 'Compose logs');
   assertNoCanariesOutsideSecrets(workspace);
   console.log(
-    `Compose smoke passed for ${project}: migration v16, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
+    `Compose smoke passed for ${project}: migration v17, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
   );
 }
 

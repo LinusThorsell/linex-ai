@@ -91,16 +91,18 @@ fn decode_catalog(
         .collect::<Result<Vec<_>, _>>()?;
     Ok((labels, states))
 }
-pub(super) async fn overview(
+pub(crate) async fn overview(
     tx: &mut Tx<'_>,
     org: OrganizationId,
     project: ProjectId,
     revision: Revision,
+    ingestion_available: bool,
 ) -> Result<SetupOverview, TenancyFailure> {
     let webhook = metadata(tx, org, project, revision).await?;
     let latest=sqlx::query("SELECT *,clock_timestamp() AS observed_now FROM linex.project_setup_operations WHERE organization_id=$1 AND project_id=$2 ORDER BY number DESC LIMIT 1")
         .bind(org.as_uuid()).bind(project.as_uuid()).fetch_optional(&mut **tx).await.map_err(db)?;
     let mut result = SetupOverview {
+        ingestion_available,
         webhook,
         latest_operation: latest.as_ref().map(operation).transpose()?,
         observed_at: None,
@@ -194,7 +196,14 @@ impl PostgresPersistence {
             .map_err(failure)?;
         let project_summary =
             summary(&load(&mut tx, org, project).await.map_err(failure)?).map_err(failure)?;
-        let result = overview(&mut tx, org, project, project_summary.revision).await?;
+        let result = overview(
+            &mut tx,
+            org,
+            project,
+            project_summary.revision,
+            self.plane_ingestion_available,
+        )
+        .await?;
         tx.commit().await.map_err(db)?;
         Ok(result)
     }

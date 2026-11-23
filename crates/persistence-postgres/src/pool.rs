@@ -112,6 +112,7 @@ pub struct PostgresPersistence {
     pub(crate) pool: PgPool,
     pub(crate) session_policy: SessionPolicy,
     pub(crate) settings_defaults: linex_domain::SettingsDefaults,
+    pub(crate) plane_ingestion_available: bool,
     pub(crate) script_syntax:
         Option<std::sync::Arc<dyn linex_application::project_settings::ScriptSyntaxValidator>>,
 }
@@ -154,6 +155,7 @@ impl PostgresPersistence {
             pool,
             session_policy: SessionPolicy::default(),
             settings_defaults: linex_domain::SettingsDefaults::v1(1, 7_200),
+            plane_ingestion_available: false,
             script_syntax: None,
         })
     }
@@ -168,6 +170,13 @@ impl PostgresPersistence {
     ) -> Self {
         self.settings_defaults = defaults;
         self.script_syntax = Some(syntax);
+        self
+    }
+
+    /// Configure the Manager capability already assembled for this process.
+    #[must_use]
+    pub const fn with_plane_ingestion(mut self, available: bool) -> Self {
+        self.plane_ingestion_available = available;
         self
     }
 

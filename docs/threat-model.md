@@ -75,6 +75,15 @@ The SvelteKit server is trusted to render and proxy only what the Manager author
 - Treat events as duplicate, delayed, missing, and out of order. Transactional dedupe plus reconciliation establishes truth.
 - A comment string is not authorization; resolve provider actors to current Linex/GitHub authority.
 
+Plane admission rechecks the active organization, project mapping, connection
+revision and signing-secret generation after signature verification and again
+at raw-storage acknowledgement. The shared delivery ledger rejects conflicting
+replays. Private, opaque object keys and seven-day deadlines keep raw bodies
+out of tenant projections and audit. A project-scoped database lease and an
+independent Plane read prevent delayed data from bypassing current eligibility
+and lifetime task uniqueness. A lost lease confers no authority to publish
+results or check out a provider credential.
+
 M3.3 App ownership uses separate consent, numeric actor/install verification and
 actor-administered selected repositories. An installation ID from a setup URL
 never grants authority. The host-only browser proof binds its organization,

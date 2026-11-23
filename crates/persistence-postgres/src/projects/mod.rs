@@ -2,7 +2,7 @@
 pub(crate) mod choices;
 mod selections;
 pub(crate) mod settings;
-mod setup;
+pub(crate) mod setup;
 use crate::{
     PostgresPersistence,
     authorization::increment_generation,
@@ -274,6 +274,7 @@ async fn selection_availability(
 async fn configuration(
     tx: &mut Tx<'_>,
     project: ProjectSummary,
+    ingestion_available: bool,
 ) -> Result<ProjectConfiguration, ProjectFailure> {
     let mappings = mapping(tx, project.organization_id, project.id).await?;
     let (plane, git) = if let Some(m) = &mappings {
@@ -294,7 +295,7 @@ async fn configuration(
     }) {
         blockers.retain(|blocker| *blocker != linex_application::projects::ProjectReadinessBlocker::SettingsValidationPending);
     }
-    setup::enrich_readiness(tx, &project, &mut blockers).await?;
+    setup::enrich_readiness(tx, &project, &mut blockers, ingestion_available).await?;
     Ok(ProjectConfiguration {
         project,
         blockers,
@@ -462,7 +463,7 @@ impl PostgresPersistence {
         if !project.lifecycle.permits_ordinary_read() {
             return Err(TenancyFailure::NotFound.into());
         }
-        let value = configuration(&mut tx, project).await?;
+        let value = configuration(&mut tx, project, self.plane_ingestion_available).await?;
         if a.admin() {
             audit(&mut tx, &a, id, "project.read_as_admin", None, None).await?;
         }
@@ -519,7 +520,7 @@ impl PostgresPersistence {
         }
         let project = summary(&load(&mut tx, a.org()?, id).await?)?;
         audit(&mut tx,&a,id,"project.edit",Some(json!({"name":old.name.as_str(),"revision":old.revision.get(),"mappings":mapping_audit(previous.as_ref())})),Some(json!({"name":project.name.as_str(),"revision":project.revision.get(),"mappings":mapping_audit(command.mappings.as_ref())}))).await?;
-        let value = configuration(&mut tx, project).await?;
+        let value = configuration(&mut tx, project, self.plane_ingestion_available).await?;
         tx.commit().await.map_err(db)?;
         Ok(value)
     }
@@ -555,7 +556,9 @@ impl PostgresPersistence {
         )?;
         let row = load(&mut tx, a.org()?, id).await?;
         let old = summary(&row)?;
-        let blockers = configuration(&mut tx, old.clone()).await?.blockers;
+        let blockers = configuration(&mut tx, old.clone(), self.plane_ingestion_available)
+            .await?
+            .blockers;
         let now = sqlx::query("SELECT clock_timestamp() AS observed_at")
             .fetch_one(&mut *tx)
             .await

@@ -1388,6 +1388,38 @@ UI input; generation and browser gates remain inapplicable. Live-provider tests
 remain optional and were not run. M4.2–M4.7 and later authority boundaries remain
 as recorded above.
 
+### M4.2 implementation record — complete 2026-11-23
+
+[ADR-0024](adr/0024-plane-delivery-ingestion.md) and the
+[development and operator contract](development/plane-delivery-ingestion.md)
+describe the new path. Migration 17 adds project-scoped intake and a bounded
+leased queue over ADR-0023's immutable delivery identity. The Manager
+acknowledges after the restricted object write and final acceptance commit,
+then independently reads current Plane state before the task transaction.
+The task transaction pins settings and appends its initial event and audit.
+Setup observations and later credential, machine and secret gates remain in
+force. M4.3–M4.7 retain lifecycle, the general orchestration framework, task
+APIs and the walking skeleton.
+
+Migration 17 applies forward from schema 16 and joins the migration freeze.
+An unforced runtime-role plan used the `plane_ingestion_queue_due` index on a
+disposable 10,000-row queue. The Manager uses JIT-off runtime sessions to keep
+cold policy execution within the request budget. The integration harness runs
+all ten database contracts sequentially with a separate deadline for each.
+
+The focused verifier, eligibility, S3 protocol and signed HTTP tests passed.
+The two changed Svelte components passed the autofixer, and 38 focused browser
+cases covered setup, settings, accessibility and delayed route responses.
+The root Nix shell run passed `make fmt`, `make lint`, `make test-unit`,
+`make test-integration`, `make compose-smoke`, `make compose-smoke-failure`,
+`make test-e2e`, `make generate`, `make generate-check`, `make check-versions`,
+`make check-license`, `make check-targets` and `make check-secrets`.
+`git diff --check` passed. The PostgreSQL run covered clean
+and every-prefix upgrades, all ten database contracts and both real HTTP
+verticals. The Compose smoke also verified proxy routing and callback locator
+confidentiality in Manager and Traefik logs. Provider checks used synthetic
+fixtures. See the [M4.2 acceptance map](requirements-traceability.md#m42-plane-ingestion-acceptance).
+
 ## Milestone 5 — Credentials and secrets
 
 | Package                                                        | Relevant spec       | Dependencies     | Concrete deliverables                                                                                                                                                    | Required tests                                                                                                  | Completion criteria                                                                                              | Security implications                                                                                         |

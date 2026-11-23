@@ -24,7 +24,7 @@ fn db<T>(_: T) -> TenancyFailure {
 fn invalid<T>(_: T) -> TenancyFailure {
     TenancyFailure::Internal
 }
-fn hash_hex(hash: [u8; 32]) -> String {
+pub(super) fn hash_hex(hash: [u8; 32]) -> String {
     let mut hex = String::with_capacity(64);
     for b in hash {
         write!(&mut hex, "{b:02x}").expect("writing a String is infallible");
@@ -76,7 +76,7 @@ impl ProjectWebhookIngressRepository for PostgresPersistence {
                 tx.commit().await.map_err(db)?;
                 return Ok(None);
             };
-            let row=sqlx::query("SELECT v.id,v.algorithm,v.key_version,v.nonce,v.ciphertext,m.plane_connection_id,m.plane_project_id FROM linex.project_webhooks h JOIN linex.project_webhook_versions v ON v.organization_id=h.organization_id AND v.project_id=h.project_id AND v.id=h.current_version_id JOIN linex.project_provider_mappings m ON m.organization_id=h.organization_id AND m.project_id=h.project_id WHERE h.organization_id=$1 AND h.project_id=$2")
+            let row=sqlx::query("SELECT v.id,v.algorithm,v.key_version,v.nonce,v.ciphertext,m.plane_connection_id,m.plane_project_id,c.revision AS plane_connection_revision FROM linex.project_webhooks h JOIN linex.project_webhook_versions v ON v.organization_id=h.organization_id AND v.project_id=h.project_id AND v.id=h.current_version_id JOIN linex.project_provider_mappings m ON m.organization_id=h.organization_id AND m.project_id=h.project_id JOIN linex.plane_connections c ON c.organization_id=m.organization_id AND c.id=m.plane_connection_id AND c.removed_at IS NULL WHERE h.organization_id=$1 AND h.project_id=$2")
                 .bind(org.as_uuid()).bind(project.as_uuid()).fetch_optional(&mut *tx).await.map_err(db)?;
             let value = row
                 .map(|row| {
@@ -97,6 +97,10 @@ impl ProjectWebhookIngressRepository for PostgresPersistence {
                         },
                         plane_connection_id: ProviderConnectionId::from_uuid(
                             row.try_get("plane_connection_id").map_err(invalid)?,
+                        )
+                        .map_err(invalid)?,
+                        plane_connection_revision: Revision::new(
+                            row.try_get("plane_connection_revision").map_err(invalid)?,
                         )
                         .map_err(invalid)?,
                         plane_project_id: ExternalId::new(

@@ -53,6 +53,7 @@ pub struct ProjectSetupState {
     pub service: Arc<ProjectSetupService>,
     pub encryption: Arc<dyn CredentialEncryption>,
     pub public_url: String,
+    pub ingestion_available: bool,
 }
 fn configured(state: &AuthState, id: CorrelationId) -> Result<&ProjectSetupState, ApiError> {
     state
@@ -89,20 +90,20 @@ fn locator(state: &AuthState, id: CorrelationId) -> Result<CallbackLocator, ApiE
         |_| ApiError::new(ErrorCode::InternalError, id),
     )?))
 }
-fn webhook(value: ProjectWebhookConfiguration, public_url: &str) -> WebhookSetupResponse {
+fn webhook(value: ProjectWebhookConfiguration, state: &ProjectSetupState) -> WebhookSetupResponse {
     WebhookSetupResponse {
         revision: value.project_revision.get(),
         callback_url: value.locator.map(|v| {
             format!(
                 "{}/webhooks/plane/{}",
-                public_url.trim_end_matches('/'),
+                state.public_url.trim_end_matches('/'),
                 URL_SAFE_NO_PAD.encode(v.bytes())
             )
         }),
         secret_number: value.secret_number.map(linex_domain::Revision::get),
         replaced_at: value.replaced_at.map(|v| v.to_string()),
         last_authenticated_at: value.last_authenticated_at.map(|v| v.to_string()),
-        ingestion_available: false,
+        ingestion_available: state.ingestion_available,
     }
 }
 fn spawn(state: &ProjectSetupState, authority: SetupAuthority, id: ConnectionOperationId) {
@@ -146,7 +147,7 @@ pub async fn read(
     let response = ProjectSetupResponse {
         github: overview.github.map(Into::into),
         github_error: overview.github_error.map(|e| e.as_str().into()),
-        webhook: webhook(overview.webhook, &setup.public_url),
+        webhook: webhook(overview.webhook, setup),
         latest_operation: overview.latest_operation.map(Into::into),
         observed_at: overview.observed_at.map(|v| v.to_string()),
         observation_current: overview.observation_current,
@@ -281,9 +282,5 @@ pub async fn replace_webhook(
     }
     .map_err(|e| tenancy_error(e, id))?;
     let rev = value.project_revision.get();
-    Ok(versioned(
-        webhook(value, &setup.public_url),
-        rev,
-        StatusCode::OK,
-    ))
+    Ok(versioned(webhook(value, setup), rev, StatusCode::OK))
 }

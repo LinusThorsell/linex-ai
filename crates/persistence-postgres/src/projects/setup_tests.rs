@@ -12,6 +12,8 @@ use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 #[path = "setup_test_provider.rs"]
 mod external;
+#[path = "../../tests/support/plane_ingestion.rs"]
+mod ingestion_contract;
 #[path = "setup_plan_tests.rs"]
 mod query_contract;
 
@@ -363,7 +365,8 @@ async fn postgres_m3_6_contract() {
         .unwrap();
     assert!(overview.observation_current);
     assert!(overview.github.as_ref().unwrap().ready());
-    assert!(overview.plane.unwrap().validation.ready());
+    let plane = overview.plane.unwrap();
+    assert!(plane.validation.ready());
     assert_eq!(external.lock().unwrap().sends, 5);
     let blockers = ProjectRepository::configuration(first.as_ref(), grant)
         .await
@@ -378,6 +381,24 @@ async fn postgres_m3_6_contract() {
     ] {
         assert!(blockers.contains(&blocker));
     }
+    let trigger = plane
+        .labels
+        .iter()
+        .find(|label| label.name.as_str() == "linex")
+        .unwrap()
+        .resource
+        .id
+        .clone();
+    ingestion_contract::run(
+        first.clone(),
+        second.clone(),
+        &migration,
+        grant,
+        owner,
+        other.organization_id(),
+        trigger,
+    )
+    .await;
     // Original sealed grants and delayed effects cease working after revocation.
     let op = start(&second, operator, 13).await;
     let lease = SetupExecutionRepository::claim(second.as_ref(), authority.clone(), op.id)

@@ -137,3 +137,9 @@ The shared connection identity ledger permits runtime INSERT only; project
 references retain their original read boundary. Migrations 1–16 and their embedded
 bindings are frozen. Generated observations record the new policies; the fixed
 helper authority is unchanged.
+
+Migration 17 adds forced RLS to the two Plane ingestion tables. The
+dispatch context sees queue routing only. Callback admission and scoped Manager
+leases use separate policies for the delivery content and exact current
+credential. Schema-17 readiness checks 65 forced-RLS tables and 160 policies.
+The eleven policy-only helpers and the frozen 1–16 bindings are unchanged.

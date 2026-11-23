@@ -85,6 +85,7 @@ function revision(number = 2, version = 4, values = requested()): SettingsRevisi
     mappings: null,
     effective: {
       trigger_label: 'linex',
+      plane_automation_identity: values.plane_automation_identity,
       in_progress_state: null,
       done_state: null,
       target_branch: 'main',
@@ -154,9 +155,16 @@ async function json(
 }
 async function fixture(
   page: Page,
-  options: { admin?: boolean; denied?: boolean; conflict?: boolean } = {},
+  options: {
+    admin?: boolean;
+    denied?: boolean;
+    conflict?: boolean;
+    automationIdentity?: string;
+  } = {},
 ) {
-  let head = revision();
+  let head = options.automationIdentity
+    ? revision(2, 4, { ...requested(), plane_automation_identity: options.automationIdentity })
+    : revision();
   const old = revision(1, 3, {
     ...requested(),
     agent_instructions: { mode: 'override', value: 'Historical instructions' },
@@ -194,6 +202,10 @@ async function fixture(
       const body = request.postDataJSON();
       mutations.push({ body, headers: request.headers(), path });
       if (options.conflict) return json(route, failure('revision_conflict'), 412);
+      if (body.requested.plane_automation_identity === 'invalid-uuid')
+        return json(route, failure('validation_failed'), 422, {
+          'X-Linex-Validation-Field': 'plane_automation_identity',
+        });
       head = revision(head.number + 1, head.revision + 1, body.requested);
       return json(route, head);
     }
@@ -284,6 +296,41 @@ test('settings save preserves explicit overrides, uses numeric preconditions and
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('the Plane automation account survives unrelated saves and supports replacement and removal', async ({
+  page,
+}) => {
+  const existing = '60000000-0000-4000-8000-000000000001';
+  const replacement = '60000000-0000-4000-8000-000000000002';
+  const state = await fixture(page, { automationIdentity: existing });
+  await open(page);
+  const account = page.getByRole('textbox', { name: 'Plane automation account ID (optional)' });
+  const save = page.getByRole('button', { name: 'Save settings revision' });
+  await expect(account).toHaveValue(existing);
+  await page
+    .getByRole('textbox', { name: 'Agent instructions', exact: true })
+    .fill('Updated notes');
+  await save.click();
+  await expect(page.getByText('Settings revision 3 saved.', { exact: false })).toBeVisible();
+  expect(state.mutations[0].body.requested.plane_automation_identity).toBe(existing);
+
+  await account.fill('invalid-uuid');
+  await save.click();
+  await expect(page.getByText('Enter a valid Plane user UUID.', { exact: true })).toBeVisible();
+  await expect(account).toHaveAttribute('aria-invalid', 'true');
+  await expect(account).toHaveValue('invalid-uuid');
+
+  await account.fill(replacement);
+  await save.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Settings revision 4 saved.', { exact: false })).toBeVisible();
+  expect(state.mutations[2].body.requested.plane_automation_identity).toBe(replacement);
+  await account.clear();
+  await save.click();
+  await expect(page.getByText('Settings revision 5 saved.', { exact: false })).toBeVisible();
+  expect(state.mutations[3].body.requested.plane_automation_identity).toBeNull();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
 test('settings conflicts keep unsaved work until explicit reload confirmation', async ({
@@ -469,6 +516,8 @@ for (const operation of ['read', 'history', 'save', 'csrf'] as const) {
   test(`delayed settings ${operation} cannot affect another organization`, async ({ page }) => {
     const state = await fixture(page);
     const pending = await gate();
+    const lateAccount = '60000000-0000-4000-8000-000000000011';
+    const lateSettings = { ...requested(), plane_automation_identity: lateAccount };
     if (operation === 'read' || operation === 'history') {
       await page.route(operation === 'read' ? api() : `${api()}/history*`, async (route) => {
         if (route.request().method() === 'OPTIONS') return json(route, null, 204);
@@ -477,8 +526,8 @@ for (const operation of ['read', 'history', 'save', 'csrf'] as const) {
         await json(
           route,
           operation === 'read'
-            ? { revision: 4, head: revision(), defaults, initial: requested() }
-            : { items: [revision()], next_cursor: null },
+            ? { revision: 4, head: revision(2, 4, lateSettings), defaults, initial: requested() }
+            : { items: [revision(2, 4, lateSettings)], next_cursor: null },
         ).catch(() => undefined);
         pending.finished();
       });
@@ -494,11 +543,14 @@ for (const operation of ['read', 'history', 'save', 'csrf'] as const) {
           await pending.wait;
           await json(
             route,
-            operation === 'save' ? revision(3, 5) : { csrf_token: 'c'.repeat(43) },
+            operation === 'save' ? revision(3, 5, lateSettings) : { csrf_token: 'c'.repeat(43) },
           ).catch(() => undefined);
           pending.finished();
         },
       );
+      await page
+        .getByRole('textbox', { name: 'Plane automation account ID (optional)' })
+        .fill(lateAccount);
       await page.getByRole('button', { name: 'Save settings revision' }).click();
       await pending.began;
     }
@@ -510,6 +562,9 @@ for (const operation of ['read', 'history', 'save', 'csrf'] as const) {
     await expect(page.getByText('Saved instructions', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Settings revision 3 saved.', { exact: false })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Save settings revision' })).toHaveCount(0);
+    await expect(
+      page.getByRole('textbox', { name: 'Plane automation account ID (optional)' }),
+    ).toHaveCount(0);
     if (operation === 'csrf') expect(state.mutations).toHaveLength(0);
   });
 }

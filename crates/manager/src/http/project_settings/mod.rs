@@ -278,7 +278,17 @@ mod tests {
             .unwrap(),
             effective
         );
-        let encoded = serde_json::to_value(&requested).unwrap();
+        let mut encoded = serde_json::to_value(&requested).unwrap();
+        encoded
+            .as_object_mut()
+            .unwrap()
+            .remove("plane_automation_identity");
+        let legacy_dto: ProjectSettingsDto = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(convert::<ProjectSettings>(&legacy_dto).unwrap(), requested);
+        assert_eq!(
+            serde_json::from_value::<ProjectSettings>(encoded.clone()).unwrap(),
+            requested
+        );
         for key in encoded.as_object().unwrap().keys() {
             let mut missing = encoded.clone();
             missing.as_object_mut().unwrap().remove(key);

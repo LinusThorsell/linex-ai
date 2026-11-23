@@ -27,7 +27,7 @@ const INDEX_DIGEST: &str = "cad51a0bcd8382cfd9571cffcc856d364620e5b75d5d0ec8f793
 fn failure() -> PersistenceError {
     PersistenceError::new(PersistenceErrorKind::InsecureStructure)
 }
-fn check(value: &impl serde::Serialize, expected: &str) -> Result<(), PersistenceError> {
+pub(crate) fn check(value: &impl serde::Serialize, expected: &str) -> Result<(), PersistenceError> {
     let bytes = serde_json::to_vec(value).map_err(|_| failure())?;
     let digest = Sha384::digest(bytes);
     let mut hex = String::new();

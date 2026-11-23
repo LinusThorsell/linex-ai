@@ -18,10 +18,12 @@ linex-domain = { path = "../domain", version = "=0.1.0" }
 linex-persistence-postgres = { path = "../persistence-postgres", version = "=0.1.0" }
 linex-provider-github = { path = "../provider-github", version = "=0.1.0" }
 linex-provider-plane = { path = "../provider-plane", version = "=0.1.0" }
+reqwest.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
+time.workspace = true
 tokio = { workspace = true, features = ["io-util", "process"] }
 tower-http.workspace = true
 tracing.workspace = true

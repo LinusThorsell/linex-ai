@@ -113,12 +113,14 @@ pub struct SecretReference {
     pub stages: Vec<EnvironmentStage>,
 }
 
-/// All fields are required when deserializing a replacement document. Initial
-/// application construction uses Default; PATCH omission cannot erase overrides.
+/// Replacement settings. An absent automation identity also covers revisions
+/// created before automation assignment was supported.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectSettings {
     pub trigger_label: Setting<String>,
+    #[serde(default)]
+    pub plane_automation_identity: Option<String>,
     #[serde(deserialize_with = "required_option")]
     pub in_progress_state: Option<String>,
     #[serde(deserialize_with = "required_option")]
@@ -194,6 +196,8 @@ impl SettingsDefaults {
 #[serde(deny_unknown_fields)]
 pub struct EffectiveProjectSettings {
     pub trigger_label: String,
+    #[serde(default)]
+    pub plane_automation_identity: Option<String>,
     #[serde(deserialize_with = "required_option")]
     pub in_progress_state: Option<String>,
     #[serde(deserialize_with = "required_option")]
@@ -280,6 +284,11 @@ impl ProjectSettings {
         }
         if let Setting::Override(value) = &mut self.trigger_label {
             identifier(value, "trigger_label", 255)?;
+        }
+        if let Some(value) = &mut self.plane_automation_identity {
+            let id = uuid::Uuid::parse_str(value.trim())
+                .map_err(|_| invalid("plane_automation_identity"))?;
+            *value = id.hyphenated().to_string();
         }
         optional_identifier(&mut self.in_progress_state, "in_progress_state", 255)?;
         optional_identifier(&mut self.done_state, "done_state", 255)?;
@@ -378,6 +387,7 @@ impl ProjectSettings {
         }
         let effective = EffectiveProjectSettings {
             trigger_label: self.trigger_label.resolve(&defaults.trigger_label),
+            plane_automation_identity: self.plane_automation_identity.clone(),
             in_progress_state: self.in_progress_state.clone(),
             done_state: self.done_state.clone(),
             target_branch: self.target_branch.resolve(&defaults.target_branch),

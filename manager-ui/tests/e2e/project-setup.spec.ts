@@ -57,10 +57,12 @@ async function fixture(
     manual?: boolean;
     conflict?: boolean;
     running?: boolean;
+    ingestionAvailable?: boolean;
   } = {},
 ) {
   let revision = 4;
   let secretNumber: number | null = null;
+  const ingestionAvailable = options.ingestionAvailable ?? false;
   const mutations: {
     path: string;
     method: string;
@@ -84,7 +86,7 @@ async function fixture(
       secret_number: secretNumber,
       replaced_at: secretNumber ? timestamp : null,
       last_authenticated_at: null,
-      ingestion_available: false,
+      ingestion_available: ingestionAvailable,
     },
     latest_operation: options.running ? operation('running') : null,
     observed_at: timestamp,
@@ -174,7 +176,7 @@ async function fixture(
           'codex_credential_pending',
           'machine_selection_pending',
           'secret_validation_pending',
-          'plane_ingestion_pending',
+          ...(ingestionAvailable ? [] : ['plane_ingestion_pending']),
         ],
       });
     return json(route, fail('not_found'), 404);
@@ -214,9 +216,9 @@ test('Owner setup provides exact manual labels, stable state IDs, write-only sec
   const state = await fixture(page, { manual: true });
   await open(page);
   await expect(page.getByText('Manual label creation required', { exact: true })).toBeVisible();
-  await expect(
-    page.getByText('Authenticated delivery is not ingestion', { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText('Delivery verification only', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Work deliveries receive HTTP 503/)).toBeVisible();
+  await expect(page.getByText(/Disable the Plane webhook after testing/)).toBeVisible();
   await page.getByText('Discovered states and stable IDs', { exact: true }).click();
   await expect(
     page.getByText('20000000-0000-4000-8000-000000000001', { exact: true }),
@@ -241,6 +243,25 @@ test('Owner setup provides exact manual labels, stable state IDs, write-only sec
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+test('durable Plane ingestion replaces the 503 and disable guidance while scheduling stays blocked', async ({
+  page,
+}) => {
+  await fixture(page, { ingestionAvailable: true });
+  await open(page);
+  await expect(page.getByText('Durable ingestion is available', { exact: true })).toBeVisible();
+  await expect(page.getByText(/HTTP 200 confirms Linex stored the delivery/)).toBeVisible();
+  await expect(page.getByText(/HTTP 503|Disable the Plane webhook/)).toHaveCount(0);
+  await expect(page.getByText('Scheduling remains blocked', { exact: true })).toBeVisible();
+  for (const blocker of [
+    'codex credential pending',
+    'machine selection pending',
+    'secret validation pending',
+  ]) {
+    await expect(page.getByText(blocker, { exact: true })).toBeVisible();
+  }
+  await expect(page.getByText('plane ingestion pending', { exact: true })).toHaveCount(0);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 test('Operators configure assigned projects without fetching shared organization credentials', async ({
   page,
@@ -306,7 +327,7 @@ for (const destination of ['route', 'tenant'] as const) {
     test(`delayed ${delayed} cannot update or dispatch after a ${destination} change`, async ({
       page,
     }) => {
-      const state = await fixture(page, { running: delayed === 'poll' });
+      const state = await fixture(page, { running: delayed === 'poll', ingestionAvailable: true });
       const blocked = gate();
       const target =
         delayed === 'csrf'
@@ -367,6 +388,9 @@ for (const destination of ['route', 'tenant'] as const) {
         ),
       ).toHaveCount(0);
       await expect(page.getByRole('heading', { name: 'Project setup', exact: true })).toHaveCount(
+        0,
+      );
+      await expect(page.getByText('Durable ingestion is available', { exact: true })).toHaveCount(
         0,
       );
       if (delayed === 'csrf') expect(state.mutations).toEqual([]);

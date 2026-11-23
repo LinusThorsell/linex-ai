@@ -244,7 +244,8 @@ fn successful_provider_setup_and_signed_delivery_never_clear_later_package_gates
     for current in [false, true] {
         for secret in [false, true] {
             for authenticated in [false, true] {
-                let report = SetupOverview {
+                let mut report = SetupOverview {
+                    ingestion_available: false,
                     webhook: ProjectWebhookConfiguration {
                         project_revision: Revision::new(1).unwrap(),
                         locator: None,
@@ -284,6 +285,17 @@ fn successful_provider_setup_and_signed_delivery_never_clear_later_package_gates
                 ] {
                     assert!(blockers.contains(&blocker));
                 }
+                let mut available = project_readiness(true, true, true);
+                report.ingestion_available = true;
+                apply_setup_readiness(&mut available, &report);
+                assert_eq!(
+                    available,
+                    blockers
+                        .iter()
+                        .copied()
+                        .filter(|blocker| *blocker != B::PlaneIngestionPending)
+                        .collect::<Vec<_>>(),
+                );
                 assert_eq!(blockers.contains(&B::PlaneSetupPending), !current);
                 assert_eq!(blockers.contains(&B::PlaneWebhookSecretMissing), !secret);
                 assert_eq!(

@@ -21,9 +21,9 @@ function canonicalEntries() {
   }));
 }
 
-const actionable = /frozen.*add a new forward migration numbered 17 or later/is;
+const actionable = /frozen.*add a new forward migration numbered 18 or later/is;
 
-test('repository migrations 1-16 match the frozen raw-byte manifest', () => {
+test('repository migrations 1-17 match the frozen raw-byte manifest', () => {
   assert.doesNotThrow(checkRepositoryMigrations);
 });
 
@@ -92,7 +92,7 @@ test('freeze binds each version to its exact embedded migration source', () => {
 
   const alternate = source.replace(
     '../../../migrations/00000000000003_github_oauth_identity.sql',
-    '../../../migrations/00000000000017_forward_only.sql',
+    '../../../migrations/00000000000018_forward_only.sql',
   );
   assert.throws(() => validateExecutableMigrator(alternate), actionable);
 
@@ -100,11 +100,11 @@ test('freeze binds each version to its exact embedded migration source', () => {
   assert.throws(() => validateExecutableMigrator(inline), actionable);
 });
 
-test('freeze permits a new forward migration numbered 17 or later', () => {
+test('freeze permits a new forward migration numbered 18 or later', () => {
   assert.doesNotThrow(() =>
     validateFrozenMigrations([
       ...canonicalEntries(),
-      { bytes: Buffer.from('SELECT 1;\n'), name: '00000000000017_forward_only.sql' },
+      { bytes: Buffer.from('SELECT 1;\n'), name: '00000000000018_forward_only.sql' },
     ]),
   );
 });
@@ -199,6 +199,26 @@ test('M4.1 review migration 16 retains exact bytes and executable binding', () =
     () =>
       validateExecutableMigrator(
         source.replace('MIGRATION_16.into_sql_str()', '"SELECT 1;".into_sql_str()'),
+      ),
+    actionable,
+  );
+});
+
+test('M4.2 migration 17 retains exact bytes, filename and executable binding', () => {
+  const entries = canonicalEntries();
+  const migration = entries[16];
+  assert.throws(
+    () =>
+      validateFrozenMigrations([...entries, { ...migration, name: '00000000000017_alias.sql' }]),
+    actionable,
+  );
+  entries[16] = { ...migration, bytes: Buffer.concat([migration.bytes, Buffer.from(' ')]) };
+  assert.throws(() => validateFrozenMigrations(entries), actionable);
+  const source = readFileSync(join(root, 'crates/persistence-postgres/src/migrations.rs'), 'utf8');
+  assert.throws(
+    () =>
+      validateExecutableMigrator(
+        source.replace('MIGRATION_17.into_sql_str()', 'MIGRATION_16.into_sql_str()'),
       ),
     actionable,
   );

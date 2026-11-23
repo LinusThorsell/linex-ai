@@ -80,6 +80,7 @@ pub struct WebhookVerificationSnapshot {
     pub secret_version: CredentialVersionId,
     pub encrypted: EncryptedCredential,
     pub plane_connection_id: linex_domain::ProviderConnectionId,
+    pub plane_connection_revision: Revision,
     pub plane_project_id: ExternalId,
     pub locator_hash: [u8; 32],
 }

@@ -30,7 +30,7 @@ use linex_manager::{
     auth::{AuthState, OsSecureRandom, hash_secret},
     config::{EnvironmentSource, ManagerConfig, SecretReader},
     encryption::Keyring,
-    http::{health::UnavailableDatabaseProbe, request_context::ProxyPolicy, router_with_auth},
+    http::{health::UnavailableDatabaseProbe, request_context::ProxyPolicy},
 };
 use linex_persistence_postgres::{
     ConnectionSecurity, PostgresPersistence, RuntimeDatabaseOptions, RuntimePoolConfig,
@@ -281,7 +281,10 @@ struct Fixture {
     other: String,
     admin: String,
     calls: Arc<AtomicUsize>,
+    plane_objects: Arc<plane_ingestion_vertical::WebhookObjects>,
 }
+#[path = "support/plane_ingestion_vertical.rs"]
+mod plane_ingestion_vertical;
 impl Fixture {
     #[allow(
         clippy::too_many_lines,
@@ -360,7 +363,7 @@ impl Fixture {
                 actors,
                 calls: calls.clone(),
             }),
-            encryption,
+            encryption: encryption.clone(),
             policy: linex_provider_github::GitHubAppFactory::default_rate_policy(),
             random: Arc::new(OsSecureRandom),
             callback_url: "http://localhost/api/v1/connections/github/callback".to_owned(),
@@ -385,10 +388,20 @@ impl Fixture {
         )
         .unwrap();
         auth.github_connections = Some(service);
-        let app = router_with_auth(
+        let plane_objects = Arc::new(plane_ingestion_vertical::WebhookObjects::default());
+        let ingress = plane_ingestion_vertical::configure(
+            &mut auth,
+            p.clone(),
+            encryption,
+            plane_objects.clone(),
+        );
+        let app = linex_manager::http::router_with_provider_ingress(
             Arc::new(UnavailableDatabaseProbe),
             ProxyPolicy::default(),
             Some(auth),
+            linex_manager::http::browser_security::BrowserSecurityPolicy::development(),
+            None,
+            Some(ingress),
         );
         let owner = session(&p, identities[1].user_id, 0x61).await;
         let other = session(&p, identities[2].user_id, 0x62).await;
@@ -401,6 +414,7 @@ impl Fixture {
             other,
             admin,
             calls,
+            plane_objects,
         }
     }
     fn path(&self) -> String {
@@ -496,6 +510,7 @@ async fn git_connection_vertical_contract() {
     send(&f.app, "GET", &callback, &cookie, None, &[]).await;
     assert_eq!(f.calls.load(Ordering::SeqCst), 1);
     let cursor = repository_contract(&f, &item).await;
+    plane_ingestion_vertical::run(&f, created.body["connection"]["id"].as_str().unwrap()).await;
     admin_contract(&f, &item).await;
     assert_eq!(
         send(

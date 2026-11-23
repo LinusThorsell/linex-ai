@@ -40,7 +40,11 @@ export const FROZEN_MIGRATIONS = Object.freeze({
     'cf1fdbece6fe38cf6d7fc730178dbf22f35feac95a87180f8a79aad3c922650a732bfe06ef6d70325ea5a6b24297f728',
   '00000000000016_shared_provider_deliveries.sql':
     '7b60d4266159f472edffc5c5c6f035a1f700a55e4e3135bd501822e5496c63cb660653b1fd7d736225a4fca0d2ba3b70',
+  '00000000000017_plane_delivery_ingestion.sql':
+    '9f53b35596b15e3e24dd293b7beca8ee5f8869663dbe3370bbc2b20d415c4323bf49b509a8b7cbb5f8df657acc0b1340',
 });
+
+const lastFrozenVersion = Object.keys(FROZEN_MIGRATIONS).length;
 
 export const FROZEN_EXECUTABLE_BINDINGS = Object.freeze(
   Object.fromEntries(
@@ -60,8 +64,8 @@ export const FROZEN_EXECUTABLE_BINDINGS = Object.freeze(
 
 function fail(detail) {
   throw new Error(
-    `Migration baseline 1-16 is frozen: ${detail}. ` +
-      'Do not edit, rename, remove, or replace a frozen migration; add a new forward migration numbered 17 or later.',
+    `Migration baseline 1-${lastFrozenVersion} is frozen: ${detail}. ` +
+      `Do not edit, rename, remove, or replace a frozen migration; add a new forward migration numbered ${lastFrozenVersion + 1} or later.`,
   );
 }
 
@@ -78,7 +82,12 @@ export function validateFrozenMigrations(entries) {
     byName.set(entry.name, entry.bytes);
 
     const version = migrationVersion(entry.name);
-    if (version !== null && version >= 1 && version <= 14 && !frozenNames.has(entry.name)) {
+    if (
+      version !== null &&
+      version >= 1 &&
+      version <= lastFrozenVersion &&
+      !frozenNames.has(entry.name)
+    ) {
       fail(`unexpected filename ${entry.name} occupies frozen version ${version}`);
     }
   }
@@ -166,6 +175,6 @@ const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === pr
 if (invokedDirectly) {
   checkRepositoryMigrations();
   console.log(
-    `${relative(root, migrationsDirectory)}/ migrations 1-16 and their executable Rust bindings match the frozen manifest.`,
+    `${relative(root, migrationsDirectory)}/ migrations 1-${lastFrozenVersion} and their executable Rust bindings match the frozen manifest.`,
   );
 }

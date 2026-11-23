@@ -316,7 +316,9 @@ impl PostgresPersistence {
         )
         .await?;
         let candidate_blockers = if project.lifecycle == ProjectLifecycle::Enabled {
-            configuration(&mut tx, project.clone()).await?.blockers
+            configuration(&mut tx, project.clone(), self.plane_ingestion_available)
+                .await?
+                .blockers
         } else {
             Vec::new()
         };

@@ -230,7 +230,7 @@
       "defaultFeatures": false,
       "features": ["form", "rustls"],
       "kind": "normal",
-      "crates": ["linex-provider-github", "linex-provider-plane"]
+      "crates": ["linex-manager", "linex-provider-github", "linex-provider-plane"]
     },
     "sha2": {
       "version": "0.11.0",
@@ -291,7 +291,7 @@
       "defaultFeatures": false,
       "features": ["formatting", "parsing", "std"],
       "kind": "normal",
-      "crates": ["linex-domain", "linex-persistence-postgres"]
+      "crates": ["linex-domain", "linex-manager", "linex-persistence-postgres"]
     },
     "tokio": {
       "version": "1.53.1",
