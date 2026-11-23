@@ -126,6 +126,14 @@ impl Fixture {
     reason = "one real authorization fixture shares both pools and scope roots"
 )]
 async fn fixture() -> Fixture {
+    fixture_through(None).await
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one fixture supplies the same scoped state across upgrade paths"
+)]
+async fn fixture_through(through: Option<i64>) -> Fixture {
     let runtime = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
     let migration = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
     reset_schema(&migration).await;
@@ -204,7 +212,7 @@ async fn fixture() -> Fixture {
     let view = authorize_project::<ViewProjectOperationalStatus>(first.as_ref(), actor(1), project)
         .await
         .unwrap();
-    deliveries::upgrade_existing(&first, &runtime, &migration, grant, &mappings).await;
+    deliveries::upgrade_existing(&first, &runtime, &migration, grant, &mappings, through).await;
     Fixture {
         first: Arc::clone(&first),
         second,

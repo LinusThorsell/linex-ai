@@ -181,3 +181,7 @@ Every subsequent SQL correction requires migration 17 or later.
 The M4.3 [task transition contract](task-transitions.md) builds on these storage
 classes. It uses forward migration 18 for transition intents and verified PR
 observations. Migrations 1–17 remain frozen.
+
+M4.4 adds [durable task jobs](task-jobs.md) and forward migration 19. A job lease
+and its fence govern delivery. Execution revisions, assignment epochs, and the
+immutable execution definition retain their separate authority.

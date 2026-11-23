@@ -1,9 +1,9 @@
 //! Authoritative task transitions and their durable effects.
-mod claims;
+pub(super) mod claims;
 mod commands;
 mod git;
 mod lifecycle;
-mod observations;
+pub(super) mod observations;
 
 pub(crate) use lifecycle::{consume_project_barrier, observe_plane, suspend_organization};
 
@@ -26,7 +26,9 @@ use sqlx::{Row, postgres::PgRow};
 use super::{
     Scope, Tx, append_task_transition, db,
     execution::{append_execution_fact, insert_execution, runtime_integrity},
-    internal, now,
+    internal,
+    jobs::enqueue,
+    now,
 };
 use git::load_pull_request;
 
@@ -331,6 +333,7 @@ async fn append_intent(
     intent: TaskIntent,
     at: UtcTimestamp,
 ) -> Result<(), WorkflowFailure> {
+    let job = linex_application::workflow::jobs::TaskJobKind::from_intent(&intent);
     let (kind, attempt, delay) = match intent {
         TaskIntent::PrepareAttempt(kind, delay) => (
             "prepare_attempt",
@@ -356,13 +359,14 @@ async fn append_intent(
         .as_offset_datetime()
         .checked_add(time::Duration::seconds(i64::from(delay)))
         .ok_or(HistoryError::Inconsistent)?;
+    let id = DomainEventId::generate();
     sqlx::query(
         "INSERT INTO linex.task_transition_intents
          (id,organization_id,project_id,task_id,task_revision,kind,available_at,attempt_type,
           settings_number,branch_lineage_id,superseded_lineage_id,execution_id)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
     )
-    .bind(DomainEventId::generate().as_uuid())
+    .bind(id.as_uuid())
     .bind(s.org.as_uuid())
     .bind(s.project.as_uuid())
     .bind(task.id.as_uuid())
@@ -377,6 +381,9 @@ async fn append_intent(
     .execute(&mut **tx)
     .await
     .map_err(db)?;
+    if let Some(kind) = job {
+        enqueue(tx, s.org, id, kind).await?;
+    }
     Ok(())
 }
 

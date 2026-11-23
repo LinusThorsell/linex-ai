@@ -68,7 +68,7 @@ async fn prepared_actor(
     .transpose()
 }
 
-pub(super) async fn begin_claim(
+pub(in crate::workflow) async fn begin_claim(
     repository: &PostgresPersistence,
     context: linex_application::TenantContext,
     route: TaskRoute,

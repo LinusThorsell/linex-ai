@@ -14,6 +14,7 @@ use linex_domain::{
     },
 };
 use thiserror::Error;
+pub mod jobs;
 pub mod transitions;
 
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]

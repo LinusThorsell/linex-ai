@@ -1,11 +1,16 @@
-//! Independently captured schema-18 task transition constraints, indexes and column shapes.
+//! Independently captured schema-19 task transition and job constraints, indexes and column shapes.
 use crate::{PersistenceError, PersistenceErrorKind, workflow_catalog::check};
 use sqlx::postgres::PgConnection;
 
-const TABLES: &[&str] = &["task_git_observations", "task_transition_intents"];
-const COLUMNS: &str = "f5935316b7a2360aab26f288424b5ab92f0f60512892c39afc2948d74cf04553ee85891c87c3d3d04c1059247790c4e7";
-const CONSTRAINTS: &str = "5d40c6da322d037fa66666b4b5331eb968c538ed32e27ff0776433a34d0a4b4308f09dbf93675cfcd42b0000fe229af5";
-const INDEXES: &str = "347f07ebdec9ddd13ac2fe53017243415f3a2ab05aaacac8cfff07685692b042fb25979f77e08e4276df56117c6635c4";
+const TABLES: &[&str] = &[
+    "task_git_observations",
+    "task_job_dispatch",
+    "task_jobs",
+    "task_transition_intents",
+];
+const COLUMNS: &str = "7b14a1446fa9d7e3843709609d84f6a165e3a815455ccd78c4fc8e2d6a75bb8815c59b8bbb5428fbcbeea170a81ef3a4";
+const CONSTRAINTS: &str = "8d91bbb3759e3d8a6fafa4517dd20f14cbe86d0be1effe1c7c122691cb3510598aca3275cec753dd7183219cd42847c5";
+const INDEXES: &str = "347c75d301bcd85f54eaad81673e45644b4032fe5a1308348197f6e103b4a401bf6dc188be52625cfbc70d9e2f714f24";
 
 fn unavailable(_: sqlx::Error) -> PersistenceError {
     PersistenceError::new(PersistenceErrorKind::InsecureStructure)

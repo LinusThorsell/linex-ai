@@ -1,6 +1,7 @@
 //! Explicit workflow transactions. No worker credentials or provider I/O.
 use linex_application::workflow::require_workflow_access;
 mod execution;
+mod jobs;
 mod records;
 mod transitions;
 use crate::{

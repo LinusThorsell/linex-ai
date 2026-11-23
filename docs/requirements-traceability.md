@@ -486,3 +486,13 @@ package is qualified by these storage tests.
 See the [task transition contract](development/task-transitions.md) and the
 [M4.3 implementation record](implementation-plan.md#m43-implementation-record--complete-2026-11-23)
 for package status.
+
+### M4.4 durable task jobs
+
+| Requirement      | Implementation evidence                                                                                                             | Verification                                                                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| ARCH-05, REL-01  | Versioned scoped jobs with atomic dispatch, database-time lease and renewal, bounded retries, safe disposition and replica takeover | Table-driven application policy tests and `postgres_m4_4_contract` multi-pool and process-death tests                                |
+| DATA-01, OPS-02  | Forward migration 19, forced tenant policies, column ACLs, exact routing context, and unchanged ADR-0016 boundary                   | Clean and every-prefix upgrades, schema-18 data backfill, runtime-role catalog and context tests, migration freeze and Compose smoke |
+| DATA-06, TASK-02 | Fenced completion shares the normal task result transaction, revision and execution guards, and current actor reauthorization       | Transition replay, late rollback, stale worker assignment, role revocation, cancel, disable, delete and suspend assertions           |
+| OPS-03           | Stop claim intake, bound cleanup drain and recover the same identity after safe release or lease expiry                             | Manager lifecycle tests and process-level lease recovery                                                                             |
+| SCALE-01         | Indexed due dispatch with bounded results and an exact job claim by tenant and identity                                             | Unforced runtime-role dispatch and lease-recovery plans over 10,000 retained tasks                                                   |

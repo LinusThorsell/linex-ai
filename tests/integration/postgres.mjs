@@ -365,6 +365,13 @@ async function waitForPostgres() {
   fail('PostgreSQL did not become ready within 60 seconds');
 }
 
+function publishedPostgresPort() {
+  const binding = run('docker', ['port', container, '5432/tcp']);
+  const port = Number(binding.slice(binding.lastIndexOf(':') + 1));
+  if (!Number.isInteger(port) || port <= 0) fail('Docker did not publish a PostgreSQL port');
+  return port;
+}
+
 async function waitForHttp(port, process, output) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
@@ -497,9 +504,7 @@ async function main() {
   run('docker', ['restart', container]);
   await waitForPostgres();
 
-  const portText = run('docker', ['port', container, '5432/tcp']);
-  const port = Number(portText.slice(portText.lastIndexOf(':') + 1));
-  if (!Number.isInteger(port) || port <= 0) fail('Docker did not publish a PostgreSQL port');
+  const port = publishedPostgresPort();
 
   psql(
     'postgres',
@@ -578,13 +583,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 18 ||
+    currentHistoryRows.length !== 19 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain eighteen SHA-384 checksums');
+    fail('current migration history did not contain nineteen SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(
@@ -1188,14 +1193,36 @@ ANALYZE linex.project_role_assignments;
     ['organization_memberships_user_page', 'project_role_assignments_membership_cleanup'],
   );
 
+  // Close the readiness process before the Rust fixtures reset the shared
+  // disposable database. Otherwise its real cleanup runner can claim jobs
+  // that a contract intentionally leaves pending for a specific replica.
+  run('docker', ['stop', container], { timeout: 30_000 });
+  const liveWithoutDatabase = await fetch(`http://127.0.0.1:${managerPort}/health/live`);
+  const readyWithoutDatabase = await fetch(`http://127.0.0.1:${managerPort}/health/ready`);
+  if (liveWithoutDatabase.status !== 200 || readyWithoutDatabase.status !== 503) {
+    fail('database loss did not preserve liveness 200 and readiness 503');
+  }
+  assertNoCanary(await readyWithoutDatabase.text(), 'unavailable readiness response');
+  await stopServe();
+  if (serving.exitCode !== 0) failWithServeOutput('Manager did not shut down cleanly', serveOutput);
+  assertNoCanary(serveOutput.join(''), 'Manager serve output');
+  run('docker', ['start', container]);
+  await waitForPostgres();
+  const fixturePort = String(publishedPostgresPort());
+  const fixtureUrl = (previous) => {
+    const url = new URL(previous);
+    url.port = fixturePort;
+    return url.href;
+  };
+
   const testEnvironment = {
     ...process.env,
-    LINEX_TEST_DATABASE_RUNTIME_URL: runtimeUrl,
-    LINEX_TEST_DATABASE_MIGRATION_URL: migrationUrl,
-    LINEX_TEST_DATABASE_RUNTIME_BAD_CA_URL: runtimeBadCaUrl,
-    LINEX_TEST_DATABASE_MIGRATION_BAD_CA_URL: migrationBadCaUrl,
-    LINEX_TEST_DATABASE_RUNTIME_BAD_HOST_URL: runtimeBadHostUrl,
-    LINEX_TEST_DATABASE_MIGRATION_BAD_HOST_URL: migrationBadHostUrl,
+    LINEX_TEST_DATABASE_RUNTIME_URL: fixtureUrl(runtimeUrl),
+    LINEX_TEST_DATABASE_MIGRATION_URL: fixtureUrl(migrationUrl),
+    LINEX_TEST_DATABASE_RUNTIME_BAD_CA_URL: fixtureUrl(runtimeBadCaUrl),
+    LINEX_TEST_DATABASE_MIGRATION_BAD_CA_URL: fixtureUrl(migrationBadCaUrl),
+    LINEX_TEST_DATABASE_RUNTIME_BAD_HOST_URL: fixtureUrl(runtimeBadHostUrl),
+    LINEX_TEST_DATABASE_MIGRATION_BAD_HOST_URL: fixtureUrl(migrationBadHostUrl),
   };
   const inventory = run(
     'cargo',
@@ -1205,8 +1232,8 @@ ANALYZE linex.project_role_assignments;
   const cases = inventory
     .split('\n')
     .flatMap((line) => /^(\S+::postgres_m\d[\d_]*_contract): test$/u.exec(line)?.[1] ?? []);
-  if (cases.length !== 11)
-    fail(`expected exactly eleven PostgreSQL contract entry points, found ${cases.length}`);
+  if (cases.length !== 12)
+    fail(`expected exactly twelve PostgreSQL contract entry points, found ${cases.length}`);
 
   // Keep the fixtures sequential and give each its own bounded test window.
   for (const name of cases) {
@@ -1275,16 +1302,6 @@ $fixture$;
   ]) {
     assertNoCanary(readFileSync(join(root, generated), 'utf8'), generated);
   }
-
-  run('docker', ['stop', container], { timeout: 30_000 });
-  const liveWithoutDatabase = await fetch(`http://127.0.0.1:${managerPort}/health/live`);
-  const readyWithoutDatabase = await fetch(`http://127.0.0.1:${managerPort}/health/ready`);
-  if (liveWithoutDatabase.status !== 200 || readyWithoutDatabase.status !== 503) {
-    fail('database loss did not preserve liveness 200 and readiness 503');
-  }
-  assertNoCanary(await readyWithoutDatabase.text(), 'unavailable readiness response');
-  await stopServe();
-  assertNoCanary(serveOutput.join(''), 'Manager serve output');
 
   console.log(
     'PostgreSQL 18.6 migration, role, RLS, readiness, TLS, and cleanup contracts passed.',

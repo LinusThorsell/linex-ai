@@ -34,7 +34,9 @@ const INSTALL_CONTEXT: &str = "SELECT \
     pg_catalog.set_config('linex.plane_callback_hash', '', true), \
     pg_catalog.set_config('linex.plane_callback_project', '', true), \
     pg_catalog.set_config('linex.plane_callback_secret', '', true), \
-    pg_catalog.set_config('linex.workflow_project', '', true)";
+    pg_catalog.set_config('linex.workflow_project', '', true), \
+    pg_catalog.set_config('linex.task_job_id', '', true), \
+    pg_catalog.set_config('linex.task_job_enqueue', '', true)";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum IdentityOperation {
@@ -138,6 +140,14 @@ async fn begin_with_context(
         .begin()
         .await
         .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    install_context(&mut transaction, context).await?;
+    Ok(transaction)
+}
+
+async fn install_context(
+    transaction: &mut Transaction<'_, Postgres>,
+    context: ContextValues,
+) -> Result<(), PersistenceError> {
     sqlx::query(INSTALL_CONTEXT)
         .bind(context.mode)
         .bind(context.organization_id)
@@ -147,10 +157,10 @@ async fn begin_with_context(
         .bind(context.correlation_id)
         .bind(context.bootstrap_operation)
         .bind(context.eligible_email)
-        .execute(&mut *transaction)
+        .execute(&mut **transaction)
         .await
         .map_err(|_| PersistenceError::new(PersistenceErrorKind::InvalidSession))?;
-    Ok(transaction)
+    Ok(())
 }
 
 pub(crate) async fn begin_plane_setup_route<'a>(
@@ -185,6 +195,50 @@ pub(crate) async fn begin_plane_dispatch(
     values.system_actor = "manager";
     values.correlation_id = CorrelationId::generate().to_string();
     begin_with_context(pool, values).await
+}
+
+pub(crate) async fn begin_task_job_dispatch(
+    pool: &PgPool,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let mut values = ContextValues::identity(IdentityOperation::SessionProtocol);
+    values.mode = "task_job_dispatch";
+    values.bootstrap_operation = "";
+    values.system_actor = "manager";
+    begin_with_context(pool, values).await
+}
+
+/// Retained job obligations are accessible without opening the ordinary tenant
+/// transaction. No workflow queries run from this entry point.
+pub(crate) async fn begin_task_job(
+    pool: &PgPool,
+    context: TenantContext,
+    route: linex_application::workflow::jobs::JobRoute,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    begin_with_context(pool, task_job_values(context, route)?).await
+}
+
+/// Switch only after all authorized workflow writes have been staged. The
+/// final job write uses the same narrow context as a claim or renewal.
+pub(crate) async fn enter_task_job_completion(
+    tx: &mut Transaction<'_, Postgres>,
+    context: TenantContext,
+    route: linex_application::workflow::jobs::JobRoute,
+) -> Result<(), PersistenceError> {
+    install_context(tx, task_job_values(context, route)?).await
+}
+
+fn task_job_values(
+    context: TenantContext,
+    route: linex_application::workflow::jobs::JobRoute,
+) -> Result<ContextValues, PersistenceError> {
+    if context.actor() != Actor::System(SystemActor::Manager)
+        || context.organization_id() != route.organization
+    {
+        return Err(PersistenceError::new(PersistenceErrorKind::InvalidSession));
+    }
+    let mut values = ContextValues::tenant(context);
+    values.mode = "task_job_work";
+    Ok(values)
 }
 
 pub(crate) async fn begin_plane_work(

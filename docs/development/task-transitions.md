@@ -84,8 +84,9 @@ together. The intent key includes tenant, project, task, event revision and
 kind. Each intent refers to an issued transition. The expected revision and
 execution fence remain mandatory when a later consumer executes an intent.
 
-M4.4 owns general job claiming, recovery and leases. M4.5 owns outbox delivery
-and reconciliation. M4.6 owns task APIs and streams, and M4.7 owns the walking
+The [durable task job contract](task-jobs.md) binds internal intents to schema-19
+jobs in the same transaction and applies verified results under a current lease.
+M4.5 owns outbox delivery and reconciliation. M4.6 owns task APIs and streams, and M4.7 owns the walking
 skeleton. Provider command parsing, identity resolution, real worker proofs and
 GitHub effects are owned by the later collaboration and execution packages.
 Codex, machine and secret readiness retain their existing project blockers.

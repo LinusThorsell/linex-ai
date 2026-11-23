@@ -7,6 +7,7 @@ pub(super) async fn upgrade_existing(
     migration: &str,
     grant: WorkGrant,
     mappings: &ProjectMappings,
+    through: Option<i64>,
 ) {
     let id = DomainEventId::generate();
     let mut tx = crate::context::begin_active_tenant(&p.pool, grant.tenant_context())
@@ -15,7 +16,15 @@ pub(super) async fn upgrade_existing(
     let before: time::OffsetDateTime = sqlx::query_scalar("INSERT INTO linex.task_deliveries(id,organization_id,project_id,provider,github_connection_id,provider_delivery_id,event_kind,source_version,body_sha256,received_at) VALUES($1,$2,$3,'github',$4,'before-schema-16','check_run',NULL,$5,clock_timestamp()) RETURNING received_at")
         .bind(id.as_uuid()).bind(grant.scope().organization_id().as_uuid()).bind(grant.scope().project_id().unwrap().as_uuid()).bind(mappings.github_connection_id.as_uuid()).bind([44_u8;32].as_slice()).fetch_one(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
-    migrate(runtime, migration).await;
+    if let Some(version) = through {
+        let mut connection = migration_connection(migration).await;
+        embedded_migrator()
+            .run_to(version, &mut connection)
+            .await
+            .unwrap();
+    } else {
+        migrate(runtime, migration).await;
+    }
     assert_eq!(
         WorkflowRepository::record_delivery(
             p,

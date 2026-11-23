@@ -1443,6 +1443,35 @@ The root Nix shell checks passed `make fmt`, `make lint`, `make test-unit`,
 `git diff --check`. Provider behavior used synthetic fixtures. The intent
 ledger is the handoff to the M4.4 and M4.5 consumers.
 
+### M4.4 implementation record — complete 2026-11-23
+
+[ADR-0026](adr/0026-durable-task-jobs.md) and forward migration 19 bind internal
+transition intents to durable scoped jobs. Schema-18 intents are backfilled
+with their original identity, issuing revision and availability. The
+[task job contract](development/task-jobs.md) details scoped dispatch, leased
+finalization, lock order, shutdown and the M4.5 outbox handoff.
+
+The Manager consumes exact cleanup obligations for the current worker-free
+schema. Independent synthetic preparation and execution facts exercise the
+normal transition entry point. Credential, machine, and secret readiness gates
+continue to govern scheduling. Worker and provider effects remain in their
+owning packages.
+
+Root Nix checks passed `make fmt`, `make lint`, `make test-unit`,
+`make test-integration`, `make compose-smoke`, and `git diff --check`.
+The integration target ran all twelve PostgreSQL contracts and both HTTP
+verticals. The M4.4 contract covered a populated schema-18 upgrade and
+unforced plans, independent pools, process death and takeover, expiry after
+lock waits, retry exhaustion, unsupported versions, delayed authority and
+lifecycle barriers, execution replacement, and late rollback. Shutdown
+qualification covered stopping claim intake, a bounded drain, and lease-based
+takeover. The exact runtime catalog and ADR-0016 routine and trigger boundary
+passed.
+
+The SQL change is forward migration 19. Migrations 1–18 and their executable
+bindings were preserved. Migration 19 and its executable binding now join the
+freeze. Later SQL corrections require migration 20 or later.
+
 ## Milestone 5 — Credentials and secrets
 
 | Package                                                        | Relevant spec       | Dependencies     | Concrete deliverables                                                                                                                                                    | Required tests                                                                                                  | Completion criteria                                                                                              | Security implications                                                                                         |

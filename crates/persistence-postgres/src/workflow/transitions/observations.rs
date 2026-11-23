@@ -354,7 +354,7 @@ async fn automatic_retry_count(
     u32::try_from(count).map_err(internal)
 }
 
-pub(super) async fn begin_observation(
+pub(in crate::workflow) async fn begin_observation(
     repository: &PostgresPersistence,
     context: linex_application::TenantContext,
     route: TaskRoute,
@@ -395,15 +395,28 @@ async fn apply_locked_observation(
     revoked: Option<DomainEventId>,
     admin_reason: Option<&str>,
 ) -> Result<ObservationOutcome, WorkflowFailure> {
-    let row = task(&mut tx, s, observation.route.task).await?;
+    let outcome =
+        apply_observation_in_transaction(&mut tx, s, observation, revoked, admin_reason).await?;
+    tx.commit().await.map_err(db)?;
+    Ok(outcome)
+}
+
+pub(in crate::workflow) async fn apply_observation_in_transaction(
+    tx: &mut Tx<'_>,
+    s: Scope,
+    observation: TaskObservation<'_>,
+    revoked: Option<DomainEventId>,
+    admin_reason: Option<&str>,
+) -> Result<ObservationOutcome, WorkflowFailure> {
+    let row = task(tx, s, observation.route.task).await?;
     let current = status(&row)?;
     if current.revision != observation.expected_revision
         || current.lifecycle == TaskLifecycle::Completed
     {
         return Ok(ObservationOutcome::Stale);
     }
-    let locked = locked_facts(&mut tx, s, current).await?;
-    let outcome = if let Some(revoked) = revoked {
+    let locked = locked_facts(tx, s, current).await?;
+    if let Some(revoked) = revoked {
         let transition = match locked.decide(locked.facts(), TaskInput::PreparationAuthorityRevoked)
         {
             Ok(transition) => transition,
@@ -411,7 +424,7 @@ async fn apply_locked_observation(
             Err(error) => return Err(error.into()),
         };
         let next = commit_transition(
-            &mut tx,
+            tx,
             s,
             &row,
             &locked,
@@ -426,12 +439,10 @@ async fn apply_locked_observation(
             None,
         )
         .await?;
-        ObservationOutcome::Applied(next)
+        Ok(ObservationOutcome::Applied(next))
     } else {
-        apply_observation(&mut tx, s, &row, &locked, observation.signal, admin_reason).await?
-    };
-    tx.commit().await.map_err(db)?;
-    Ok(outcome)
+        apply_observation(tx, s, &row, &locked, observation.signal, admin_reason).await
+    }
 }
 
 async fn check_repair_spent(

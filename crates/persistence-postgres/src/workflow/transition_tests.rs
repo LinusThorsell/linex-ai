@@ -1,4 +1,6 @@
 use super::*;
+#[path = "transition_tests/job_tests.rs"]
+mod job_tests;
 use linex_application::{
     CancelTask,
     ports::providers::{

@@ -23,6 +23,8 @@ use linex_persistence_postgres::{
 };
 use linex_provider_github::{GitHubOAuthAdapter, GitHubOAuthEndpoints};
 
+mod task_jobs;
+
 #[derive(Debug)]
 enum StartupError {
     Configuration(ConfigError),
@@ -169,14 +171,12 @@ async fn serve() -> Result<(), StartupError> {
     };
     let plane_webhook =
         plane_webhook_state(persistence.as_ref(), keyring.as_ref(), objects.as_ref());
-    let (stop_ingestion, ingestion_stopped) = tokio::sync::watch::channel(false);
     let ingestion_processor = plane_ingestion_processor(
         &loaded.config,
         persistence.as_ref(),
         keyring.as_ref(),
         objects.as_ref(),
-    )?
-    .map(|processor| tokio::spawn(run_plane_ingestion(processor, ingestion_stopped)));
+    )?;
     let app = router_with_provider_ingress(
         database_probe,
         proxy_policy,
@@ -190,16 +190,29 @@ async fn serve() -> Result<(), StartupError> {
         .map_err(|_| StartupError::Bind)?;
     let service: IntoMakeServiceWithConnectInfo<_, std::net::SocketAddr> =
         app.into_make_service_with_connect_info();
+    let (stop_background, stopped) = tokio::sync::watch::channel(false);
+    let background = start_background_tasks(persistence, ingestion_processor, stopped);
     let result = axum::serve(listener, service)
         .with_graceful_shutdown(async move {
             shutdown::signal().await;
-            let _ = stop_ingestion.send(true);
+            let _ = stop_background.send(true);
         })
         .await;
-    if let Some(processor) = ingestion_processor {
+    for processor in background.into_iter().flatten() {
         let _ = processor.await;
     }
     result.map_err(|_| StartupError::Serve)
+}
+
+fn start_background_tasks(
+    persistence: Option<Arc<PostgresPersistence>>,
+    ingestion: Option<linex_application::plane_ingestion::PlaneDeliveryProcessor>,
+    stop: tokio::sync::watch::Receiver<bool>,
+) -> [Option<tokio::task::JoinHandle<()>>; 2] {
+    [
+        persistence.map(|repository| tokio::spawn(task_jobs::run(repository, stop.clone()))),
+        ingestion.map(|processor| tokio::spawn(run_plane_ingestion(processor, stop))),
+    ]
 }
 
 fn runtime_persistence(
