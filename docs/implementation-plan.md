@@ -1472,6 +1472,32 @@ The SQL change is forward migration 19. Migrations 1–18 and their executable
 bindings were preserved. Migration 19 and its executable binding now join the
 freeze. Later SQL corrections require migration 20 or later.
 
+### M4.5 implementation record — complete 2026-11-23
+
+[ADR-0027](adr/0027-transactional-provider-outbox.md) and forward migration 20
+define the transactional outbox and first reconciliation feed. The [provider
+outbox contract](development/provider-outbox.md) records the effect vocabulary,
+crash and transaction boundaries, authorization, audit, and later consumers.
+The verified-completion Plane comment went through the existing ticket port
+against an independent synthetic provider without native deduplication.
+Production retains safe dispositions for unsupported work. Live Plane
+status synchronization and GitHub merge delivery remain with M8.
+
+The focused PostgreSQL contract passed populated schema-19 backfill, process
+death before delivery and after provider acceptance, exact replay, stale
+finalization after lock waits, audited operator recovery, and bounded checkpoint
+takeover and replay. The unforced runtime plans exercised 10,000 retained
+effects. The full integration run passed thirteen PostgreSQL contracts and two
+HTTP verticals, including clean and every-prefix upgrades, exact catalogs,
+forced runtime-role RLS, and the independent ADR-0016 routine and trigger
+boundary. The readiness Manager was stopped before shared fixtures ran.
+
+Root Nix checks passed `make fmt`, `make lint`, `make test-unit`,
+`make test-integration`, `make compose-smoke`, and `git diff --check`.
+The SQL change is forward migration 20. Migrations 1–19 and their executable
+bindings were preserved. Migration 20 and its binding now join the freeze.
+Later SQL corrections require migration 21 or later.
+
 ## Milestone 5 — Credentials and secrets
 
 | Package                                                        | Relevant spec       | Dependencies     | Concrete deliverables                                                                                                                                                    | Required tests                                                                                                  | Completion criteria                                                                                              | Security implications                                                                                         |

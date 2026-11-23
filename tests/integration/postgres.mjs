@@ -583,13 +583,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 19 ||
+    currentHistoryRows.length !== 20 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain nineteen SHA-384 checksums');
+    fail('current migration history did not contain twenty SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(
@@ -1232,8 +1232,8 @@ ANALYZE linex.project_role_assignments;
   const cases = inventory
     .split('\n')
     .flatMap((line) => /^(\S+::postgres_m\d[\d_]*_contract): test$/u.exec(line)?.[1] ?? []);
-  if (cases.length !== 12)
-    fail(`expected exactly twelve PostgreSQL contract entry points, found ${cases.length}`);
+  if (cases.length !== 13)
+    fail(`expected exactly thirteen PostgreSQL contract entry points, found ${cases.length}`);
 
   // Keep the fixtures sequential and give each its own bounded test window.
   for (const name of cases) {

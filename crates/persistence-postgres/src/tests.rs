@@ -1673,7 +1673,7 @@ async fn postgres_m2_2_contract() {
 
     // Every exact current-baseline prefix must upgrade through the same
     // embedded forward-only path; no prefix needs history repair.
-    for through in 1..=18 {
+    for through in 1..=19 {
         reset_schema(&migration_url).await;
         let mut prefix_connection = migration_connection(&migration_url).await;
         embedded_migrator()
@@ -1691,7 +1691,7 @@ async fn postgres_m2_2_contract() {
         assert_eq!(
             upgraded_versions,
             [
-                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
             ]
         );
     }
@@ -3840,7 +3840,7 @@ async fn postgres_m2_2_contract() {
         "UPDATE linex._sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
         "DELETE FROM linex._sqlx_migrations WHERE version = 1",
         "UPDATE linex._sqlx_migrations SET checksum = decode('77231ea9ae3160a549ca31b93b8696fa727522b1b0611ad23fc4e96cf42156e270c57e267a07a0d3285206f8e0193ca4', 'hex') WHERE version = 3",
-        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (20, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
+        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (21, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
     ] {
         reset_schema(&migration_url).await;
         migrate(&runtime_url, &migration_url).await;
@@ -3940,7 +3940,7 @@ async fn postgres_m2_2_contract() {
     assert_eq!(
         applied_versions,
         [
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
         ]
     );
 
@@ -7130,7 +7130,7 @@ async fn postgres_m2_5_contract() {
     .fetch_one(&mut upgraded)
     .await
     .unwrap();
-    assert_eq!(upgrade_state, (1, 1, 69));
+    assert_eq!(upgrade_state, (1, 1, 74));
     drop(upgraded);
 
     reset_schema(&migration_url).await;

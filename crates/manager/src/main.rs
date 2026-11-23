@@ -23,6 +23,7 @@ use linex_persistence_postgres::{
 };
 use linex_provider_github::{GitHubOAuthAdapter, GitHubOAuthEndpoints};
 
+mod provider_outbox;
 mod task_jobs;
 
 #[derive(Debug)]
@@ -208,9 +209,12 @@ fn start_background_tasks(
     persistence: Option<Arc<PostgresPersistence>>,
     ingestion: Option<linex_application::plane_ingestion::PlaneDeliveryProcessor>,
     stop: tokio::sync::watch::Receiver<bool>,
-) -> [Option<tokio::task::JoinHandle<()>>; 2] {
+) -> [Option<tokio::task::JoinHandle<()>>; 3] {
     [
-        persistence.map(|repository| tokio::spawn(task_jobs::run(repository, stop.clone()))),
+        persistence
+            .clone()
+            .map(|repository| tokio::spawn(task_jobs::run(repository, stop.clone()))),
+        persistence.map(|repository| tokio::spawn(provider_outbox::run(repository, stop.clone()))),
         ingestion.map(|processor| tokio::spawn(run_plane_ingestion(processor, stop))),
     ]
 }

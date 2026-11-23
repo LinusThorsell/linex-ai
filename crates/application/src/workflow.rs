@@ -15,6 +15,8 @@ use linex_domain::{
 };
 use thiserror::Error;
 pub mod jobs;
+pub mod outbox;
+pub mod reconciliation;
 pub mod transitions;
 
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]

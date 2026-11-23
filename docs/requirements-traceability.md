@@ -496,3 +496,19 @@ for package status.
 | DATA-06, TASK-02 | Fenced completion shares the normal task result transaction, revision and execution guards, and current actor reauthorization       | Transition replay, late rollback, stale worker assignment, role revocation, cancel, disable, delete and suspend assertions           |
 | OPS-03           | Stop claim intake, bound cleanup drain and recover the same identity after safe release or lease expiry                             | Manager lifecycle tests and process-level lease recovery                                                                             |
 | SCALE-01         | Indexed due dispatch with bounded results and an exact job claim by tenant and identity                                             | Unforced runtime-role dispatch and lease-recovery plans over 10,000 retained tasks                                                   |
+
+### M4.5 provider outbox and reconciliation
+
+Migration 20 and [ADR-0027](adr/0027-transactional-provider-outbox.md) extend the
+immutable task handoff. The [provider outbox contract](development/provider-outbox.md)
+describes the supported completion-comment slice and the deferred provider
+consumers.
+
+| Requirements                       | Enforcement                                                                                                     | Verification                                                                                                                                                          |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DATA-05, DATA-06, REL-02           | Atomic transition and effect dispatch, immutable composite issuer, schema-19 backfill and exact Git/Plane scope | `postgres_m4_5_contract` populated upgrade, replay, fault rollback and runtime plan, plus M4.3 command and merge checks                                               |
+| ARCH-05, TASK-02, REL-02, PLANE-05 | Scoped lease and fencing, pre-send marker, exact independent observation and separate delivery health           | Independent pools, process acceptance before receipt, known and unknown provider IDs, stale writes after waits, and completion survives uncertain and failed delivery |
+| AUTH-09, AUD-01, REL-02            | Scoped administrator capability, reason, fence and append-only action audit                                     | Wrong scope, live lease conflict, competing retries, durable discard and exact audit metadata                                                                         |
+| PLANE-03, REL-02                   | Bounded classification and database-time jitter honoring reset and retry hints                                  | Application outbox policy matrix, PostgreSQL rate scheduling and retained exhausted attempts                                                                          |
+| REL-03                             | Five-minute scope-bound checkpoint and atomic observation-only requeue                                          | Competing checkpoint owners, stale owner, cursor expiry and substitution, late rollback, replay convergence and unforced dispatch plan                                |
+| DATA-04, SEC-01                    | Forced RLS, restricted projections, exact runtime ACLs, no new routines or triggers                             | Runtime role integration, readiness/catalog checks, ADR-0016 checker and Compose smoke                                                                                |

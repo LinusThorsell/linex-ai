@@ -273,3 +273,13 @@ eligibility service uses its independent exact-item read. Raw payloads use
 the private S3 `ObjectStore` adapter and conditional exact-key writes. See
 [Plane delivery ingestion](plane-delivery-ingestion.md) for the operational
 contract.
+
+## M4.5 completion comment delivery
+
+The [provider outbox](provider-outbox.md) consumes the task transition ledger
+through the existing `TicketProvider` comment operations. The PostgreSQL
+contract uses an independent synthetic ticket store without native
+deduplication. It qualifies exact post and observation, loss of a provider
+response with and without an action identity, and restart after acceptance.
+The fixed-origin live adapter still reports both comment operations as
+unsupported.

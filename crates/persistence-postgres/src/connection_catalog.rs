@@ -15,7 +15,7 @@ const TABLES: &[&str] = &[
     "plane_discovered_projects",
 ];
 const COLUMN_DIGEST: &str = "814c7143ae72c0c8111421d300bd2e968b39d99c565f9128e1cb2914e6c9acb0f37655a5651be37ada2ae0ce25f647ba";
-const CONSTRAINT_DIGEST: &str = "98b3b22c872806ff63a28deb9b433ee9dba50bca3e05fcd154f35c88d39387b02f1eb9db66909d7b9cf51449cb1ad25d";
+const CONSTRAINT_DIGEST: &str = "7983b45638bbf63619f2081b8069cefd9c1e8aa0e4afa9197180ffca004197081f4aa16a33fd0a9629b1809e1f4e6f95";
 const INDEX_DIGEST: &str = "770324683eac625c3e80b5d31a3e201088c4762a3b7c242dba33127f215f7326d2b620e79230c372c29f7cae1104bd23";
 
 fn failure() -> PersistenceError {

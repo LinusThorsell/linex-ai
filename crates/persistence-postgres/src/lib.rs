@@ -15,6 +15,7 @@ mod identity;
 mod migrations;
 mod oauth;
 mod options;
+mod outbox_catalog;
 mod plane_ingestion;
 mod plane_ingestion_catalog;
 mod pool;

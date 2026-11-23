@@ -36,7 +36,10 @@ const INSTALL_CONTEXT: &str = "SELECT \
     pg_catalog.set_config('linex.plane_callback_secret', '', true), \
     pg_catalog.set_config('linex.workflow_project', '', true), \
     pg_catalog.set_config('linex.task_job_id', '', true), \
-    pg_catalog.set_config('linex.task_job_enqueue', '', true)";
+    pg_catalog.set_config('linex.task_job_enqueue', '', true), \
+    pg_catalog.set_config('linex.provider_effect_enqueue', '', true), \
+    pg_catalog.set_config('linex.provider_effect_id', '', true), \
+    pg_catalog.set_config('linex.provider_checkpoint_id', '', true)";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum IdentityOperation {
@@ -646,4 +649,85 @@ pub(crate) async fn begin_test_identity_context<'a>(
         },
     )
     .await
+}
+
+pub(crate) async fn begin_provider_effect_dispatch(
+    pool: &PgPool,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let mut values = ContextValues::identity(IdentityOperation::SessionProtocol);
+    values.mode = "provider_effect_dispatch";
+    values.bootstrap_operation = "";
+    values.system_actor = "manager";
+    begin_with_context(pool, values).await
+}
+
+pub(crate) async fn enter_provider_effect_work(
+    tx: &mut Transaction<'_, Postgres>,
+    route: linex_application::workflow::outbox::EffectRoute,
+) -> Result<(), PersistenceError> {
+    let mut values = ContextValues::tenant(route.manager_context());
+    values.mode = "provider_effect_work";
+    install_context(tx, values).await?;
+    scope_provider_effect(tx, route).await
+}
+
+pub(crate) async fn begin_provider_effect(
+    pool: &PgPool,
+    route: linex_application::workflow::outbox::EffectRoute,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    enter_provider_effect_work(&mut tx, route).await?;
+    Ok(tx)
+}
+
+pub(crate) async fn scope_provider_effect(
+    tx: &mut Transaction<'_, Postgres>,
+    route: linex_application::workflow::outbox::EffectRoute,
+) -> Result<(), PersistenceError> {
+    sqlx::query("SELECT pg_catalog.set_config('linex.provider_effect_id',$1,true)")
+        .bind(route.id.to_string())
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    Ok(())
+}
+
+pub(crate) async fn begin_reconciliation_dispatch(
+    pool: &PgPool,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let mut values = ContextValues::identity(IdentityOperation::SessionProtocol);
+    values.mode = "provider_reconciliation_dispatch";
+    values.bootstrap_operation = "";
+    values.system_actor = "manager";
+    begin_with_context(pool, values).await
+}
+
+pub(crate) async fn enter_reconciliation(
+    tx: &mut Transaction<'_, Postgres>,
+    route: linex_application::workflow::reconciliation::CheckpointRoute,
+) -> Result<(), PersistenceError> {
+    let mut values = ContextValues::tenant(route.manager_context());
+    values.mode = "provider_reconciliation_work";
+    install_context(tx, values).await?;
+    sqlx::query("SELECT pg_catalog.set_config('linex.provider_checkpoint_id',$1,true)")
+        .bind(route.id.to_string())
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    Ok(())
+}
+
+pub(crate) async fn begin_reconciliation(
+    pool: &PgPool,
+    route: linex_application::workflow::reconciliation::CheckpointRoute,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    enter_reconciliation(&mut tx, route).await?;
+    Ok(tx)
 }

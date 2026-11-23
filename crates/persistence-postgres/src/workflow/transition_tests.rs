@@ -1,6 +1,8 @@
 use super::*;
 #[path = "transition_tests/job_tests.rs"]
 mod job_tests;
+#[path = "transition_tests/outbox_tests.rs"]
+mod outbox_tests;
 use linex_application::{
     CancelTask,
     ports::providers::{
@@ -945,6 +947,7 @@ async fn merge_reauthorization_and_completion(f: &Fixture) {
     );
     assert_eq!(merging.lifecycle, TaskLifecycle::Merging);
     assert_eq!(intent_count(f, review.id, "merge_pull_request").await, 1);
+    assert_deferred_merge_binding(f, merging, accepted.command_id, &pr).await;
     let completed = applied(observe(f, merging, VerifiedTaskSignal::GitHubMerge(pr.clone())).await);
     assert_eq!(completed.lifecycle, TaskLifecycle::Completed);
     assert_eq!(intent_count(f, review.id, "plane_completed").await, 1);
@@ -952,6 +955,65 @@ async fn merge_reauthorization_and_completion(f: &Fixture) {
         observe(f, completed, VerifiedTaskSignal::GitHubMerge(pr)).await,
         ObservationOutcome::Stale
     );
+}
+
+async fn assert_deferred_merge_binding(
+    f: &Fixture,
+    merging: TaskStatus,
+    command: DomainEventId,
+    expected: &linex_application::workflow::transitions::PullRequestObservation,
+) {
+    use linex_application::workflow::outbox::EffectRoute;
+    let mut tx = crate::context::begin_active_tenant(&f.first.pool, f.grant.tenant_context())
+        .await
+        .unwrap();
+    let (id, command_id, observation_rev, head): (uuid::Uuid, uuid::Uuid, i64, String) =
+        sqlx::query_as(
+            "SELECT i.id,e.command_id,g.task_revision,g.head_sha
+             FROM linex.task_transition_intents i
+             JOIN linex.task_events e ON (e.organization_id,e.project_id,e.task_id,e.revision)=
+                                        (i.organization_id,i.project_id,i.task_id,i.task_revision)
+             JOIN linex.task_git_observations g ON (g.organization_id,g.project_id,g.task_id)=
+                                                  (i.organization_id,i.project_id,i.task_id)
+             WHERE i.task_id=$1 AND i.task_revision=$2 AND i.kind='merge_pull_request'
+               AND g.branch_lineage_id=$3 AND g.connection_id=$4 AND g.repository_id=$5
+               AND g.pull_request_number=$6 AND g.task_revision<=i.task_revision
+             ORDER BY g.task_revision DESC LIMIT 1",
+        )
+        .bind(merging.id.as_uuid())
+        .bind(merging.revision.get())
+        .bind(expected.lineage.as_uuid())
+        .bind(expected.connection.as_uuid())
+        .bind(expected.repository.as_str())
+        .bind(i64::try_from(expected.number.get()).unwrap())
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(command_id, command.as_uuid());
+    assert_eq!(head, expected.head.as_str());
+
+    let route = EffectRoute {
+        organization: expected.organization,
+        id: linex_domain::ProviderEffectId::from_uuid(id).unwrap(),
+    };
+    let mut tx = crate::context::begin_provider_effect(&f.second.pool, route)
+        .await
+        .unwrap();
+    let (disposition, recorded_revision): (String, i64) = sqlx::query_as(
+        "SELECT disposition,git_observation_revision FROM linex.provider_effects
+         WHERE organization_id=$1 AND id=$2",
+    )
+    .bind(route.organization.as_uuid())
+    .bind(route.id.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        (disposition.as_str(), recorded_revision),
+        ("deferred", observation_rev)
+    );
+    tx.commit().await.unwrap();
 }
 
 async fn lifecycle_barriers(f: &Fixture) {

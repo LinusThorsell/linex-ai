@@ -104,7 +104,7 @@ That manifest fixes every filename, regular-file type, byte, and exact
 filename-to-version-to-embedded-Rust-source mapping. Mutation, removal, rename,
 symlink or duplicate entries, malformed aliases occupying a frozen version,
 version substitution, and swapped/alternate/inline executable bindings fail
-with the instruction to add migration 9 or later; an actual version-9 file is
+with the instruction to add the next forward version; that new version is
 accepted. This check also runs in `make lint` and has filesystem and source
 binding regressions in `make test-unit`.
 

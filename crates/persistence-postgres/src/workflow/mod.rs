@@ -2,6 +2,7 @@
 use linex_application::workflow::require_workflow_access;
 mod execution;
 mod jobs;
+mod outbox;
 mod records;
 mod transitions;
 use crate::{

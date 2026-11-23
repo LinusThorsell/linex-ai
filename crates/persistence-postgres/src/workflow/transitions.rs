@@ -334,6 +334,7 @@ async fn append_intent(
     at: UtcTimestamp,
 ) -> Result<(), WorkflowFailure> {
     let job = linex_application::workflow::jobs::TaskJobKind::from_intent(&intent);
+    let effect = linex_application::workflow::outbox::EffectKind::from_intent(&intent);
     let (kind, attempt, delay) = match intent {
         TaskIntent::PrepareAttempt(kind, delay) => (
             "prepare_attempt",
@@ -383,6 +384,8 @@ async fn append_intent(
     .map_err(db)?;
     if let Some(kind) = job {
         enqueue(tx, s.org, id, kind).await?;
+    } else if let Some(kind) = effect {
+        super::outbox::issue(tx, s.org, id, kind).await?;
     }
     Ok(())
 }

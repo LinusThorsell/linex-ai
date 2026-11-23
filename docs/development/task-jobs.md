@@ -101,3 +101,8 @@ audited retry or discard. Plane mutations and the merge mutation remain
 provider-facing intents. A future handler must independently reconcile an
 uncertain provider effect before repeating it. M4.2 retains its specialized
 Plane eligibility and raw-expiry processor.
+
+Schema 20 consumes the provider-facing intents through the [provider
+outbox](provider-outbox.md). The internal job vocabulary and cleanup lease
+remain as described here. In particular, merge verification stays a job and
+the provider mutation has its own scoped effect identity.

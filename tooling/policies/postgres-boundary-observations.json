@@ -4,7 +4,7 @@
   "authority": "tooling/policies/postgres-boundary-policy.json",
   "catalog_references": [
     {
-      "line": 893,
+      "line": 993,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.can_access_organization(uuid)/function": 1
@@ -12,7 +12,7 @@
       "text_sha256": "5783f5add9dfecab0fcd9d2e206655564ac7a248a54e830d36b25741db89eb4c"
     },
     {
-      "line": 897,
+      "line": 997,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -20,7 +20,7 @@
       "text_sha256": "024aa42cde93148df257ec3eb4f4e1534d401be5fcaa2f8d22976bdbce14421e"
     },
     {
-      "line": 901,
+      "line": 1001,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_can_access_user(uuid)/function": 1
@@ -28,7 +28,7 @@
       "text_sha256": "f4bf15b466ab7696c0e3be1c09df4f88c5a7509f12bff1d9bf72aa5a03a8afef"
     },
     {
-      "line": 905,
+      "line": 1005,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_is_valid()/function": 1
@@ -36,7 +36,7 @@
       "text_sha256": "2654b870a920a8968590446ff891d5c8df2313b2262016a5fc5b683ea80ad36e"
     },
     {
-      "line": 909,
+      "line": 1009,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_organization_id()/function": 1
@@ -44,7 +44,7 @@
       "text_sha256": "237023c279d1a6c317418fe4120c0ce297cbd4a828fbd6f53cb12264e90e324c"
     },
     {
-      "line": 913,
+      "line": 1013,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_id()/function": 1
@@ -52,7 +52,7 @@
       "text_sha256": "c84df542b82d501a194d558b4e495dd4fa883cedad1b8d517a19b2bee1acaf9a"
     },
     {
-      "line": 917,
+      "line": 1017,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 1
@@ -60,7 +60,7 @@
       "text_sha256": "3b942ab494740989eddb71cb99f856fd74b61425e6e68c888ef0cc0bfb3df25f"
     },
     {
-      "line": 921,
+      "line": 1021,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_has_project_access(uuid,uuid)/function": 1
@@ -68,7 +68,7 @@
       "text_sha256": "86c13e278b21ba71649a89d5365f2b19da6efe5ee0e2af71e4f3bfb8e38c43b4"
     },
     {
-      "line": 925,
+      "line": 1025,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_member(uuid)/function": 1
@@ -76,7 +76,7 @@
       "text_sha256": "4934ce26256dfadf412b2aa455b2794fb4bb2e5b8d75d6dbce0fc61587860296"
     },
     {
-      "line": 929,
+      "line": 1029,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_owner(uuid)/function": 1
@@ -84,7 +84,7 @@
       "text_sha256": "78143e6f53284fbe8b7c8faf1f9b332c555a4e8b44ca90067ca3551fee8a7315"
     },
     {
-      "line": 933,
+      "line": 1033,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1
@@ -92,7 +92,7 @@
       "text_sha256": "a862fe2d2a0e468ea07d3399708036a094aa97292676a8c09eee737057e48c4c"
     },
     {
-      "line": 1220,
+      "line": 1320,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -120,12 +120,12 @@
       "text_sha256": "4719d8425ea5a207fa23f406e6b68bb19a2ed9f78681aa43960be178457d7cdd"
     },
     {
-      "line": 1477,
+      "line": 1581,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 2
       },
-      "text_sha256": "a1612f9ac071da8bd22a181bcda7106132624daa5ca8a2a7ca572687219e130c"
+      "text_sha256": "76ea2a51ab61e6dc302cabb56540b6a0261075304b540f3ffc7c8f70f1f411aa"
     },
     {
       "line": 189,
@@ -2077,6 +2077,166 @@
       "name": "task_job_dispatch_update",
       "table": "linex.task_job_dispatch",
       "version": 19
+    },
+    {
+      "definition_sha256": "7be537fe5cb46cde4bf5f7a27d62910004d0ef38e430753ea1a15ca093fb36c3",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effects_issue",
+      "table": "linex.provider_effects",
+      "version": 20
+    },
+    {
+      "definition_sha256": "f3768fb7f84bca449fa6dd5b1b4af4f7d5c4b86893f5f90182597f1ab85c9f5d",
+      "helpers": ["linex.context_is_valid", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effects_work",
+      "table": "linex.provider_effects",
+      "version": 20
+    },
+    {
+      "definition_sha256": "d31b712defcc2af02850bc31e4f702d4a60092829222c4db125277ab7801bad7",
+      "helpers": ["linex.context_is_valid", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effects_update",
+      "table": "linex.provider_effects",
+      "version": 20
+    },
+    {
+      "definition_sha256": "8bcdd32be7587572ff55be187998ac4a224a8ad7f048186a9fb8f2f47472a036",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_attempts_work_read",
+      "table": "linex.provider_effect_attempts",
+      "version": 20
+    },
+    {
+      "definition_sha256": "de0a53a7d69c76f3d9f750b968c567e50f18ca0e0fb64ff7702bbadff2a5b1f5",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_attempts_append",
+      "table": "linex.provider_effect_attempts",
+      "version": 20
+    },
+    {
+      "definition_sha256": "80594ea1af9f86fc3682bf315e53a796b2c1dcac0eeebfeb6eab01bcc035eff1",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_dispatch_due_read",
+      "table": "linex.provider_effect_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "f1e63029e28b6e9263345a4df62b313037e4d692e898ab1a86ff2e88b7c0ade7",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_dispatch_work_read",
+      "table": "linex.provider_effect_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "1d2565527dc7da2c6bb18592ed07fb1556dd7ffbc1be6c54747b8f47cd9f2fe8",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_dispatch_issue",
+      "table": "linex.provider_effect_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "8517d3e261428553698825d98bd656b32516515e75d503d119983c8e9ae2fddb",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_dispatch_update",
+      "table": "linex.provider_effect_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "a5001ec8063e24f1425a29333d288231c5225762a01fd30a42a364be6d673524",
+      "helpers": ["linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "plane_connections_effect_read",
+      "table": "linex.plane_connections",
+      "version": 20
+    },
+    {
+      "definition_sha256": "932910e108be15227e99d944f2961543fb23482f2357717b5a295ade0009f574",
+      "helpers": ["linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "plane_connections_effect_lock",
+      "table": "linex.plane_connections",
+      "version": 20
+    },
+    {
+      "definition_sha256": "255921ac44a4afbab43c4e41506fd26e56d517166f216aaf9d25186ff78e7d11",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_issue",
+      "table": "linex.provider_reconciliation",
+      "version": 20
+    },
+    {
+      "definition_sha256": "016ef8a2b73855101ac284b38435de10a31b31bb4c95162171d3401bb84f8e6a",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_issue_read",
+      "table": "linex.provider_reconciliation",
+      "version": 20
+    },
+    {
+      "definition_sha256": "446accefac16666ebec9bce15cc07a799877304e915e7113864070e0d911e08a",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_read",
+      "table": "linex.provider_reconciliation",
+      "version": 20
+    },
+    {
+      "definition_sha256": "f3a5efd997bccc357a05e39cd6392c320739359d2791629260c417d709ac67ab",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_update",
+      "table": "linex.provider_reconciliation",
+      "version": 20
+    },
+    {
+      "definition_sha256": "1b70a65f1b3ddee726205762f19b30a621a47147672ae1bde4a182b4c627abde",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_dispatch_due",
+      "table": "linex.provider_reconciliation_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "9f577c18c233f5887845e8da12a9fd7ffc57a56dde70204a04cf27673932bb77",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_dispatch_read",
+      "table": "linex.provider_reconciliation_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "2f5508937acf65e538b607690761c17088758c3acc326ad1d145a99aae059f99",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_dispatch_issue",
+      "table": "linex.provider_reconciliation_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "3ab4fb12e639aad75321b8f48c405af676e0f2dc673199bab2013c7929c36379",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_dispatch_update",
+      "table": "linex.provider_reconciliation_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "4e9be6b502025ac09341cc0b456fb3ee1c86309835025688d620a5a5531f6c9d",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effects_reconcile_page",
+      "table": "linex.provider_effects",
+      "version": 20
     }
   ],
   "routine_definitions": [
@@ -5426,6 +5586,166 @@
       "name": "task_job_dispatch_update",
       "table": "linex.task_job_dispatch",
       "version": 19
+    },
+    {
+      "definition_sha256": "7be537fe5cb46cde4bf5f7a27d62910004d0ef38e430753ea1a15ca093fb36c3",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effects_issue",
+      "table": "linex.provider_effects",
+      "version": 20
+    },
+    {
+      "definition_sha256": "f3768fb7f84bca449fa6dd5b1b4af4f7d5c4b86893f5f90182597f1ab85c9f5d",
+      "helpers": ["linex.context_is_valid", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effects_work",
+      "table": "linex.provider_effects",
+      "version": 20
+    },
+    {
+      "definition_sha256": "d31b712defcc2af02850bc31e4f702d4a60092829222c4db125277ab7801bad7",
+      "helpers": ["linex.context_is_valid", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effects_update",
+      "table": "linex.provider_effects",
+      "version": 20
+    },
+    {
+      "definition_sha256": "8bcdd32be7587572ff55be187998ac4a224a8ad7f048186a9fb8f2f47472a036",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_attempts_work_read",
+      "table": "linex.provider_effect_attempts",
+      "version": 20
+    },
+    {
+      "definition_sha256": "de0a53a7d69c76f3d9f750b968c567e50f18ca0e0fb64ff7702bbadff2a5b1f5",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_attempts_append",
+      "table": "linex.provider_effect_attempts",
+      "version": 20
+    },
+    {
+      "definition_sha256": "80594ea1af9f86fc3682bf315e53a796b2c1dcac0eeebfeb6eab01bcc035eff1",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_dispatch_due_read",
+      "table": "linex.provider_effect_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "f1e63029e28b6e9263345a4df62b313037e4d692e898ab1a86ff2e88b7c0ade7",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_dispatch_work_read",
+      "table": "linex.provider_effect_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "1d2565527dc7da2c6bb18592ed07fb1556dd7ffbc1be6c54747b8f47cd9f2fe8",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_dispatch_issue",
+      "table": "linex.provider_effect_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "8517d3e261428553698825d98bd656b32516515e75d503d119983c8e9ae2fddb",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effect_dispatch_update",
+      "table": "linex.provider_effect_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "a5001ec8063e24f1425a29333d288231c5225762a01fd30a42a364be6d673524",
+      "helpers": ["linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "plane_connections_effect_read",
+      "table": "linex.plane_connections",
+      "version": 20
+    },
+    {
+      "definition_sha256": "932910e108be15227e99d944f2961543fb23482f2357717b5a295ade0009f574",
+      "helpers": ["linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "plane_connections_effect_lock",
+      "table": "linex.plane_connections",
+      "version": 20
+    },
+    {
+      "definition_sha256": "255921ac44a4afbab43c4e41506fd26e56d517166f216aaf9d25186ff78e7d11",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_issue",
+      "table": "linex.provider_reconciliation",
+      "version": 20
+    },
+    {
+      "definition_sha256": "016ef8a2b73855101ac284b38435de10a31b31bb4c95162171d3401bb84f8e6a",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_issue_read",
+      "table": "linex.provider_reconciliation",
+      "version": 20
+    },
+    {
+      "definition_sha256": "446accefac16666ebec9bce15cc07a799877304e915e7113864070e0d911e08a",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_read",
+      "table": "linex.provider_reconciliation",
+      "version": 20
+    },
+    {
+      "definition_sha256": "f3a5efd997bccc357a05e39cd6392c320739359d2791629260c417d709ac67ab",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_update",
+      "table": "linex.provider_reconciliation",
+      "version": 20
+    },
+    {
+      "definition_sha256": "1b70a65f1b3ddee726205762f19b30a621a47147672ae1bde4a182b4c627abde",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_dispatch_due",
+      "table": "linex.provider_reconciliation_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "9f577c18c233f5887845e8da12a9fd7ffc57a56dde70204a04cf27673932bb77",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_dispatch_read",
+      "table": "linex.provider_reconciliation_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "2f5508937acf65e538b607690761c17088758c3acc326ad1d145a99aae059f99",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_dispatch_issue",
+      "table": "linex.provider_reconciliation_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "3ab4fb12e639aad75321b8f48c405af676e0f2dc673199bab2013c7929c36379",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_reconciliation_dispatch_update",
+      "table": "linex.provider_reconciliation_dispatch",
+      "version": 20
+    },
+    {
+      "definition_sha256": "4e9be6b502025ac09341cc0b456fb3ee1c86309835025688d620a5a5531f6c9d",
+      "helpers": [],
+      "migration": "migrations/00000000000020_transactional_provider_outbox.sql",
+      "name": "provider_effects_reconcile_page",
+      "table": "linex.provider_effects",
+      "version": 20
     }
   ],
   "rust_call_sites": [],

@@ -13,8 +13,8 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 19;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 19;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 20;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 20;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
@@ -55,6 +55,8 @@ const MIGRATION_17: &str =
 const MIGRATION_18: &str =
     include_str!("../../../migrations/00000000000018_task_transition_intents.sql");
 const MIGRATION_19: &str = include_str!("../../../migrations/00000000000019_durable_task_jobs.sql");
+const MIGRATION_20: &str =
+    include_str!("../../../migrations/00000000000020_transactional_provider_outbox.sql");
 
 // Independently pinned from Git commit 83647b5. These are deliberately not
 // derived from Git, the current migration files, or SQLx's embedded migrator.
@@ -215,6 +217,13 @@ pub(crate) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("durable task jobs"),
             MigrationType::Simple,
             MIGRATION_19.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            20,
+            Cow::Borrowed("transactional provider outbox"),
+            MigrationType::Simple,
+            MIGRATION_20.into_sql_str(),
             false,
         ),
     ]);

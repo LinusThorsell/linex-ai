@@ -18,7 +18,7 @@ const TABLES: &[&str] = &[
     "project_setup_label_coordination",
 ];
 const COLUMN_DIGEST: &str = "5539b956af7e4a6eab6a23ca16d126f98a95586387cf7e15b058acab9ec1c4408c7a1005296345ed8a84d9e4b6a21d63";
-const CONSTRAINT_DIGEST: &str = "7064bac85d547eecc32de80a2cb6311d365c4bc3532a18e94d6ee908f51d76fd3488f0fab5eae064c6903d8d3717f8b8";
+const CONSTRAINT_DIGEST: &str = "09491dd03485ff0de97141b531fb1a28bef907a27bcbfcd94aca389fa3b45527d4f6cd41ec85314b1a3703fc85a18a36";
 const INDEX_DIGEST: &str = "9dd7d465ea689beb87fbba6a897004f54084df3d3b12ca121846587291735d52713ca4ef04883161374bb2e52b7c7341";
 
 fn failure() -> PersistenceError {
