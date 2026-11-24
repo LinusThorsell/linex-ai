@@ -272,3 +272,9 @@ Run `make generate` after an intentional Rust contract change. It generates two 
 Run `make generate-check` for read-only verification. It independently generates twice and compares the complete file lists and bytes with the checkout. Drift fails without first rewriting the checkout. `make test` includes this check.
 
 The OpenAPI artifact is not served at runtime. `cargo run --locked -p linex-manager -- openapi` emits its canonical JSON form directly and does not load deployment configuration or initialize tracing.
+
+## Tasks and live updates
+
+The [task API contract](task-api.md) records the M4.6 task list, detail,
+timeline, operation and SSE surfaces, including scope, replay and
+projection rules.

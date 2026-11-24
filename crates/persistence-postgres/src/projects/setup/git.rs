@@ -102,7 +102,7 @@ struct Permission {
     permission: String,
     level: String,
 }
-pub(super) fn decode(value: Option<String>) -> Result<Option<GitSetupResult>, TenancyFailure> {
+pub(crate) fn decode(value: Option<String>) -> Result<Option<GitSetupResult>, TenancyFailure> {
     let Some(value) = value else {
         return Ok(None);
     };

@@ -1,4 +1,4 @@
-//! Independent exact schema-12 project column, constraint and index contract.
+//! Independent exact project column, constraint and index contract.
 use crate::{PersistenceError, PersistenceErrorKind};
 use sha2::{Digest, Sha384};
 use sqlx::postgres::PgConnection;
@@ -6,14 +6,15 @@ use std::fmt::Write as _;
 
 const TABLES: &[&str] = &[
     "project_provider_mappings",
+    "project_task_git_bindings",
     "project_lifecycle_records",
     "project_creation_idempotency",
     "projects",
     "project_role_assignments",
 ];
-const COLUMN_DIGEST: &str = "530c3083150f59e9640e8698ed5c43cbff0940590eb998ba234e312065ed1dc57a87b363247445ab1c2d2b783186dc25";
-const CONSTRAINT_DIGEST: &str = "5e82939a3e09e5bb6e2692a3919e95b4c40ee8cce2f0b2cba8de1f83ebec1f37b23b552d426d3a496fd719f63b821e5b";
-const INDEX_DIGEST: &str = "407602286a075084718aecfa645a255797b24bcf7f7ad3e769e09f6fae564b73b14c16dfe79ef5394a985f049cbf336e";
+const COLUMN_DIGEST: &str = "bf084d37a63ccc550e71bbad733b5bab3fe2e2bb22e442796bb587039702b3a5a870aaf570cbf3abda6390919b0bed0f";
+const CONSTRAINT_DIGEST: &str = "9402bcf7ae5cd803afc263043440a1dbc82a294c7155f7c23b28ce02466a0f1b2a43e2fcd5705167fb135ddeafe89a3b";
+const INDEX_DIGEST: &str = "2ff4eb3f6784cce393387a896f06e6f9864993c94576756702fdaad769d5cebbb40f80fb31eeadb9a18b1742a446e415";
 
 fn failure() -> PersistenceError {
     PersistenceError::new(PersistenceErrorKind::InsecureStructure)

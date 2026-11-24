@@ -157,7 +157,13 @@ async fn serve() -> Result<(), StartupError> {
             ) as Arc<dyn ReadinessProbe>
         },
     );
-    let mut auth_state = authentication_state(&loaded.config, persistence.clone())?;
+    let (stop_background, stopped) = tokio::sync::watch::channel(false);
+    let mut auth_state = authentication_state(
+        &loaded.config,
+        persistence.clone(),
+        keyring.as_ref(),
+        stopped.clone(),
+    )?;
     let github_lifecycle = connection_services(
         &loaded.config,
         persistence.as_ref(),
@@ -191,14 +197,12 @@ async fn serve() -> Result<(), StartupError> {
         .map_err(|_| StartupError::Bind)?;
     let service: IntoMakeServiceWithConnectInfo<_, std::net::SocketAddr> =
         app.into_make_service_with_connect_info();
-    let (stop_background, stopped) = tokio::sync::watch::channel(false);
-    let background = start_background_tasks(persistence, ingestion_processor, stopped);
-    let result = axum::serve(listener, service)
-        .with_graceful_shutdown(async move {
-            shutdown::signal().await;
-            let _ = stop_background.send(true);
-        })
-        .await;
+    let background = start_background_tasks(persistence, ingestion_processor, stopped.clone());
+    let server = axum::serve(listener, service).with_graceful_shutdown(async move {
+        shutdown::signal().await;
+        let _ = stop_background.send(true);
+    });
+    let result = shutdown::drain_http(std::future::IntoFuture::into_future(server), stopped).await;
     for processor in background.into_iter().flatten() {
         let _ = processor.await;
     }
@@ -461,6 +465,8 @@ fn connection_services(
 fn authentication_state(
     config: &ManagerConfig,
     persistence: Option<Arc<PostgresPersistence>>,
+    keyring: Option<&Arc<linex_manager::encryption::Keyring>>,
+    stopped: tokio::sync::watch::Receiver<bool>,
 ) -> Result<Option<AuthState>, StartupError> {
     Ok(match (persistence, config.github_oauth.as_ref()) {
         (Some(persistence), Some(github)) => {
@@ -502,18 +508,32 @@ fn authentication_state(
                 .join("/auth/complete")
                 .map_err(|_| StartupError::Authentication)?
                 .to_string();
-            Some(
-                AuthState::new(
-                    persistence,
-                    Arc::new(provider),
-                    callback_url,
-                    ui_completion_url,
-                    config.runtime.ui_url.origin().ascii_serialization(),
-                    &config.session,
-                    &config.platform_admin_github_ids,
-                )
-                .map_err(|_| StartupError::Authentication)?,
+            let mut auth = AuthState::new(
+                persistence.clone(),
+                Arc::new(provider),
+                callback_url,
+                ui_completion_url,
+                config.runtime.ui_url.origin().ascii_serialization(),
+                &config.session,
+                &config.platform_admin_github_ids,
             )
+            .map_err(|_| StartupError::Authentication)?;
+            if let (Some(encryption), Some(keyring)) = (config.encryption.as_ref(), keyring) {
+                let mut tasks = linex_manager::http::tasks::TaskApi::new(persistence, encryption);
+                tasks.close_streams_when(stopped);
+                tasks.configure_plane_refresh(Arc::new(
+                    linex_application::workflow::plane_refresh::BrowserPlaneRefreshService {
+                        encryption: keyring.clone(),
+                        factory: Arc::new(linex_provider_plane::PlaneFactory),
+                        rate_policy: linex_provider_plane::PlaneAdapter::rate_policy(
+                            config.defaults.plane_critical_reserve,
+                        )
+                        .map_err(|_| StartupError::PlaneIngestion)?,
+                    },
+                ));
+                auth.tasks = Some(tasks);
+            }
+            Some(auth)
         }
         _ => None,
     })

@@ -36,9 +36,28 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE NOT success)
   INTO migration_count, dirty_count
   FROM linex._sqlx_migrations;
-  IF migration_count <> 20 OR dirty_count <> 0
-     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 20 THEN
-    RAISE EXCEPTION 'schema history is not clean at exact version 20';
+  IF migration_count <> 21 OR dirty_count <> 0
+     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 21 THEN
+    RAISE EXCEPTION 'schema history is not clean at exact version 21';
+  END IF;
+
+  IF (SELECT count(*) FROM pg_catalog.pg_attribute attribute
+      WHERE (attribute.attrelid,attribute.attname,attribute.atttypid) IN (
+        ('linex.tasks'::regclass,'work_item_eligibility_setup_at','timestamptz'::regtype),
+        ('linex.tasks'::regclass,'work_item_eligibility_setup_number','bigint'::regtype),
+        ('linex.projects'::regclass,'latest_setup_number','bigint'::regtype)
+      )
+      AND NOT attribute.attnotnull AND NOT attribute.atthasdef AND NOT attribute.attisdropped
+      AND pg_catalog.has_column_privilege('linex_runtime', attribute.attrelid, attribute.attnum, 'UPDATE')
+  ) <> 3 THEN
+    RAISE EXCEPTION 'schema 21 task eligibility setup evidence differs from the expected catalog';
+  END IF;
+
+  IF (SELECT count(*) FROM pg_catalog.pg_policy p
+      JOIN pg_catalog.pg_class c ON c.oid=p.polrelid
+      WHERE c.relnamespace='linex'::regnamespace
+        AND p.polname LIKE '%browser_refresh%') <> 11 THEN
+    RAISE EXCEPTION 'schema 21 browser Plane refresh policy inventory differs';
   END IF;
 
   IF (SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_catalog.pg_namespace WHERE nspname = 'linex')
@@ -82,10 +101,10 @@ BEGIN
         'execution_results','execution_corrections', 'provider_delivery_identities',
         'plane_ingested_deliveries','plane_ingestion_queue','task_git_observations','task_transition_intents','task_job_dispatch','task_jobs',
         'provider_effects','provider_effect_attempts','provider_effect_dispatch',
-        'provider_reconciliation','provider_reconciliation_dispatch'
+        'provider_reconciliation','provider_reconciliation_dispatch','task_sync_health','project_task_git_bindings'
       )
       AND relation.relrowsecurity AND relation.relforcerowsecurity
-  ) <> 74 THEN
+  ) <> 76 THEN
     RAISE EXCEPTION 'Linex tenant-table RLS is not enabled and forced';
   END IF;
 END

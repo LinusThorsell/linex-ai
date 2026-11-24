@@ -1,6 +1,13 @@
 // Generated from openapi/manager-v1.json. Do not edit.
 
-import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
+import type {
+  Client,
+  ClientMeta,
+  Options as Options2,
+  RequestResult,
+  ServerSentEventsResult,
+  TDataShape,
+} from './client';
 import { client } from './client.gen';
 import type {
   AddAdminMemberData,
@@ -15,6 +22,9 @@ import type {
   AddProjectRoleData,
   AddProjectRoleErrors,
   AddProjectRoleResponses,
+  AdminCancelTaskData,
+  AdminCancelTaskErrors,
+  AdminCancelTaskResponses,
   AdminChangeProjectStateData,
   AdminChangeProjectStateErrors,
   AdminChangeProjectStateResponses,
@@ -24,6 +34,9 @@ import type {
   AdminConnectGitInstallationData,
   AdminConnectGitInstallationErrors,
   AdminConnectGitInstallationResponses,
+  AdminContinueTaskData,
+  AdminContinueTaskErrors,
+  AdminContinueTaskResponses,
   AdminCreatePlaneConnectionData,
   AdminCreatePlaneConnectionErrors,
   AdminCreatePlaneConnectionResponses,
@@ -36,6 +49,9 @@ import type {
   AdminEditProjectConfigurationData,
   AdminEditProjectConfigurationErrors,
   AdminEditProjectConfigurationResponses,
+  AdminGetTaskOperationData,
+  AdminGetTaskOperationErrors,
+  AdminGetTaskOperationResponses,
   AdminListGitConnectionsData,
   AdminListGitConnectionsErrors,
   AdminListGitConnectionsResponses,
@@ -102,13 +118,31 @@ import type {
   AdminRequestPlaneOperationData,
   AdminRequestPlaneOperationErrors,
   AdminRequestPlaneOperationResponses,
+  AdminRequestTaskMergeData,
+  AdminRequestTaskMergeErrors,
+  AdminRequestTaskMergeResponses,
+  AdminRestartTaskData,
+  AdminRestartTaskErrors,
+  AdminRestartTaskResponses,
   AdminRestoreProjectData,
   AdminRestoreProjectErrors,
   AdminRestoreProjectResponses,
+  AdminRetryTaskData,
+  AdminRetryTaskErrors,
+  AdminRetryTaskResponses,
   AdminStartProjectSetupData,
   AdminStartProjectSetupErrors,
   AdminStartProjectSetupResponses,
+  AdminStartTaskData,
+  AdminStartTaskErrors,
+  AdminStartTaskResponses,
+  AdminSteerTaskData,
+  AdminSteerTaskErrors,
+  AdminSteerTaskResponses,
   CallbackData,
+  CancelTaskData,
+  CancelTaskErrors,
+  CancelTaskResponses,
   ChangeAdminMemberData,
   ChangeAdminMemberErrors,
   ChangeAdminMemberResponses,
@@ -130,6 +164,9 @@ import type {
   ConsumeCompletionData,
   ConsumeCompletionErrors,
   ConsumeCompletionResponses,
+  ContinueTaskData,
+  ContinueTaskErrors,
+  ContinueTaskResponses,
   CreateAuthorizationData,
   CreateAuthorizationErrors,
   CreateAuthorizationResponses,
@@ -154,9 +191,15 @@ import type {
   GetAdminOrganizationData,
   GetAdminOrganizationErrors,
   GetAdminOrganizationResponses,
+  GetAdminTaskData,
+  GetAdminTaskErrors,
+  GetAdminTaskResponses,
   GetAdminUserData,
   GetAdminUserErrors,
   GetAdminUserResponses,
+  GetDeveloperTaskData,
+  GetDeveloperTaskErrors,
+  GetDeveloperTaskResponses,
   GetLivenessData,
   GetLivenessResponses,
   GetOrganizationData,
@@ -168,6 +211,12 @@ import type {
   GetReadinessData,
   GetReadinessErrors,
   GetReadinessResponses,
+  GetTaskData,
+  GetTaskErrors,
+  GetTaskOperationData,
+  GetTaskOperationErrors,
+  GetTaskOperationResponses,
+  GetTaskResponses,
   GithubLifecycleDeliveryData,
   GithubLifecycleDeliveryErrors,
   GithubLifecycleDeliveryResponses,
@@ -181,9 +230,18 @@ import type {
   ListAdminProjectRolesData,
   ListAdminProjectRolesErrors,
   ListAdminProjectRolesResponses,
+  ListAdminTaskEventsData,
+  ListAdminTaskEventsErrors,
+  ListAdminTaskEventsResponses,
+  ListAdminTasksData,
+  ListAdminTasksErrors,
+  ListAdminTasksResponses,
   ListCurrentOrganizationsData,
   ListCurrentOrganizationsErrors,
   ListCurrentOrganizationsResponses,
+  ListDeveloperTaskEventsData,
+  ListDeveloperTaskEventsErrors,
+  ListDeveloperTaskEventsResponses,
   ListGitConnectionsData,
   ListGitConnectionsErrors,
   ListGitConnectionsResponses,
@@ -205,6 +263,12 @@ import type {
   ListProjectsData,
   ListProjectsErrors,
   ListProjectsResponses,
+  ListTaskEventsData,
+  ListTaskEventsErrors,
+  ListTaskEventsResponses,
+  ListTasksData,
+  ListTasksErrors,
+  ListTasksResponses,
   LogoutData,
   LogoutErrors,
   LogoutResponses,
@@ -289,12 +353,39 @@ import type {
   RequestPlaneOperationData,
   RequestPlaneOperationErrors,
   RequestPlaneOperationResponses,
+  RequestTaskMergeData,
+  RequestTaskMergeErrors,
+  RequestTaskMergeResponses,
+  RestartTaskData,
+  RestartTaskErrors,
+  RestartTaskResponses,
   RestoreProjectData,
   RestoreProjectErrors,
   RestoreProjectResponses,
+  RetryTaskData,
+  RetryTaskErrors,
+  RetryTaskResponses,
   StartProjectSetupData,
   StartProjectSetupErrors,
   StartProjectSetupResponses,
+  StartTaskData,
+  StartTaskErrors,
+  StartTaskResponses,
+  SteerTaskData,
+  SteerTaskErrors,
+  SteerTaskResponses,
+  StreamAdminTaskEventsData,
+  StreamAdminTaskEventsErrors,
+  StreamAdminTaskEventsResponse,
+  StreamAdminTaskEventsResponses,
+  StreamDeveloperTaskEventsData,
+  StreamDeveloperTaskEventsErrors,
+  StreamDeveloperTaskEventsResponse,
+  StreamDeveloperTaskEventsResponses,
+  StreamTaskEventsData,
+  StreamTaskEventsErrors,
+  StreamTaskEventsResponse,
+  StreamTaskEventsResponses,
   SuspendOrganizationData,
   SuspendOrganizationErrors,
   SuspendOrganizationResponses,
@@ -1076,6 +1167,144 @@ export const suspendOrganization = <ThrowOnError extends boolean = false>(
     },
   });
 
+export const listAdminTasks = <ThrowOnError extends boolean = false>(
+  options: Options<ListAdminTasksData, ThrowOnError>,
+): RequestResult<ListAdminTasksResponses, ListAdminTasksErrors, ThrowOnError> =>
+  (options.client ?? client).get<ListAdminTasksResponses, ListAdminTasksErrors, ThrowOnError>({
+    url: '/api/v1/admin/organizations/{organization_id}/tasks',
+    ...options,
+  });
+
+export const getAdminTask = <ThrowOnError extends boolean = false>(
+  options: Options<GetAdminTaskData, ThrowOnError>,
+): RequestResult<GetAdminTaskResponses, GetAdminTaskErrors, ThrowOnError> =>
+  (options.client ?? client).get<GetAdminTaskResponses, GetAdminTaskErrors, ThrowOnError>({
+    url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}',
+    ...options,
+  });
+
+export const adminCancelTask = <ThrowOnError extends boolean = false>(
+  options: Options<AdminCancelTaskData, ThrowOnError>,
+): RequestResult<AdminCancelTaskResponses, AdminCancelTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<AdminCancelTaskResponses, AdminCancelTaskErrors, ThrowOnError>({
+    url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/cancel',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const adminContinueTask = <ThrowOnError extends boolean = false>(
+  options: Options<AdminContinueTaskData, ThrowOnError>,
+): RequestResult<AdminContinueTaskResponses, AdminContinueTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AdminContinueTaskResponses,
+    AdminContinueTaskErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/continue',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const adminRequestTaskMerge = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRequestTaskMergeData, ThrowOnError>,
+): RequestResult<AdminRequestTaskMergeResponses, AdminRequestTaskMergeErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AdminRequestTaskMergeResponses,
+    AdminRequestTaskMergeErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/merge',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const adminRestartTask = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRestartTaskData, ThrowOnError>,
+): RequestResult<AdminRestartTaskResponses, AdminRestartTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<AdminRestartTaskResponses, AdminRestartTaskErrors, ThrowOnError>({
+    url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/restart',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const adminRetryTask = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRetryTaskData, ThrowOnError>,
+): RequestResult<AdminRetryTaskResponses, AdminRetryTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<AdminRetryTaskResponses, AdminRetryTaskErrors, ThrowOnError>({
+    url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/retry',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const adminStartTask = <ThrowOnError extends boolean = false>(
+  options: Options<AdminStartTaskData, ThrowOnError>,
+): RequestResult<AdminStartTaskResponses, AdminStartTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<AdminStartTaskResponses, AdminStartTaskErrors, ThrowOnError>({
+    url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/start',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const adminSteerTask = <ThrowOnError extends boolean = false>(
+  options: Options<AdminSteerTaskData, ThrowOnError>,
+): RequestResult<AdminSteerTaskResponses, AdminSteerTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<AdminSteerTaskResponses, AdminSteerTaskErrors, ThrowOnError>({
+    url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/steer',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const listAdminTaskEvents = <ThrowOnError extends boolean = false>(
+  options: Options<ListAdminTaskEventsData, ThrowOnError>,
+): RequestResult<ListAdminTaskEventsResponses, ListAdminTaskEventsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListAdminTaskEventsResponses,
+    ListAdminTaskEventsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/events', ...options });
+
+export const adminGetTaskOperation = <ThrowOnError extends boolean = false>(
+  options: Options<AdminGetTaskOperationData, ThrowOnError>,
+): RequestResult<AdminGetTaskOperationResponses, AdminGetTaskOperationErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    AdminGetTaskOperationResponses,
+    AdminGetTaskOperationErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/operations/{operation_id}',
+    ...options,
+  });
+
+export const streamAdminTaskEvents = <ThrowOnError extends boolean = false>(
+  options: Options<StreamAdminTaskEventsData, ThrowOnError, StreamAdminTaskEventsResponse>,
+): Promise<ServerSentEventsResult<StreamAdminTaskEventsResponses>> =>
+  (options.client ?? client).sse.get<
+    StreamAdminTaskEventsResponses,
+    StreamAdminTaskEventsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/stream', ...options });
+
 /**
  * Inspect a user by an already known internal ID through an audited admin path.
  */
@@ -1753,6 +1982,157 @@ export const changeProjectState = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+export const listTasks = <ThrowOnError extends boolean = false>(
+  options: Options<ListTasksData, ThrowOnError>,
+): RequestResult<ListTasksResponses, ListTasksErrors, ThrowOnError> =>
+  (options.client ?? client).get<ListTasksResponses, ListTasksErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks',
+    ...options,
+  });
+
+export const getTask = <ThrowOnError extends boolean = false>(
+  options: Options<GetTaskData, ThrowOnError>,
+): RequestResult<GetTaskResponses, GetTaskErrors, ThrowOnError> =>
+  (options.client ?? client).get<GetTaskResponses, GetTaskErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks/{task_id}',
+    ...options,
+  });
+
+export const cancelTask = <ThrowOnError extends boolean = false>(
+  options: Options<CancelTaskData, ThrowOnError>,
+): RequestResult<CancelTaskResponses, CancelTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<CancelTaskResponses, CancelTaskErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/cancel',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const continueTask = <ThrowOnError extends boolean = false>(
+  options: Options<ContinueTaskData, ThrowOnError>,
+): RequestResult<ContinueTaskResponses, ContinueTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<ContinueTaskResponses, ContinueTaskErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/continue',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const requestTaskMerge = <ThrowOnError extends boolean = false>(
+  options: Options<RequestTaskMergeData, ThrowOnError>,
+): RequestResult<RequestTaskMergeResponses, RequestTaskMergeErrors, ThrowOnError> =>
+  (options.client ?? client).post<RequestTaskMergeResponses, RequestTaskMergeErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/merge',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const restartTask = <ThrowOnError extends boolean = false>(
+  options: Options<RestartTaskData, ThrowOnError>,
+): RequestResult<RestartTaskResponses, RestartTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<RestartTaskResponses, RestartTaskErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/restart',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const retryTask = <ThrowOnError extends boolean = false>(
+  options: Options<RetryTaskData, ThrowOnError>,
+): RequestResult<RetryTaskResponses, RetryTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<RetryTaskResponses, RetryTaskErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/retry',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const startTask = <ThrowOnError extends boolean = false>(
+  options: Options<StartTaskData, ThrowOnError>,
+): RequestResult<StartTaskResponses, StartTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<StartTaskResponses, StartTaskErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/start',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const steerTask = <ThrowOnError extends boolean = false>(
+  options: Options<SteerTaskData, ThrowOnError>,
+): RequestResult<SteerTaskResponses, SteerTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<SteerTaskResponses, SteerTaskErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/steer',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const getDeveloperTask = <ThrowOnError extends boolean = false>(
+  options: Options<GetDeveloperTaskData, ThrowOnError>,
+): RequestResult<GetDeveloperTaskResponses, GetDeveloperTaskErrors, ThrowOnError> =>
+  (options.client ?? client).get<GetDeveloperTaskResponses, GetDeveloperTaskErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/details',
+    ...options,
+  });
+
+export const listDeveloperTaskEvents = <ThrowOnError extends boolean = false>(
+  options: Options<ListDeveloperTaskEventsData, ThrowOnError>,
+): RequestResult<ListDeveloperTaskEventsResponses, ListDeveloperTaskEventsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListDeveloperTaskEventsResponses,
+    ListDeveloperTaskEventsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/details/events', ...options });
+
+export const streamDeveloperTaskEvents = <ThrowOnError extends boolean = false>(
+  options: Options<StreamDeveloperTaskEventsData, ThrowOnError, StreamDeveloperTaskEventsResponse>,
+): Promise<ServerSentEventsResult<StreamDeveloperTaskEventsResponses>> =>
+  (options.client ?? client).sse.get<
+    StreamDeveloperTaskEventsResponses,
+    StreamDeveloperTaskEventsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/details/stream', ...options });
+
+export const listTaskEvents = <ThrowOnError extends boolean = false>(
+  options: Options<ListTaskEventsData, ThrowOnError>,
+): RequestResult<ListTaskEventsResponses, ListTaskEventsErrors, ThrowOnError> =>
+  (options.client ?? client).get<ListTaskEventsResponses, ListTaskEventsErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/events',
+    ...options,
+  });
+
+export const getTaskOperation = <ThrowOnError extends boolean = false>(
+  options: Options<GetTaskOperationData, ThrowOnError>,
+): RequestResult<GetTaskOperationResponses, GetTaskOperationErrors, ThrowOnError> =>
+  (options.client ?? client).get<GetTaskOperationResponses, GetTaskOperationErrors, ThrowOnError>({
+    url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/operations/{operation_id}',
+    ...options,
+  });
+
+export const streamTaskEvents = <ThrowOnError extends boolean = false>(
+  options: Options<StreamTaskEventsData, ThrowOnError, StreamTaskEventsResponse>,
+): Promise<ServerSentEventsResult<StreamTaskEventsResponses>> =>
+  (options.client ?? client).sse.get<
+    StreamTaskEventsResponses,
+    StreamTaskEventsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/stream', ...options });
 
 /**
  * Read the minimal operational project projection available to a Viewer.

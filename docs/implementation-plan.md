@@ -1498,6 +1498,109 @@ The SQL change is forward migration 20. Migrations 1–19 and their executable
 bindings were preserved. Migration 20 and its binding now join the freeze.
 Later SQL corrections require migration 21 or later.
 
+### M4.6 implementation record — complete
+
+[ADR-0028](adr/0028-task-api-and-replay.md) and the [task API
+contract](development/task-api.md) record the task query and replay decisions.
+Forward migration 21 adds safe metadata, keyset indexes, and an atomic,
+forced-RLS completion-health projection. It also adds the scoped GitHub
+binding, eleven task-scoped browser refresh policies, and the refresh audit
+action. Retained metadata without a qualified observation remains unknown.
+Migrations 1–21 and their executable bindings are frozen.
+
+The Manager wires task lists, operational and Developer detail and timeline,
+reasoned administrator routes, all six task commands, operation reads, and SSE
+to scoped browser sessions and PostgreSQL. Eligibility-dependent commands
+require a recent independently verified Plane observation. A retry with
+potential branch history requires trusted Git ancestry evidence. The leased
+Plane reader can renew expiry independently of display metadata ordering,
+including for responses without a provider timestamp. After a webhook secret
+rotation, the reader can still observe lifecycle changes for an existing task
+while current setup proof is required to qualify browser commands.
+[ADR-0029](adr/0029-plane-task-eligibility-observations.md)
+
+Migration 21 includes the qualifying setup timestamp in each retained Plane
+eligibility proof. Both the action projection and command acceptance check
+its existing five-minute window alongside ticket freshness. The HTTP contract
+covers those independent expiry cases. [ADR-0030](adr/0030-task-eligibility-setup-freshness.md)
+
+The setup admission transaction also records the latest operation number on
+the project. A signed Plane observation retains the operation number that
+qualified it. The command path compares the two numbers, so a newly queued
+setup operation invalidates earlier proofs immediately across pools.
+[ADR-0031](adr/0031-task-eligibility-setup-operation.md)
+
+Migration 21 backfills the project-scoped GitHub binding from the latest
+retained setup and matching repository. Each admitted setup records the
+current binding. Verified GitHub catalog changes invalidate affected bindings
+in the same transaction. The browser command path uses the scoped record to
+deny readiness-dependent actions immediately. The two-pool regression preserves
+Continue after an unrelated removal. After the selected repository is removed,
+the rejection includes `409 project_not_ready`, the current task revision and
+the Cancel action. [ADR-0032](adr/0032-task-github-binding-invalidation.md)
+
+Browser command acceptance checks the current GitHub binding and persisted
+Plane eligibility when an application caller supplies a verified ticket.
+The retained-branch Retry contract supplies trusted ancestry independently
+and checks the pinned settings, retained lineage, and exact replay across pools.
+
+The integration suite runs a browser command contract on verified workflow
+fixtures, checks the corresponding jobs and lineage, and rereads applied,
+failed and superseded operations through a separate Manager pool. It tests
+pagination across tied creation times and priority bands with an insert
+from another pool between pages. It also reads completion sync health through
+REST and SSE as a Viewer while a separate runtime pool commits a delivery
+failure. The task contract records the remaining qualification and M4.7 and
+M9 ownership.
+
+The HTTP contract faults the final audit write for Start and Cancel,
+compares the full task write set before and after failure, and reuses the
+command keys to prove the successful path commits jobs and provider effects.
+
+The administrator HTTP contract exercises the separate detail, command,
+operation and stream paths and checks that a changed audit reason conflicts
+with an existing idempotency key. Runtime-role tests verify that operation
+reads audit the exact operation and withhold the result if auditing fails.
+
+The task HTTP vertical verifies that normalized filters resume across replicas
+and that a cursor fails when moved to another filter, tenant or administrator
+audience. It captures Manager request logs and checks that private task
+inputs stay out of logs, errors and resync frames.
+
+The stream rechecks replay lag before delivering buffered frames. The HTTP
+vertical covers an overrun with an unread initial snapshot and an overrun
+mid-page with a buffered event. It removes a project assignment on one Manager
+and checks that the existing Viewer stream closes on another Manager. A
+reconnect with the last authorized position returns `404 not_found`.
+
+Committed notification candidates have the same identity across pools.
+The integration contract removes a recipient's project role through one
+pool and denies the next candidate read on the other using the earlier grant.
+
+`make fmt`, `make lint`, `make test-unit`, `make generate-check`, and
+`git diff --check` passed. `make compose-smoke` passed migration 21 and
+startup readiness. Schema 21 has 76 forced-RLS tables and 211 policies.
+The full `make test-integration` run passed all fourteen PostgreSQL contracts
+and both Manager HTTP verticals. It covered clean and every-prefix upgrades,
+populated schema-20 data, exact catalogs and grants, runtime RLS, and unforced
+query plans. The rate-reservation fixture gives each of its twelve contenders
+a connection across its two independent pools. The setup fixture has a seven-minute
+window for its original checks plus the three refresh scenarios. The independent
+ADR-0016 boundary and migration freeze checks passed through `make lint`.
+
+The product owner approved a task-scoped Plane credential path for
+idle-task eligibility refresh. Manager rechecks the original session and
+current project authority before checkout and again before command acceptance.
+The HTTP contract verifies the existing shared rate limit, a durable ineligible
+verdict, substituted resource rejection, and a session revoked after the adapter's
+last check. It accepts a correctly scoped refresh and reads the operation and
+replays the receipt through another Manager pool. The PostgreSQL fixture verifies
+the admission audit and the live-session, role, and task-revision gates.
+[ADR-0033](adr/0033-browser-task-plane-eligibility-refresh.md)
+Retry with potential retained branch history depends on the trusted Git
+ancestry producer owned by M8.2 and M8.5a. M4.7 consumes the committed task,
+command, job, outbox, and stream contracts.
+
 ## Milestone 5 — Credentials and secrets
 
 | Package                                                        | Relevant spec       | Dependencies     | Concrete deliverables                                                                                                                                                    | Required tests                                                                                                  | Completion criteria                                                                                              | Security implications                                                                                         |

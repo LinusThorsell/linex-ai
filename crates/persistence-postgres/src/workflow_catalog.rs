@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 const TABLES: &[&str] = &[
     "provider_delivery_identities",
     "tasks",
+    "task_sync_health",
     "task_deliveries",
     "task_commands",
     "task_events",
@@ -20,9 +21,9 @@ const TABLES: &[&str] = &[
     "execution_results",
     "execution_corrections",
 ];
-const COLUMN_DIGEST: &str = "18459c9bc4e07c7775bfc1fede3d42abfc3d1708950cbf1b8939dc830bbd9330aae0addd38f7241432a1e193b1738862";
-const CONSTRAINT_DIGEST: &str = "9f286fec5d6a76c70cc126880e255ae94f4c6c47c85b4d85990e362768c58ad2530c722232b0cbb42dc7c2f59e257c5c";
-const INDEX_DIGEST: &str = "52b284ad08cabedd6589fba13368433e783964cc5c510621a00a5a0163f03f67c7356932d117b8b45ddcca29f05039c3";
+const COLUMN_DIGEST: &str = "4fce5234a747ad360edb7e1fbeb8c6659a03714454cc7c65534b684e125f84a70337e3a4c4a3e0fc976779759566c9b0";
+const CONSTRAINT_DIGEST: &str = "8c3127b4a001b6012dfd56c2f3d2edce47fb20060afd365f61f6b480edcded3642603e073b2ee58d74e481ae578b96c4";
+const INDEX_DIGEST: &str = "3f31dbc55939d02b4e02afd4fcd569c38b78b68a901e0f7fe3eb11166b84b510f935cfcbfc9d2793d1bbbe8821f743c0";
 
 fn failure() -> PersistenceError {
     PersistenceError::new(PersistenceErrorKind::InsecureStructure)

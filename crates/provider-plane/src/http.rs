@@ -594,12 +594,16 @@ struct WorkItemDto {
     assignees: Vec<String>,
     labels: Vec<String>,
     updated_at: Option<String>,
+    priority: Option<String>,
+    created_by: Option<String>,
 }
 #[derive(Deserialize)]
 struct StateDto {
     group: String,
 }
 fn normalize_item(item: WorkItemDto, scope: &ResourceScope) -> Result<WorkItem, ProviderFailure> {
+    use linex_application::workflow::queries::{TicketListMetadata, TicketPriority};
+
     let op = Operation::TicketRead;
     validate_uuid(&item.id, op)?;
     let (_, project) = split_project_scope(scope, op)?;
@@ -626,6 +630,20 @@ fn normalize_item(item: WorkItemDto, scope: &ResourceScope) -> Result<WorkItem, 
             id: ExternalId::new(item.id).map_err(|_| invalid())?,
         },
         title: UntrustedText::new(item.name).map_err(|_| invalid())?,
+        list_metadata: TicketListMetadata {
+            priority: match item.priority.as_deref() {
+                Some("urgent") => Some(TicketPriority::Urgent),
+                Some("high") => Some(TicketPriority::High),
+                Some("medium") => Some(TicketPriority::Medium),
+                Some("low") => Some(TicketPriority::Low),
+                Some("none") => Some(TicketPriority::None),
+                _ => None,
+            },
+            author: item
+                .created_by
+                .filter(|id| validate_uuid(id, op).is_ok())
+                .and_then(|id| ExternalId::new(id).ok()),
+        },
         description: item
             .description_html
             .filter(|s| !s.is_empty())

@@ -38,6 +38,27 @@ use linex_domain::{
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 
 type Tx<'a> = Transaction<'a, Postgres>;
+async fn invalidate_task_git_bindings(
+    tx: &mut Tx<'_>,
+    org: OrganizationId,
+    connection: ProviderConnectionId,
+    repositories: Option<&[i64]>,
+) -> Result<(), TenancyFailure> {
+    // RLS admits only rows whose pinned GitHub facts differ from the catalog.
+    sqlx::query(
+        "UPDATE linex.project_task_git_bindings SET invalidated=true
+         WHERE organization_id=$1 AND github_connection_id=$2 AND NOT invalidated
+           AND ($3::bigint[] IS NULL OR github_repository_id=ANY($3))",
+    )
+    .bind(org.as_uuid())
+    .bind(connection.as_uuid())
+    .bind(repositories)
+    .execute(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(())
+}
+
 fn unavailable(_: sqlx::Error) -> TenancyFailure {
     TenancyFailure::Unavailable
 }

@@ -7,8 +7,10 @@ mod operations;
 mod overview;
 mod webhook;
 use super::{Access, ProjectFailure};
+pub(crate) use git::decode as decode_git_setup;
 use linex_application::{TenancyFailure, project_setup::service::SetupAuthority};
 pub(crate) use operations::current as current_setup;
+pub(crate) use overview::decode_catalog;
 pub(crate) use overview::observed_trigger_for_existing_task;
 pub(crate) use overview::overview as stored_setup;
 

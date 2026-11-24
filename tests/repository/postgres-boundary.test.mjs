@@ -98,8 +98,20 @@ test('fixed M2R.1 policy remains immutable while generated evidence includes M3 
   assert.equal(observations.routine_definitions.length, 15);
   assert.equal(observations.trigger_definitions.length, 0);
   assert.equal(observations.rust_call_sites.length, 0);
-  assert.equal(observations.rls_policy_references.length, 200);
-  assert.equal(observations.final_rls_policies.length, 193);
+  assert.equal(observations.rls_policy_references.length, 218);
+  assert.equal(observations.final_rls_policies.length, 211);
+  assert.deepEqual(
+    observations.final_rls_policies
+      .filter(({ table }) => table === 'linex.project_task_git_bindings')
+      .map(({ name }) => name)
+      .sort(),
+    [
+      'project_task_git_bindings_invalidate',
+      'project_task_git_bindings_read',
+      'project_task_git_bindings_record',
+      'project_task_git_bindings_replace',
+    ],
+  );
   assert.equal(observations.routine_grants.length, 22);
   assert.equal(observations.catalog_references.length, 17);
   assert.equal(

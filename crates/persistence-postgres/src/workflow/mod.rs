@@ -2,7 +2,11 @@
 use linex_application::workflow::require_workflow_access;
 mod execution;
 mod jobs;
+mod operations;
 mod outbox;
+mod queries;
+#[cfg(test)]
+pub(crate) use queries::explain_list;
 mod records;
 mod transitions;
 use crate::{

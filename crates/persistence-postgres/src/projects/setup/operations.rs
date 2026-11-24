@@ -383,8 +383,14 @@ impl PostgresPersistence {
             ConnectionOperationId::from_uuid(id).map_err(invalid)?
         } else {
             let id = ConnectionOperationId::generate();
-            sqlx::query("INSERT INTO linex.project_setup_operations(id,organization_id,project_id,actor_user_id,administrative_reason,project_revision,settings_id,plane_connection_id,plane_connection_revision,plane_credential_version,github_connection_id,github_connection_revision,github_repository_observation,webhook_secret_version,state,fence,attempts,created_at,number) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'pending',0,0,clock_timestamp(),(SELECT COALESCE(max(number),0)+1 FROM linex.project_setup_operations WHERE organization_id=$2 AND project_id=$3))")
-                .bind(id.as_uuid()).bind(org.as_uuid()).bind(project.as_uuid()).bind(a.actor().as_uuid()).bind(a.reason().map(AdministrativeReason::as_str)).bind(binding.project_revision.get()).bind(binding.settings_id.as_uuid()).bind(binding.plane_connection_id.as_uuid()).bind(binding.plane_connection_revision.get()).bind(binding.plane_credential_version.as_uuid()).bind(binding.github_connection_id.as_uuid()).bind(binding.github_connection_revision.get()).bind(binding.github_repository_observation.map(ConnectionOperationId::as_uuid)).bind(binding.webhook_secret_version.map(CredentialVersionId::as_uuid)).execute(&mut *tx).await.map_err(db)?;
+            let number: i64 = sqlx::query_scalar("INSERT INTO linex.project_setup_operations(id,organization_id,project_id,actor_user_id,administrative_reason,project_revision,settings_id,plane_connection_id,plane_connection_revision,plane_credential_version,github_connection_id,github_connection_revision,github_repository_observation,webhook_secret_version,state,fence,attempts,created_at,number) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'pending',0,0,clock_timestamp(),(SELECT COALESCE(max(number),0)+1 FROM linex.project_setup_operations WHERE organization_id=$2 AND project_id=$3)) RETURNING number")
+                .bind(id.as_uuid()).bind(org.as_uuid()).bind(project.as_uuid()).bind(a.actor().as_uuid()).bind(a.reason().map(AdministrativeReason::as_str)).bind(binding.project_revision.get()).bind(binding.settings_id.as_uuid()).bind(binding.plane_connection_id.as_uuid()).bind(binding.plane_connection_revision.get()).bind(binding.plane_credential_version.as_uuid()).bind(binding.github_connection_id.as_uuid()).bind(binding.github_connection_revision.get()).bind(binding.github_repository_observation.map(ConnectionOperationId::as_uuid)).bind(binding.webhook_secret_version.map(CredentialVersionId::as_uuid)).fetch_one(&mut *tx).await.map_err(db)?;
+            let updated = sqlx::query("UPDATE linex.projects SET latest_setup_number=$3 WHERE organization_id=$1 AND id=$2")
+                .bind(org.as_uuid()).bind(project.as_uuid()).bind(number).execute(&mut *tx).await.map_err(db)?.rows_affected();
+            if updated != 1 {
+                return Err(TenancyFailure::Forbidden);
+            }
+            record_task_git_binding(&mut tx, &binding, number).await?;
             audit(
                 &mut tx,
                 &a,
@@ -513,6 +519,44 @@ impl PostgresPersistence {
         Ok(Some(lease))
     }
 }
+async fn record_task_git_binding(
+    tx: &mut Tx<'_>,
+    binding: &SetupBinding,
+    number: i64,
+) -> Result<(), TenancyFailure> {
+    let org = binding.organization_id.as_uuid();
+    let project = binding.project_id.as_uuid();
+    sqlx::query(
+        "DELETE FROM linex.project_task_git_bindings WHERE organization_id=$1 AND project_id=$2",
+    )
+    .bind(org)
+    .bind(project)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    sqlx::query(
+        "INSERT INTO linex.project_task_git_bindings
+         (organization_id,project_id,setup_number,github_connection_id,github_repository_id,
+          github_connection_revision,github_repository_observation,invalidated)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,false)",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(number)
+    .bind(binding.github_connection_id.as_uuid())
+    .bind(binding.github_repository_id)
+    .bind(binding.github_connection_revision.get())
+    .bind(
+        binding
+            .github_repository_observation
+            .map(ConnectionOperationId::as_uuid),
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
 impl ProjectSetupRepository for PostgresPersistence {
     fn overview(
         &self,

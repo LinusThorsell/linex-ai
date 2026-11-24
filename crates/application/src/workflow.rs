@@ -15,7 +15,10 @@ use linex_domain::{
 };
 use thiserror::Error;
 pub mod jobs;
+pub mod operations;
 pub mod outbox;
+pub mod plane_refresh;
+pub mod queries;
 pub mod reconciliation;
 pub mod transitions;
 
@@ -27,8 +30,17 @@ pub enum WorkflowFailure {
     History(#[from] HistoryError),
     #[error("conflicting workflow identity")]
     Conflict,
+    #[error("conflicting browser idempotency identity")]
+    IdempotencyConflict,
+    #[error("browser session is no longer current")]
+    SessionInvalid,
     #[error("execution prerequisite unavailable")]
     PrerequisiteUnavailable,
+    #[error("Plane eligibility verification was rate limited")]
+    PlaneRateLimited {
+        reset_at: Option<UtcTimestamp>,
+        retry_after_seconds: Option<u32>,
+    },
     #[error("stale workflow observation")]
     StaleObservation,
     #[error("retained branch is missing or divergent")]

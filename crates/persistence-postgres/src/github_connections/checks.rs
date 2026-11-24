@@ -325,6 +325,7 @@ pub(super) async fn remove(
     cancel_other_operations(&mut tx, &a, c, None, GitHealthCode::Removed).await?;
     sqlx::query("UPDATE linex.github_repositories SET health='removed',invalidated_at=clock_timestamp() WHERE organization_id=$1 AND connection_id=$2").bind(org.as_uuid()).bind(c.as_uuid()).execute(&mut *tx).await.map_err(unavailable)?;
     sqlx::query("UPDATE linex.github_connections SET state='removed',removed_at=clock_timestamp(),revision=revision+1,generation=generation+1 WHERE organization_id=$1 AND id=$2").bind(org.as_uuid()).bind(c.as_uuid()).execute(&mut *tx).await.map_err(unavailable)?;
+    super::invalidate_task_git_bindings(&mut tx, org, c, None).await?;
     audit(&mut tx, &a, "github.connection.remove", c).await?;
     tx.commit().await.map_err(unavailable)?;
     Ok(())
@@ -522,6 +523,15 @@ pub(super) async fn finish(
         if let Some(repository) = outcome.repository {
             sqlx::query("UPDATE linex.github_repositories SET display_name=$4,default_branch=$5,archived=$6,disabled=$7 WHERE organization_id=$1 AND connection_id=$2 AND external_id=$3")
                 .bind(org.as_uuid()).bind(l.connection_id.as_uuid()).bind(repository_id).bind(repository.display_name.as_str()).bind(repository.default_ref.as_ref().map(RefName::as_str)).bind(repository.archived).bind(repository.disabled).execute(&mut *tx).await.map_err(unavailable)?;
+        }
+        if state != "pending" {
+            super::invalidate_task_git_bindings(
+                &mut tx,
+                org,
+                l.connection_id,
+                Some(&[repository_id]),
+            )
+            .await?;
         }
     }
     audit_operation(

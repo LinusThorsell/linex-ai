@@ -1,9 +1,11 @@
 //! Authoritative task transitions and their durable effects.
 pub(super) mod claims;
 mod commands;
+pub(super) use commands::available_actions;
 mod git;
 mod lifecycle;
 pub(super) mod observations;
+mod plane_refresh;
 
 pub(crate) use lifecycle::{consume_project_barrier, observe_plane, suspend_organization};
 

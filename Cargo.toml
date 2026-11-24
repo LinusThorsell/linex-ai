@@ -12,6 +12,7 @@ version = "0.1.0"
 [workspace.dependencies]
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
 base64 = { version = "=0.22.1", default-features = false, features = ["alloc"] }
+futures-util = { version = "=0.3.34", default-features = false }
 getrandom = { version = "=0.4.3", default-features = false }
 idna = { version = "=1.1.0", default-features = false, features = ["alloc", "compiled_data"] }
 ipnet = { version = "=2.12.1", default-features = false, features = ["std"] }

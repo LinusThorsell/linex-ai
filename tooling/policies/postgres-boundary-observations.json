@@ -4,7 +4,7 @@
   "authority": "tooling/policies/postgres-boundary-policy.json",
   "catalog_references": [
     {
-      "line": 993,
+      "line": 1083,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.can_access_organization(uuid)/function": 1
@@ -12,7 +12,7 @@
       "text_sha256": "5783f5add9dfecab0fcd9d2e206655564ac7a248a54e830d36b25741db89eb4c"
     },
     {
-      "line": 997,
+      "line": 1087,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -20,7 +20,7 @@
       "text_sha256": "024aa42cde93148df257ec3eb4f4e1534d401be5fcaa2f8d22976bdbce14421e"
     },
     {
-      "line": 1001,
+      "line": 1091,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_can_access_user(uuid)/function": 1
@@ -28,7 +28,7 @@
       "text_sha256": "f4bf15b466ab7696c0e3be1c09df4f88c5a7509f12bff1d9bf72aa5a03a8afef"
     },
     {
-      "line": 1005,
+      "line": 1095,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_is_valid()/function": 1
@@ -36,7 +36,7 @@
       "text_sha256": "2654b870a920a8968590446ff891d5c8df2313b2262016a5fc5b683ea80ad36e"
     },
     {
-      "line": 1009,
+      "line": 1099,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_organization_id()/function": 1
@@ -44,7 +44,7 @@
       "text_sha256": "237023c279d1a6c317418fe4120c0ce297cbd4a828fbd6f53cb12264e90e324c"
     },
     {
-      "line": 1013,
+      "line": 1103,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_id()/function": 1
@@ -52,7 +52,7 @@
       "text_sha256": "c84df542b82d501a194d558b4e495dd4fa883cedad1b8d517a19b2bee1acaf9a"
     },
     {
-      "line": 1017,
+      "line": 1107,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 1
@@ -60,7 +60,7 @@
       "text_sha256": "3b942ab494740989eddb71cb99f856fd74b61425e6e68c888ef0cc0bfb3df25f"
     },
     {
-      "line": 1021,
+      "line": 1111,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_has_project_access(uuid,uuid)/function": 1
@@ -68,7 +68,7 @@
       "text_sha256": "86c13e278b21ba71649a89d5365f2b19da6efe5ee0e2af71e4f3bfb8e38c43b4"
     },
     {
-      "line": 1025,
+      "line": 1115,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_member(uuid)/function": 1
@@ -76,7 +76,7 @@
       "text_sha256": "4934ce26256dfadf412b2aa455b2794fb4bb2e5b8d75d6dbce0fc61587860296"
     },
     {
-      "line": 1029,
+      "line": 1119,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_owner(uuid)/function": 1
@@ -84,7 +84,7 @@
       "text_sha256": "78143e6f53284fbe8b7c8faf1f9b332c555a4e8b44ca90067ca3551fee8a7315"
     },
     {
-      "line": 1033,
+      "line": 1123,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1
@@ -92,7 +92,7 @@
       "text_sha256": "a862fe2d2a0e468ea07d3399708036a094aa97292676a8c09eee737057e48c4c"
     },
     {
-      "line": 1320,
+      "line": 1410,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -120,12 +120,12 @@
       "text_sha256": "4719d8425ea5a207fa23f406e6b68bb19a2ed9f78681aa43960be178457d7cdd"
     },
     {
-      "line": 1581,
+      "line": 1674,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 2
       },
-      "text_sha256": "76ea2a51ab61e6dc302cabb56540b6a0261075304b540f3ffc7c8f70f1f411aa"
+      "text_sha256": "907ee473360c63439cc70680e93153faf711f88945b17bcfc7bbb40e027eb34a"
     },
     {
       "line": 189,
@@ -2237,6 +2237,225 @@
       "name": "provider_effects_reconcile_page",
       "table": "linex.provider_effects",
       "version": 20
+    },
+    {
+      "definition_sha256": "672c5b41adfd5cfe06c9a2f1c6594188ef07fdcdf628d56b5e15349f0b0252bb",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_task_git_bindings_read",
+      "table": "linex.project_task_git_bindings",
+      "version": 21
+    },
+    {
+      "definition_sha256": "d2af94fb787b3dbfc25e6506be1c1d4838fc7d7d12d7004c38730292efd83765",
+      "helpers": ["linex.context_user_is_active", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_task_git_bindings_replace",
+      "table": "linex.project_task_git_bindings",
+      "version": 21
+    },
+    {
+      "definition_sha256": "d7e34c74f27ee62e29239fd7bfac8784ab371dae32000b4792a28376500fe609",
+      "helpers": ["linex.context_user_is_active", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_task_git_bindings_record",
+      "table": "linex.project_task_git_bindings",
+      "version": 21
+    },
+    {
+      "definition_sha256": "f7a549e25e7282f68d831220dffa3959dfd094b252689a162c4d839f714056d0",
+      "helpers": [],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_task_git_bindings_invalidate",
+      "table": "linex.project_task_git_bindings",
+      "version": 21
+    },
+    {
+      "definition_sha256": "8dd1912645e6667f86e83843ef37935ff8c147ca6bc5649d72173436f151cca6",
+      "helpers": [],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "task_sync_health_read",
+      "table": "linex.task_sync_health",
+      "version": 21
+    },
+    {
+      "definition_sha256": "490c6b737f3ffe1f876589f5c0e8ad473803f25936f43fc13235ec4c0f1964a8",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "task_sync_health_issue",
+      "table": "linex.task_sync_health",
+      "version": 21
+    },
+    {
+      "definition_sha256": "5b83b906977932c82bf033cc262f7acce62a5419b2271f0454ae60c3a38682aa",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "task_sync_health_update",
+      "table": "linex.task_sync_health",
+      "version": 21
+    },
+    {
+      "definition_sha256": "9baed4bc4af907337717ade9b9112b4f732859c98a6a07e8a291de1c3d3a0f98",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_provider_mappings_browser_refresh",
+      "table": "linex.project_provider_mappings",
+      "version": 21
+    },
+    {
+      "definition_sha256": "ae2d59aaefe7b90eea65154ac9a280fa35ca4290e41adbdda439cb3167deb084",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_settings_revisions_browser_refresh",
+      "table": "linex.project_settings_revisions",
+      "version": 21
+    },
+    {
+      "definition_sha256": "32935831e3934da3a7def8b36662845787f2467baa5142d16858a34fd0f43378",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_webhooks_browser_refresh",
+      "table": "linex.project_webhooks",
+      "version": 21
+    },
+    {
+      "definition_sha256": "3e404eb14bbce59a2b75d20a9360525d7d3de15f71b8783a1a2c895b0c56e871",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_webhook_receipts_browser_refresh",
+      "table": "linex.project_webhook_receipts",
+      "version": 21
+    },
+    {
+      "definition_sha256": "ee952bc8eba8d7c037a876bc7ad2d1152ba7ce4f043fcc09a0f27e6472e4177f",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_setup_operations_browser_refresh",
+      "table": "linex.project_setup_operations",
+      "version": 21
+    },
+    {
+      "definition_sha256": "1af99d6bd93ce202ce38b01383f1b469521118a93fb81578506335ee62da0a21",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_setup_observations_browser_refresh",
+      "table": "linex.project_setup_observations",
+      "version": 21
+    },
+    {
+      "definition_sha256": "c063259bc7e1d9a64980e8d2daa7bd71ee0abd9cdf07bf05fc7bedbab694edb9",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "plane_connections_browser_refresh",
+      "table": "linex.plane_connections",
+      "version": 21
+    },
+    {
+      "definition_sha256": "7943eae661592597802630b09d00aaecab933f68c2d3c9b4df00395144bae6b2",
+      "helpers": ["linex.context_is_valid", "linex.context_user_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "sessions_browser_refresh",
+      "table": "linex.sessions",
+      "version": 21
+    },
+    {
+      "definition_sha256": "59ca789803c8d9360393dc3d8ff79f3de39e7ab607bfe2f2e9b8e2d4621f411a",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "plane_credential_versions_browser_refresh",
+      "table": "linex.plane_credential_versions",
+      "version": 21
+    },
+    {
+      "definition_sha256": "93c64c22ec774db8a9582695e245a0326826a86bec3bcdfd60da9c1c98c8e767",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "plane_connection_limits_browser_refresh_read",
+      "table": "linex.plane_connection_limits",
+      "version": 21
+    },
+    {
+      "definition_sha256": "c1e13103c7db33f468801c8ea1321e7672b588f84bffdc7036373718a19ec6b5",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "plane_connection_limits_browser_refresh_update",
+      "table": "linex.plane_connection_limits",
+      "version": 21
     }
   ],
   "routine_definitions": [
@@ -5746,6 +5965,225 @@
       "name": "provider_effects_reconcile_page",
       "table": "linex.provider_effects",
       "version": 20
+    },
+    {
+      "definition_sha256": "672c5b41adfd5cfe06c9a2f1c6594188ef07fdcdf628d56b5e15349f0b0252bb",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_task_git_bindings_read",
+      "table": "linex.project_task_git_bindings",
+      "version": 21
+    },
+    {
+      "definition_sha256": "d2af94fb787b3dbfc25e6506be1c1d4838fc7d7d12d7004c38730292efd83765",
+      "helpers": ["linex.context_user_is_active", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_task_git_bindings_replace",
+      "table": "linex.project_task_git_bindings",
+      "version": 21
+    },
+    {
+      "definition_sha256": "d7e34c74f27ee62e29239fd7bfac8784ab371dae32000b4792a28376500fe609",
+      "helpers": ["linex.context_user_is_active", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_task_git_bindings_record",
+      "table": "linex.project_task_git_bindings",
+      "version": 21
+    },
+    {
+      "definition_sha256": "f7a549e25e7282f68d831220dffa3959dfd094b252689a162c4d839f714056d0",
+      "helpers": [],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_task_git_bindings_invalidate",
+      "table": "linex.project_task_git_bindings",
+      "version": 21
+    },
+    {
+      "definition_sha256": "8dd1912645e6667f86e83843ef37935ff8c147ca6bc5649d72173436f151cca6",
+      "helpers": [],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "task_sync_health_read",
+      "table": "linex.task_sync_health",
+      "version": 21
+    },
+    {
+      "definition_sha256": "490c6b737f3ffe1f876589f5c0e8ad473803f25936f43fc13235ec4c0f1964a8",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "task_sync_health_issue",
+      "table": "linex.task_sync_health",
+      "version": 21
+    },
+    {
+      "definition_sha256": "5b83b906977932c82bf033cc262f7acce62a5419b2271f0454ae60c3a38682aa",
+      "helpers": ["linex.try_uuid_v7"],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "task_sync_health_update",
+      "table": "linex.task_sync_health",
+      "version": 21
+    },
+    {
+      "definition_sha256": "9baed4bc4af907337717ade9b9112b4f732859c98a6a07e8a291de1c3d3a0f98",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_provider_mappings_browser_refresh",
+      "table": "linex.project_provider_mappings",
+      "version": 21
+    },
+    {
+      "definition_sha256": "ae2d59aaefe7b90eea65154ac9a280fa35ca4290e41adbdda439cb3167deb084",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_settings_revisions_browser_refresh",
+      "table": "linex.project_settings_revisions",
+      "version": 21
+    },
+    {
+      "definition_sha256": "32935831e3934da3a7def8b36662845787f2467baa5142d16858a34fd0f43378",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_webhooks_browser_refresh",
+      "table": "linex.project_webhooks",
+      "version": 21
+    },
+    {
+      "definition_sha256": "3e404eb14bbce59a2b75d20a9360525d7d3de15f71b8783a1a2c895b0c56e871",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_webhook_receipts_browser_refresh",
+      "table": "linex.project_webhook_receipts",
+      "version": 21
+    },
+    {
+      "definition_sha256": "ee952bc8eba8d7c037a876bc7ad2d1152ba7ce4f043fcc09a0f27e6472e4177f",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_setup_operations_browser_refresh",
+      "table": "linex.project_setup_operations",
+      "version": 21
+    },
+    {
+      "definition_sha256": "1af99d6bd93ce202ce38b01383f1b469521118a93fb81578506335ee62da0a21",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "project_setup_observations_browser_refresh",
+      "table": "linex.project_setup_observations",
+      "version": 21
+    },
+    {
+      "definition_sha256": "c063259bc7e1d9a64980e8d2daa7bd71ee0abd9cdf07bf05fc7bedbab694edb9",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "plane_connections_browser_refresh",
+      "table": "linex.plane_connections",
+      "version": 21
+    },
+    {
+      "definition_sha256": "7943eae661592597802630b09d00aaecab933f68c2d3c9b4df00395144bae6b2",
+      "helpers": ["linex.context_is_valid", "linex.context_user_id", "linex.try_uuid_v7"],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "sessions_browser_refresh",
+      "table": "linex.sessions",
+      "version": 21
+    },
+    {
+      "definition_sha256": "59ca789803c8d9360393dc3d8ff79f3de39e7ab607bfe2f2e9b8e2d4621f411a",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "plane_credential_versions_browser_refresh",
+      "table": "linex.plane_credential_versions",
+      "version": 21
+    },
+    {
+      "definition_sha256": "93c64c22ec774db8a9582695e245a0326826a86bec3bcdfd60da9c1c98c8e767",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "plane_connection_limits_browser_refresh_read",
+      "table": "linex.plane_connection_limits",
+      "version": 21
+    },
+    {
+      "definition_sha256": "c1e13103c7db33f468801c8ea1321e7672b588f84bffdc7036373718a19ec6b5",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000021_task_read_metadata.sql",
+      "name": "plane_connection_limits_browser_refresh_update",
+      "table": "linex.plane_connection_limits",
+      "version": 21
     }
   ],
   "rust_call_sites": [],

@@ -166,6 +166,34 @@ async fn install_context(
     Ok(())
 }
 
+/// The stream holds current actor and tenant locks before its final session
+/// check. The session protocol is the last operation in this transaction.
+pub(crate) async fn enter_session_check(
+    transaction: &mut Transaction<'_, Postgres>,
+) -> Result<(), PersistenceError> {
+    install_context(
+        transaction,
+        ContextValues::identity(IdentityOperation::SessionProtocol),
+    )
+    .await
+}
+
+/// Restores the scope of an already authorized project transaction after its
+/// session check. Locks acquired in either scope remain held until commit.
+pub(crate) async fn restore_project_context<C: linex_application::Capability>(
+    transaction: &mut Transaction<'_, Postgres>,
+    grant: linex_application::AuthorizationGrant<C>,
+) -> Result<(), PersistenceError> {
+    if grant.scope().project_id().is_none() {
+        return Err(PersistenceError::new(PersistenceErrorKind::InvalidSession));
+    }
+    let context = match grant.platform_context() {
+        Some(admin) => ContextValues::platform(admin),
+        None => ContextValues::tenant(grant.tenant_context()),
+    };
+    install_context(transaction, context).await
+}
+
 pub(crate) async fn begin_plane_setup_route<'a>(
     pool: &'a PgPool,
     locator_hash: &str,

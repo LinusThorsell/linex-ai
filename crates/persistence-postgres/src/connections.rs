@@ -451,6 +451,18 @@ impl ConnectionRepository for PostgresPersistence {
             }
             sqlx::query("UPDATE linex.plane_connections SET removed_at=clock_timestamp(),revision=revision+1 WHERE organization_id=$1 AND id=$2 AND revision=$3 AND removed_at IS NULL").bind(org.as_uuid()).bind(id.as_uuid()).bind(expected.get()).execute(&mut *tx).await.map_err(unavailable)?;
             sqlx::query("UPDATE linex.plane_connection_operations SET state='canceled',fence=fence+1,lease_until=NULL,finished_at=clock_timestamp(),retry_at=NULL WHERE organization_id=$1 AND connection_id=$2 AND state IN ('pending','running')").bind(org.as_uuid()).bind(id.as_uuid()).execute(&mut *tx).await.map_err(unavailable)?;
+            sqlx::query(
+                "UPDATE linex.tasks SET work_item_eligibility=NULL,
+                    work_item_eligibility_revision=NULL,work_item_eligibility_at=NULL,
+                    work_item_eligibility_setup_at=NULL,work_item_eligibility_setup_number=NULL
+                 WHERE organization_id=$1 AND plane_connection_id=$2
+                   AND work_item_eligibility IS NOT NULL",
+            )
+            .bind(org.as_uuid())
+            .bind(id.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
             audit(&mut tx, &a, "connection.remove", id).await?;
             tx.commit().await.map_err(unavailable)?;
             Ok(())

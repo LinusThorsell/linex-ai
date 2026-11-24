@@ -276,15 +276,23 @@ async fn session(p: &PostgresPersistence, user: UserId, byte: u8) -> String {
 struct Fixture {
     p: Arc<PostgresPersistence>,
     app: Router,
+    peer: Router,
+    peer_stop: tokio::sync::watch::Sender<bool>,
     org: OrganizationId,
     owner: String,
+    owner_user: UserId,
     other: String,
+    other_user: UserId,
     admin: String,
     calls: Arc<AtomicUsize>,
     plane_objects: Arc<plane_ingestion_vertical::WebhookObjects>,
 }
 #[path = "support/plane_ingestion_vertical.rs"]
 mod plane_ingestion_vertical;
+#[path = "support/task_read_vertical.rs"]
+mod task_read_vertical;
+#[path = "support/trace_capture.rs"]
+mod trace_capture;
 impl Fixture {
     #[allow(
         clippy::too_many_lines,
@@ -298,7 +306,11 @@ impl Fixture {
                 RuntimeDatabaseOptions::parse(&url, ConnectionSecurity::Production).unwrap(),
                 RuntimePoolConfig::new(4).unwrap(),
             )
-            .unwrap(),
+            .unwrap()
+            .with_project_settings(
+                linex_domain::SettingsDefaults::v1(1, 7200),
+                Arc::new(linex_manager::script_syntax::BashSyntaxValidator::default()),
+            ),
         );
         let mut identities = Vec::new();
         for (number, login, email) in [
@@ -379,7 +391,7 @@ impl Fixture {
         );
         let mut auth = AuthState::new(
             p.clone(),
-            login,
+            login.clone(),
             "http://localhost/api/v1/auth/github/callback".into(),
             "http://localhost:3000/auth/complete".into(),
             "http://localhost:3000".into(),
@@ -388,6 +400,11 @@ impl Fixture {
         )
         .unwrap();
         auth.github_connections = Some(service);
+        auth.tasks = Some(linex_manager::http::tasks::TaskApi::new(
+            p.clone(),
+            loaded.config.encryption.as_ref().unwrap(),
+        ));
+        let (peer, peer_stop) = peer_task_replica(&url, login, &loaded.config);
         let plane_objects = Arc::new(plane_ingestion_vertical::WebhookObjects::default());
         let ingress = plane_ingestion_vertical::configure(
             &mut auth,
@@ -409,9 +426,13 @@ impl Fixture {
         Self {
             p,
             app,
+            peer,
+            peer_stop,
             org,
             owner,
+            owner_user: identities[1].user_id,
             other,
+            other_user: identities[2].user_id,
             admin,
             calls,
             plane_objects,
@@ -432,6 +453,55 @@ impl Fixture {
         }
         panic!("bounded GitHub operation did not terminate");
     }
+}
+
+fn peer_task_replica(
+    url: &str,
+    login: Arc<GitHubOAuthAdapter>,
+    config: &ManagerConfig,
+) -> (Router, tokio::sync::watch::Sender<bool>) {
+    peer_task_replica_with_refresh(url, login, config, None)
+}
+
+fn peer_task_replica_with_refresh(
+    url: &str,
+    login: Arc<GitHubOAuthAdapter>,
+    config: &ManagerConfig,
+    refresh: Option<Arc<linex_application::workflow::plane_refresh::BrowserPlaneRefreshService>>,
+) -> (Router, tokio::sync::watch::Sender<bool>) {
+    let peer = Arc::new(
+        PostgresPersistence::connect_lazy(
+            RuntimeDatabaseOptions::parse(url, ConnectionSecurity::Production).unwrap(),
+            RuntimePoolConfig::new(4).unwrap(),
+        )
+        .unwrap(),
+    );
+    let mut auth = AuthState::new(
+        peer.clone(),
+        login,
+        "http://localhost/api/v1/auth/github/callback".into(),
+        "http://localhost:3000/auth/complete".into(),
+        "http://localhost:3000".into(),
+        &config.session,
+        &[44_001],
+    )
+    .unwrap();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let mut tasks =
+        linex_manager::http::tasks::TaskApi::new(peer, config.encryption.as_ref().unwrap());
+    tasks.close_streams_when(stopped);
+    if let Some(refresh) = refresh {
+        tasks.configure_plane_refresh(refresh);
+    }
+    auth.tasks = Some(tasks);
+    (
+        linex_manager::http::router_with_auth(
+            Arc::new(UnavailableDatabaseProbe),
+            ProxyPolicy::default(),
+            Some(auth),
+        ),
+        stop,
+    )
 }
 fn app_cookie(reply: &Reply) -> String {
     let value = reply.headers["set-cookie"].to_str().unwrap();

@@ -41,16 +41,24 @@ pub(crate) async fn authenticate_headers(
     state: &AuthState,
     headers: &HeaderMap,
 ) -> Result<AuthenticatedSession, BrowserAuthenticationFailure> {
-    let value = canonical_session_cookie(headers, &state.session_cookie_name)?;
-    let raw = decode_cookie_secret(value).map_err(|_| BrowserAuthenticationFailure::Malformed)?;
+    let verifier = session_verifier(state, headers)?;
     state
         .sessions
-        .authenticate_and_renew(SessionVerifierHash::new(hash_secret(
-            b"human-session",
-            raw.expose(),
-        )))
+        .authenticate_and_renew(verifier)
         .await
         .map_err(BrowserAuthenticationFailure::Session)
+}
+
+pub(crate) fn session_verifier(
+    state: &AuthState,
+    headers: &HeaderMap,
+) -> Result<SessionVerifierHash, BrowserAuthenticationFailure> {
+    let value = canonical_session_cookie(headers, &state.session_cookie_name)?;
+    let raw = decode_cookie_secret(value).map_err(|_| BrowserAuthenticationFailure::Malformed)?;
+    Ok(SessionVerifierHash::new(hash_secret(
+        b"human-session",
+        raw.expose(),
+    )))
 }
 
 pub async fn middleware(

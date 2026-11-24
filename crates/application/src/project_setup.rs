@@ -192,11 +192,17 @@ pub fn observation_is_current(
     current: &SetupBinding,
     now: UtcTimestamp,
 ) -> bool {
+    observation.binding == *current && observation_time_is_current(observation.observed_at, now)
+}
+
+/// Checks the existing setup observation window using database-observed time.
+#[must_use]
+pub fn observation_time_is_current(observed_at: UtcTimestamp, now: UtcTimestamp) -> bool {
     // DB-observed time only. A backwards/future timestamp fails closed too.
     let age = now
         .unix_timestamp_micros()
-        .checked_sub(observation.observed_at.unix_timestamp_micros());
-    observation.binding == *current && age.is_some_and(|age| (0..=300_000_000).contains(&age))
+        .checked_sub(observed_at.unix_timestamp_micros());
+    age.is_some_and(|age| (0..=300_000_000).contains(&age))
 }
 
 /// Qualifies only independently observed setup facts. Later validators retain

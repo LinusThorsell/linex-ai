@@ -988,6 +988,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64",
+ "futures-util",
  "getrandom 0.4.3",
  "ipnet",
  "linex-application",

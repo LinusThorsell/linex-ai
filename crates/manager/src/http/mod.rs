@@ -17,6 +17,7 @@ pub mod project_settings;
 pub mod project_setup;
 pub mod projects;
 pub mod request_context;
+pub mod tasks;
 
 use std::sync::Arc;
 
@@ -183,6 +184,7 @@ pub fn router_with_provider_ingress(
                 axum::http::HeaderName::from_static("x-linex-auth-completion"),
                 axum::http::header::IF_MATCH,
                 conditional::IDEMPOTENCY_KEY.clone(),
+                axum::http::HeaderName::from_static("last-event-id"),
                 conditional::ADMIN_REASON.clone(),
             ])
             .expose_headers([
@@ -190,6 +192,7 @@ pub fn router_with_provider_ingress(
                 axum::http::HeaderName::from_static("x-request-id"),
                 axum::http::header::ETAG,
                 axum::http::HeaderName::from_static("x-linex-validation-field"),
+                axum::http::HeaderName::from_static("x-linex-allowed-actions"),
                 axum::http::header::LOCATION,
             ])
             .max_age(std::time::Duration::from_secs(600));
@@ -330,6 +333,7 @@ pub fn router_with_provider_ingress(
             .merge(plane_router())
             .merge(project_management_router())
             .merge(github_router())
+            .merge(tasks::routes())
             .route_layer(middleware::from_fn_with_state(
                 auth_state.clone(),
                 browser_session::middleware,
@@ -369,6 +373,7 @@ pub fn router_with_provider_ingress(
             COOKIE,
             browser_security::CSRF_HEADER.clone(),
             conditional::IDEMPOTENCY_KEY.clone(),
+            axum::http::HeaderName::from_static("last-event-id"),
             conditional::ADMIN_REASON.clone(),
         ]))
         .layer(middleware::from_fn_with_state(

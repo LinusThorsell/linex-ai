@@ -178,6 +178,33 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/operations".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/operations/{operation_id}".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/setup/webhook".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/details".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/events".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/details/events".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks/{task_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/events".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/stream".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/stream".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/details/stream".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/cancel".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/merge".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/start".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/continue".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/steer".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/retry".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/restart".to_owned(),
+            "/api/v1/organizations/{organization_id}/tasks/{task_id}/operations/{operation_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/cancel".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/start".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/continue".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/steer".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/retry".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/restart".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/merge".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/operations/{operation_id}".to_owned(),
             "/health/live".to_owned(),
             "/health/ready".to_owned(),
         ])
@@ -688,6 +715,96 @@ fn settings_contract_has_complete_documents_safe_fields_and_conditional_history(
                     .iter()
                     .any(|p| p["name"] == "X-Linex-Admin-Reason" && p["required"] == true)
             );
+        }
+    }
+}
+
+#[test]
+fn task_stream_contracts_are_typed_and_operational_fields_exclude_source() {
+    let document: Value = serde_json::from_str(&openapi::canonical_json().unwrap()).unwrap();
+    let paths = &document["paths"];
+    let prefix = "/api/v1/organizations/{organization_id}/tasks/{task_id}";
+    for (suffix, schema) in [
+        ("stream", "TaskStreamData"),
+        ("details/stream", "DeveloperTaskStreamData"),
+    ] {
+        let stream = &paths[format!("{prefix}/{suffix}")]["get"];
+        assert!(
+            stream["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["in"] == "header" && entry["name"] == "Last-Event-ID")
+        );
+        assert_eq!(
+            stream["responses"]["200"]["content"]["text/event-stream"]["schema"]["$ref"],
+            format!("#/components/schemas/{schema}")
+        );
+    }
+
+    let schemas = &document["components"]["schemas"];
+    for name in ["TaskResponse", "TaskEventResponse"] {
+        let properties = schemas[name]["properties"].as_object().unwrap();
+        for name in [
+            "instruction",
+            "description",
+            "actor_user_id",
+            "author",
+            "command_id",
+            "snapshot",
+            "result_id",
+            "merge_head",
+            "settings_revision_id",
+        ] {
+            assert!(
+                !properties.contains_key(name),
+                "unsafe operational property {name}"
+            );
+        }
+    }
+    assert!(
+        schemas["DeveloperTaskResponse"]["properties"]
+            .get("author")
+            .is_some()
+    );
+    let admin = &paths["/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/cancel"]
+        ["post"];
+    assert!(
+        admin["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["in"] == "header"
+                && entry["name"] == "X-Linex-Admin-Reason"
+                && entry["required"] == true)
+    );
+}
+
+#[test]
+fn commands_that_refresh_plane_report_the_connection_limit() {
+    let document: Value = serde_json::from_str(&openapi::canonical_json().unwrap()).unwrap();
+    let paths = &document["paths"];
+    for audience in ["", "/admin"] {
+        for action in [
+            "start", "continue", "steer", "retry", "restart", "cancel", "merge",
+        ] {
+            let route = format!(
+                "/api/v1{audience}/organizations/{{organization_id}}/tasks/{{task_id}}/commands/{action}"
+            );
+            let responses = &paths[route]["post"]["responses"];
+            if matches!(action, "cancel" | "merge") {
+                assert!(responses.get("429").is_none());
+            } else {
+                let limited = &responses["429"];
+                assert_eq!(
+                    limited["headers"]["Retry-After"]["schema"]["type"],
+                    "string"
+                );
+                assert_eq!(
+                    limited["content"]["application/json"]["schema"]["$ref"],
+                    "#/components/schemas/ApiErrorEnvelope"
+                );
+            }
         }
     }
 }

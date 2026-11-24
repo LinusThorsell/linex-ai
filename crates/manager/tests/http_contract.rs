@@ -1,11 +1,4 @@
-use std::{
-    future::Future,
-    io::{self, Write},
-    net::SocketAddr,
-    pin::Pin,
-    str::FromStr,
-    sync::{Arc, Mutex},
-};
+use std::{future::Future, net::SocketAddr, pin::Pin, str::FromStr, sync::Arc};
 
 use axum::{
     Router,
@@ -26,7 +19,10 @@ use linex_manager::{
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
-use tracing_subscriber::fmt::MakeWriter;
+
+#[path = "support/trace_capture.rs"]
+mod trace_capture;
+use trace_capture::CaptureWriter;
 
 #[derive(Clone, Copy, Debug)]
 struct FixedProbe(ProbeStatus);
@@ -272,30 +268,6 @@ async fn missing_peer_metadata_fails_without_internal_detail() {
     assert_eq!(body["error"].as_object().unwrap().len(), 3);
 }
 
-#[derive(Clone, Debug, Default)]
-struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
-
-struct CaptureGuard(Arc<Mutex<Vec<u8>>>);
-
-impl Write for CaptureGuard {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buffer);
-        Ok(buffer.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'writer> MakeWriter<'writer> for CaptureWriter {
-    type Writer = CaptureGuard;
-
-    fn make_writer(&'writer self) -> Self::Writer {
-        CaptureGuard(Arc::clone(&self.0))
-    }
-}
-
 #[tokio::test]
 async fn tracing_uses_only_allowlisted_fields_and_never_raw_request_inputs() {
     const QUERY_CANARY: &str = "LINEX_TRACE_QUERY_CANARY_101";
@@ -334,7 +306,7 @@ async fn tracing_uses_only_allowlisted_fields_and_never_raw_request_inputs() {
             .to_vec(),
     )
     .unwrap();
-    let tracing_text = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    let tracing_text = capture.output();
 
     for canary in [
         QUERY_CANARY,

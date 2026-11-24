@@ -20,6 +20,8 @@ async fn postgres_m3_2_contract() {
         },
     };
     use linex_domain::{CredentialVersionId, ProviderConnectionId};
+    // Give each rate-limit contender a connection so the test exercises database admission.
+    const CONTENDERS_PER_POOL: u32 = 6;
     let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
     let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
     reset_schema(&migration_url).await;
@@ -27,14 +29,14 @@ async fn postgres_m3_2_contract() {
     let first = Arc::new(
         PostgresPersistence::connect_lazy(
             runtime_options(&runtime_url),
-            RuntimePoolConfig::new(4).unwrap(),
+            RuntimePoolConfig::new(CONTENDERS_PER_POOL).unwrap(),
         )
         .unwrap(),
     );
     let second = Arc::new(
         PostgresPersistence::connect_lazy(
             runtime_options(&runtime_url),
-            RuntimePoolConfig::new(4).unwrap(),
+            RuntimePoolConfig::new(CONTENDERS_PER_POOL).unwrap(),
         )
         .unwrap(),
     );
@@ -250,7 +252,7 @@ async fn postgres_m3_2_contract() {
     );
     let policy = RatePolicy::new(8, 2, 60).unwrap();
     let mut callers = Vec::new();
-    for index in 0..12 {
+    for index in 0..CONTENDERS_PER_POOL * 2 {
         let pool = if index % 2 == 0 {
             first.clone()
         } else {
@@ -1673,7 +1675,7 @@ async fn postgres_m2_2_contract() {
 
     // Every exact current-baseline prefix must upgrade through the same
     // embedded forward-only path; no prefix needs history repair.
-    for through in 1..=19 {
+    for through in 1..=20 {
         reset_schema(&migration_url).await;
         let mut prefix_connection = migration_connection(&migration_url).await;
         embedded_migrator()
@@ -1691,7 +1693,7 @@ async fn postgres_m2_2_contract() {
         assert_eq!(
             upgraded_versions,
             [
-                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
             ]
         );
     }
@@ -3840,7 +3842,7 @@ async fn postgres_m2_2_contract() {
         "UPDATE linex._sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
         "DELETE FROM linex._sqlx_migrations WHERE version = 1",
         "UPDATE linex._sqlx_migrations SET checksum = decode('77231ea9ae3160a549ca31b93b8696fa727522b1b0611ad23fc4e96cf42156e270c57e267a07a0d3285206f8e0193ca4', 'hex') WHERE version = 3",
-        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (21, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
+        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (22, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
     ] {
         reset_schema(&migration_url).await;
         migrate(&runtime_url, &migration_url).await;
@@ -3940,7 +3942,7 @@ async fn postgres_m2_2_contract() {
     assert_eq!(
         applied_versions,
         [
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
         ]
     );
 
@@ -7130,7 +7132,7 @@ async fn postgres_m2_5_contract() {
     .fetch_one(&mut upgraded)
     .await
     .unwrap();
-    assert_eq!(upgrade_state, (1, 1, 74));
+    assert_eq!(upgrade_state, (1, 1, 76));
     drop(upgraded);
 
     reset_schema(&migration_url).await;

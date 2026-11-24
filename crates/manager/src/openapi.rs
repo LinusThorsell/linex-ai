@@ -123,6 +123,25 @@ use crate::http::{
         ,crate::http::project_setup::replace_webhook
         ,crate::http::plane_webhook::delivery
         ,crate::http::project_settings::history
+        ,crate::http::tasks::list
+        ,crate::http::tasks::admin_list
+        ,crate::http::tasks::detail
+        ,crate::http::tasks::developer_detail
+        ,crate::http::tasks::admin_detail
+        ,crate::http::tasks::timeline
+        ,crate::http::tasks::developer_timeline
+        ,crate::http::tasks::admin_timeline
+        ,crate::http::tasks::stream::viewer
+        ,crate::http::tasks::stream::developer
+        ,crate::http::tasks::stream::administrator
+        ,crate::http::tasks::commands::cancel
+        ,crate::http::tasks::commands::merge
+        ,crate::http::tasks::commands::start
+        ,crate::http::tasks::commands::continue_task
+        ,crate::http::tasks::commands::steer
+        ,crate::http::tasks::commands::retry
+        ,crate::http::tasks::commands::restart
+        ,crate::http::tasks::commands::operation
     ),
     components(schemas(
         ProjectChoiceProvider,ProjectProviderChoiceResponse,ProjectProviderChoicePageResponse,
@@ -224,7 +243,9 @@ fn add_plane_administration_contract(document: &mut serde_json::Value) {
             p.starts_with("/api/v1/organizations/")
                 && (p.contains("/connections/plane")
                     || p.contains("/connections/github")
-                    || p.contains("/projects"))
+                    || p.contains("/projects")
+                    || (p.contains("/tasks/{task_id}/")
+                        && (p.contains("/commands/") || p.contains("/operations/"))))
         })
         .map(|(p, v)| (p.clone(), v.clone()))
         .collect::<Vec<_>>();
@@ -382,6 +403,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                         || path.ends_with("/reactivate")
                         || path.ends_with("/state")
                         || path.ends_with("/restore")
+                        || path.contains("/tasks/") && path.contains("/commands/")
                         || path.contains("/connections/github")
                             && (path.ends_with("/checks") || path.ends_with("/authorizations"))));
             if conditional {
@@ -400,6 +422,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                     || path.ends_with("/roles")
                     || path.ends_with("/projects")
                     || path.ends_with("/setup/operations")
+                    || path.contains("/tasks/") && path.contains("/commands/")
                     || path.contains("/connections/github"));
             if idempotent_create {
                 add_header_parameter(

@@ -117,6 +117,7 @@ mod tests {
                 id: id("work-item"),
             },
             title: UntrustedText::new("Example title").unwrap(),
+            list_metadata: crate::workflow::queries::TicketListMetadata::default(),
             description: Some(UntrustedText::new("<p>Example request</p>").unwrap()),
             state: WorkItemState::Open,
             assignees: vec![],

@@ -112,6 +112,15 @@
     }
   },
   "rustDependencies": {
+    "futures-util": {
+      "version": "0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-lang/futures-rs",
+      "defaultFeatures": false,
+      "features": [],
+      "crates": ["linex-manager"],
+      "kind": "normal"
+    },
     "ring": {
       "version": "0.17.14",
       "license": "Apache-2.0 AND ISC",

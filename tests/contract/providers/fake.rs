@@ -180,6 +180,8 @@ impl State {
                     WorkItem {
                         resource: resource.clone(),
                         title: text(&format!("scope-{n}-{id}")),
+                        list_metadata:
+                            linex_application::workflow::queries::TicketListMetadata::default(),
                         description: Some(text("synthetic description")),
                         state: WorkItemState::Open,
                         assignees: vec![],

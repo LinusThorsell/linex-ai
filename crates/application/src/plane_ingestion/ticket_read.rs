@@ -30,7 +30,14 @@ pub struct PlaneReadTarget {
     pub credential_version: CredentialVersionId,
     pub trigger_label: ExternalId,
     pub automation_identity: Option<ExternalId>,
-    pub existing_task_only: bool,
+    /// The qualified setup observation. Without it the target is for lifecycle monitoring.
+    pub setup: Option<PlaneSetupQualification>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PlaneSetupQualification {
+    pub operation_number: Revision,
+    pub observed_at: UtcTimestamp,
 }
 
 pub enum PlaneCredentialAdmission {
@@ -153,7 +160,7 @@ struct ReadAccess {
     target: PlaneReadTarget,
 }
 
-fn read_failure(kind: FailureKind, rate: RateObservation) -> ProviderFailure {
+pub(crate) fn read_failure(kind: FailureKind, rate: RateObservation) -> ProviderFailure {
     ProviderFailure {
         kind,
         certainty: EffectCertainty::Rejected,

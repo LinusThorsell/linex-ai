@@ -188,7 +188,7 @@ async fn cancellation_replay_and_rollback(f: &Fixture) {
     assert!(!accepted.replayed);
 }
 
-async fn set_test_project_lifecycle(f: &Fixture, project: ProjectId, lifecycle: &str) {
+pub(super) async fn set_test_project_lifecycle(f: &Fixture, project: ProjectId, lifecycle: &str) {
     // Only the fixture stands in for the future Codex, machine and secret
     // readiness providers. Application commands still recheck durable authority.
     let mut connection = migration_connection(&f.migration).await;
@@ -212,7 +212,7 @@ async fn set_test_project_lifecycle(f: &Fixture, project: ProjectId, lifecycle: 
     tx.commit().await.unwrap();
 }
 
-fn work_item(f: &Fixture, key: &str, trigger: &ExternalId) -> WorkItem {
+pub(super) fn work_item(f: &Fixture, key: &str, trigger: &ExternalId) -> WorkItem {
     WorkItem {
         resource: Resource {
             scope: ResourceScope {
@@ -227,6 +227,7 @@ fn work_item(f: &Fixture, key: &str, trigger: &ExternalId) -> WorkItem {
             id: ExternalId::new(key).unwrap(),
         },
         title: UntrustedText::new("Independent synthetic ticket").unwrap(),
+        list_metadata: linex_application::workflow::queries::TicketListMetadata::default(),
         description: Some(UntrustedText::new("Synthetic description").unwrap()),
         labels: vec![trigger.clone()],
         assignees: vec![],
@@ -1274,4 +1275,524 @@ async fn superseded_pull_request_stays_retained(f: &Fixture) {
             pr.head.as_str().to_owned()
         )
     );
+}
+
+pub(super) async fn qualify_browser_merge(f: &Fixture) {
+    use linex_application::{
+        RequestMerge,
+        workflow::{
+            operations::{BrowserTaskOperations, CommandProgress, TaskOperationQueries},
+            queries::TaskQueries,
+        },
+    };
+
+    let project = f.grant.scope().project_id().unwrap();
+    set_test_project_lifecycle(f, project, "enabled").await;
+    seed_browser_setup_binding(f, project).await;
+    let (review, pr) = verified_review(f, "browser-merge").await;
+    let grant = authorize_project::<RequestMerge>(f.first.as_ref(), f.user, project)
+        .await
+        .unwrap();
+    let details = f
+        .second
+        .developer_task(f.source, review.id)
+        .await
+        .unwrap()
+        .task;
+    assert!(details.allowed_actions.contains(&TaskCommandKind::Merge));
+    assert_eq!(details.merge_head.as_deref(), Some(pr.head.as_str()));
+    let wrong = CommandRecord {
+        head_sha: Some("0".repeat(40)),
+        ..command(review, TaskCommandKind::Merge, "browser-merge-mismatch")
+    };
+    assert_eq!(
+        f.second
+            .execute_browser_command(
+                grant,
+                wrong,
+                TaskLifecycle::AwaitingReview,
+                no_external_facts()
+            )
+            .await,
+        Err(WorkflowFailure::Conflict),
+    );
+    assert_eq!(status(f, review.id).await, review);
+    let bound = CommandRecord {
+        head_sha: Some(pr.head.as_str().to_owned()),
+        ..command(review, TaskCommandKind::Merge, "browser-merge-bound")
+    };
+    let accepted = f
+        .first
+        .execute_browser_command(
+            grant,
+            bound,
+            TaskLifecycle::AwaitingReview,
+            no_external_facts(),
+        )
+        .await
+        .unwrap();
+    let operation = f
+        .second
+        .task_operation(f.source, review.id, accepted.command_id)
+        .await
+        .unwrap();
+    assert_eq!(operation.progress, CommandProgress::Pending);
+    assert_eq!(
+        status(f, review.id).await.lifecycle,
+        TaskLifecycle::MergeQueued
+    );
+    assert_eq!(intent_count(f, review.id, "verify_merge").await, 1);
+    assert_eq!(intent_count(f, review.id, "merge_pull_request").await, 0);
+}
+
+pub(super) async fn qualify_browser_commands_over_http(f: &Fixture) {
+    let Some(reader) = std::env::var_os("LINEX_TEST_TASK_HTTP_CONTRACT") else {
+        return;
+    };
+    let recovery_item = "http-recovery";
+    let recovery = new_task(f, recovery_item).await;
+    let blocked = new_task(f, "http-expired-proof").await;
+    let stale_setup = new_task(f, "http-expired-setup").await;
+    let superseded_setup = new_task(f, "http-superseded-setup").await;
+    let (steer, _) = verified_review(f, "http-steer").await;
+    let (merge, retained_pr) = verified_review(f, "http-merge").await;
+    seed_browser_eligibility(
+        f,
+        recovery.project_id,
+        &[
+            recovery.id,
+            steer.id,
+            merge.id,
+            blocked.id,
+            stale_setup.id,
+            superseded_setup.id,
+        ],
+        [blocked.id, stale_setup.id, superseded_setup.id],
+    )
+    .await;
+
+    let original_writes = reject_browser_commands_over_http(f, &reader, recovery).await;
+    run_browser_http_child(
+        f,
+        &reader,
+        "task_commands_http_child",
+        &[
+            ("LINEX_TEST_TASK_HTTP_RECOVERY", recovery.id.to_string()),
+            ("LINEX_TEST_TASK_HTTP_STEER", steer.id.to_string()),
+            ("LINEX_TEST_TASK_HTTP_MERGE", merge.id.to_string()),
+            ("LINEX_TEST_TASK_HTTP_BLOCKED", blocked.id.to_string()),
+            (
+                "LINEX_TEST_TASK_HTTP_EXPIRED_SETUP",
+                stale_setup.id.to_string(),
+            ),
+            (
+                "LINEX_TEST_TASK_HTTP_SUPERSEDED_SETUP",
+                superseded_setup.id.to_string(),
+            ),
+        ],
+    )
+    .await;
+    let committed_writes = browser_command_write_set(f, recovery).await;
+    for field in [
+        "commands",
+        "events",
+        "intents",
+        "jobs",
+        "job_dispatch",
+        "effects",
+        "effect_dispatch",
+    ] {
+        assert!(
+            committed_writes[field].as_i64().unwrap() > original_writes[field].as_i64().unwrap(),
+            "the successful browser commands must commit {field}"
+        );
+    }
+    let routes = verify_browser_recovery(f, recovery.id).await;
+    let [superseded, failed, applied] =
+        job_tests::settle_browser_operations(f, recovery, recovery_item, routes).await;
+    run_browser_http_child(
+        f,
+        &reader,
+        "settled_task_operations_http_child",
+        &[
+            ("LINEX_TEST_TASK_HTTP_RECOVERY", recovery.id.to_string()),
+            ("LINEX_TEST_TASK_HTTP_SUPERSEDED", superseded.to_string()),
+            ("LINEX_TEST_TASK_HTTP_FAILED", failed.to_string()),
+            ("LINEX_TEST_TASK_HTTP_APPLIED", applied.to_string()),
+        ],
+    )
+    .await;
+    assert_eq!(
+        status(f, steer.id).await.lifecycle,
+        TaskLifecycle::RevisionQueued
+    );
+    assert_eq!(intent_count(f, steer.id, "prepare_attempt").await, 2);
+    assert_eq!(
+        status(f, merge.id).await.lifecycle,
+        TaskLifecycle::RevisionQueued
+    );
+    assert_eq!(intent_count(f, merge.id, "verify_merge").await, 1);
+    assert_eq!(intent_count(f, merge.id, "merge_pull_request").await, 0);
+    let (_, branch, superseded) = preparation(f, merge.id).await;
+    assert_ne!(branch, retained_pr.lineage.as_uuid());
+    assert_eq!(superseded, Some(retained_pr.lineage.as_uuid()));
+    for denied in [blocked, stale_setup, superseded_setup] {
+        assert_eq!(status(f, denied.id).await, denied);
+        assert_eq!(intent_count(f, denied.id, "prepare_attempt").await, 0);
+    }
+    println!("M4.6 task-command HTTP contract passed");
+}
+
+pub(super) async fn qualify_browser_retry_evidence(f: &Fixture) {
+    use linex_application::{
+        RetryTask,
+        workflow::operations::{BrowserTaskOperations, CommandProgress, TaskOperationQueries},
+    };
+
+    let key = "browser-retry-evidence";
+    let (review, pr) = verified_review(f, key).await;
+    let canceled = cancel(f, review, "cancel-retained-browser-retry").await;
+    let (settings, lineage, _) = preparation(f, review.id).await;
+    let prior_preparations = intent_count(f, review.id, "prepare_attempt").await;
+    assert_eq!(lineage, pr.lineage.as_uuid());
+    let grant = authorize_project::<RetryTask>(f.second.as_ref(), f.user, review.project_id)
+        .await
+        .unwrap();
+    let request = command(
+        canceled,
+        TaskCommandKind::Retry,
+        "retry-with-trusted-ancestry",
+    );
+    assert_browser_retry_requires_persisted_ticket(f, canceled, grant, &request, key).await;
+
+    super::queries::seed_current_ticket_proof(f, canceled).await;
+    for (branch, expected) in [
+        (
+            BranchRecovery::Unknown,
+            WorkflowFailure::PrerequisiteUnavailable,
+        ),
+        (
+            BranchRecovery::NoRetainedBranch,
+            WorkflowFailure::PrerequisiteUnavailable,
+        ),
+        (
+            BranchRecovery::MissingOrDiverged,
+            WorkflowFailure::RestartRequired,
+        ),
+    ] {
+        assert_eq!(
+            f.second
+                .execute_browser_command(
+                    grant,
+                    request.clone(),
+                    TaskLifecycle::Canceled,
+                    CommandFacts {
+                        ticket: None,
+                        branch
+                    }
+                )
+                .await,
+            Err(expected)
+        );
+    }
+    assert_eq!(status(f, review.id).await, canceled);
+    assert_eq!(
+        intent_count(f, review.id, "prepare_attempt").await,
+        prior_preparations
+    );
+    let accepted = f
+        .second
+        .execute_browser_command(
+            grant,
+            request.clone(),
+            TaskLifecycle::Canceled,
+            CommandFacts {
+                ticket: None,
+                branch: BranchRecovery::VerifiedIntact,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!accepted.replayed);
+    let replay = f
+        .first
+        .execute_browser_command(grant, request, TaskLifecycle::Canceled, no_external_facts())
+        .await
+        .unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.command_id, accepted.command_id);
+    assert_eq!(replay.event_revision, accepted.event_revision);
+    assert_eq!(preparation(f, review.id).await, (settings, lineage, None));
+    let operation = f
+        .first
+        .task_operation(f.source, review.id, accepted.command_id)
+        .await
+        .unwrap();
+    assert_eq!(operation.progress, CommandProgress::Pending);
+    assert_eq!(
+        intent_count(f, review.id, "prepare_attempt").await,
+        prior_preparations + 1
+    );
+}
+
+async fn assert_browser_retry_requires_persisted_ticket(
+    f: &Fixture,
+    task: TaskStatus,
+    grant: AuthorizationGrant<linex_application::RetryTask>,
+    request: &CommandRecord,
+    item_key: &str,
+) {
+    use linex_application::workflow::operations::BrowserTaskOperations;
+
+    let trigger = ExternalId::new("verified-trigger").unwrap();
+    let item = work_item(f, item_key, &trigger);
+    let revision = project_revision(f, task.project_id).await;
+    assert_eq!(
+        f.second
+            .execute_browser_command(
+                grant,
+                request.clone(),
+                TaskLifecycle::Canceled,
+                CommandFacts {
+                    ticket: Some(CurrentTaskTicket {
+                        item: &item,
+                        trigger_label: &trigger,
+                        automation_identity: None,
+                        project_revision: revision,
+                        task_revision: task.revision,
+                    }),
+                    branch: BranchRecovery::VerifiedIntact,
+                }
+            )
+            .await,
+        Err(WorkflowFailure::PrerequisiteUnavailable)
+    );
+}
+
+async fn reject_browser_commands_over_http(
+    f: &Fixture,
+    reader: &std::ffi::OsStr,
+    task: TaskStatus,
+) -> serde_json::Value {
+    let before = browser_command_write_set(f, task).await;
+    assert_eq!(before["revision"], task.revision.get());
+    let mut migration = migration_connection(&f.migration).await;
+    sqlx::query(
+        "ALTER TABLE linex.audit_events ADD CONSTRAINT fixture_reject_http_command_audit
+         CHECK (action <> 'workflow.command_record') NOT VALID",
+    )
+    .execute(&mut migration)
+    .await
+    .unwrap();
+    run_browser_http_child(
+        f,
+        reader,
+        "task_command_rollback_http_child",
+        &[("LINEX_TEST_TASK_HTTP_RECOVERY", task.id.to_string())],
+    )
+    .await;
+    sqlx::query("ALTER TABLE linex.audit_events DROP CONSTRAINT fixture_reject_http_command_audit")
+        .execute(&mut migration)
+        .await
+        .unwrap();
+    assert_eq!(browser_command_write_set(f, task).await, before);
+    before
+}
+
+async fn browser_command_write_set(f: &Fixture, task: TaskStatus) -> serde_json::Value {
+    use sqlx::{Connection as _, Executor as _};
+
+    let mut reader = migration_connection(&f.migration).await;
+    let mut tx = reader.begin().await.unwrap();
+    // Inspect every task write, including the job and outbox rows normally
+    // hidden from a browser transaction. Roll back the fixture's DDL.
+    tx.execute(
+        "ALTER TABLE linex.tasks NO FORCE ROW LEVEL SECURITY;
+         ALTER TABLE linex.task_commands NO FORCE ROW LEVEL SECURITY;
+         ALTER TABLE linex.task_events NO FORCE ROW LEVEL SECURITY;
+         ALTER TABLE linex.task_transition_intents NO FORCE ROW LEVEL SECURITY;
+         ALTER TABLE linex.task_jobs NO FORCE ROW LEVEL SECURITY;
+         ALTER TABLE linex.task_job_dispatch NO FORCE ROW LEVEL SECURITY;
+         ALTER TABLE linex.provider_effects NO FORCE ROW LEVEL SECURITY;
+         ALTER TABLE linex.provider_effect_dispatch NO FORCE ROW LEVEL SECURITY",
+    )
+    .await
+    .unwrap();
+    let writes: String = sqlx::query_scalar(
+        "WITH jobs AS (
+             SELECT id,organization_id FROM linex.task_jobs WHERE organization_id=$1 AND project_id=$2 AND task_id=$3
+         ), effects AS (
+             SELECT id,organization_id FROM linex.provider_effects WHERE organization_id=$1 AND project_id=$2 AND task_id=$3
+         )
+         SELECT jsonb_build_object(
+             'revision', (SELECT revision FROM linex.tasks WHERE organization_id=$1 AND project_id=$2 AND id=$3),
+             'commands', (SELECT count(*) FROM linex.task_commands WHERE organization_id=$1 AND project_id=$2 AND task_id=$3),
+             'events', (SELECT count(*) FROM linex.task_events WHERE organization_id=$1 AND project_id=$2 AND task_id=$3),
+             'intents', (SELECT count(*) FROM linex.task_transition_intents WHERE organization_id=$1 AND project_id=$2 AND task_id=$3),
+             'jobs', (SELECT count(*) FROM jobs),
+             'job_dispatch', (SELECT count(*) FROM linex.task_job_dispatch d JOIN jobs j ON (d.organization_id,d.job_id)=(j.organization_id,j.id)),
+             'effects', (SELECT count(*) FROM effects),
+             'effect_dispatch', (SELECT count(*) FROM linex.provider_effect_dispatch d JOIN effects e ON (d.organization_id,d.effect_id)=(e.organization_id,e.id))
+         )::text",
+    )
+    .bind(f.owner.organization_id().as_uuid())
+    .bind(task.project_id.as_uuid())
+    .bind(task.id.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    serde_json::from_str(&writes).unwrap()
+}
+
+pub(super) async fn run_browser_http_child(
+    f: &Fixture,
+    reader: &std::ffi::OsStr,
+    test: &str,
+    inputs: &[(&str, String)],
+) {
+    let mut command = std::process::Command::new(reader);
+    command
+        .args([
+            "--ignored",
+            "--exact",
+            &format!("task_read_vertical::{test}"),
+        ])
+        .env(
+            "LINEX_TEST_TASK_HTTP_ORG",
+            f.owner.organization_id().to_string(),
+        )
+        .env("LINEX_TEST_TASK_HTTP_ACTOR", f.user.user_id().to_string())
+        .envs(inputs.iter().map(|(key, value)| (key, value)));
+    let result = tokio::task::spawn_blocking(move || command.output())
+        .await
+        .unwrap()
+        .unwrap();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success(), "{test} failed: {output}");
+    assert!(output.contains("test result: ok. 1 passed;"));
+}
+
+async fn seed_browser_eligibility(
+    f: &Fixture,
+    project: ProjectId,
+    tasks: &[TaskId],
+    [expired_ticket, expired_setup, superseded_setup]: [TaskId; 3],
+) {
+    let mut tx = crate::context::begin_active_tenant(&f.first.pool, f.grant.tenant_context())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE linex.tasks t SET work_item_eligibility='eligible',
+          work_item_eligibility_revision=p.revision,work_item_eligibility_at=statement_timestamp()-
+              CASE WHEN t.id=$4 THEN interval '3 minutes' ELSE interval '0' END,
+          work_item_eligibility_setup_at=statement_timestamp()-
+              CASE WHEN t.id=$5 THEN interval '6 minutes' ELSE interval '3 minutes' END,
+          work_item_eligibility_setup_number=CASE WHEN t.id=$6 THEN 1 ELSE p.latest_setup_number END
+         FROM linex.projects p WHERE (t.organization_id,t.project_id)=(p.organization_id,p.id)
+           AND t.organization_id=$1 AND t.project_id=$2 AND t.id=ANY($3)",
+    )
+    .bind(f.owner.organization_id().as_uuid())
+    .bind(project.as_uuid())
+    .bind(tasks.iter().map(|task| task.as_uuid()).collect::<Vec<_>>())
+    .bind(expired_ticket.as_uuid())
+    .bind(expired_setup.as_uuid())
+    .bind(superseded_setup.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn seed_browser_setup_binding(f: &Fixture, project: ProjectId) {
+    use sqlx::{Connection as _, Executor as _};
+
+    let mut migration = migration_connection(&f.migration).await;
+    let mut tx = migration.begin().await.unwrap();
+    // Browser command fixtures supply a checked setup independently of the
+    // setup adapter. The M3.6 and Git removal cases exercise setup admission.
+    tx.execute(
+        "ALTER TABLE linex.projects NO FORCE ROW LEVEL SECURITY;
+                ALTER TABLE linex.project_task_git_bindings NO FORCE ROW LEVEL SECURITY",
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE linex.projects SET latest_setup_number=2 WHERE organization_id=$1 AND id=$2",
+    )
+    .bind(f.owner.organization_id().as_uuid())
+    .bind(project.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO linex.project_task_git_bindings
+         (organization_id,project_id,setup_number,github_connection_id,github_repository_id,
+          github_connection_revision,invalidated) VALUES ($1,$2,2,$3,$4,1,false)",
+    )
+    .bind(f.owner.organization_id().as_uuid())
+    .bind(project.as_uuid())
+    .bind(f.mappings.github_connection_id.as_uuid())
+    .bind(f.mappings.github_repository_id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.execute(
+        "ALTER TABLE linex.project_task_git_bindings FORCE ROW LEVEL SECURITY;
+                ALTER TABLE linex.projects FORCE ROW LEVEL SECURITY",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn verify_browser_recovery(f: &Fixture, task: TaskId) -> [uuid::Uuid; 3] {
+    assert_eq!(
+        status(f, task).await.lifecycle,
+        TaskLifecycle::RevisionQueued
+    );
+    let mut tx = crate::context::begin_active_tenant(&f.second.pool, f.grant.tenant_context())
+        .await
+        .unwrap();
+    let rows: Vec<(String, i64, uuid::Uuid, Option<uuid::Uuid>, uuid::Uuid)> = sqlx::query_as(
+        "SELECT attempt_type,settings_number,branch_lineage_id,superseded_lineage_id,id
+         FROM linex.task_transition_intents
+         WHERE organization_id=$1 AND task_id=$2 AND kind='prepare_attempt' ORDER BY task_revision",
+    )
+    .bind(f.owner.organization_id().as_uuid())
+    .bind(task.as_uuid())
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    let [readiness, retry, restart] = rows.as_slice() else {
+        panic!("expected exactly three preparation jobs");
+    };
+    assert_eq!(
+        (&readiness.0[..], &retry.0[..], &restart.0[..]),
+        ("readiness", "retry", "restart")
+    );
+    assert_eq!(readiness.1, retry.1);
+    assert_eq!(readiness.2, retry.2);
+    assert_ne!(readiness.2, restart.2);
+    assert_eq!(restart.3, Some(readiness.2));
+    tx.commit().await.unwrap();
+    for row in &rows {
+        use linex_application::workflow::jobs::JobRoute;
+        let route = JobRoute {
+            organization: f.owner.organization_id(),
+            id: DomainEventId::from_uuid(row.4).unwrap(),
+        };
+        let mut job = job_tests::exact_context(f.second.as_ref(), route).await;
+        let target: uuid::Uuid = sqlx::query_scalar(
+            "SELECT task_id FROM linex.task_jobs WHERE organization_id=$1 AND id=$2 AND kind='prepare_attempt'",
+        ).bind(route.organization.as_uuid()).bind(route.id.as_uuid()).fetch_one(&mut *job).await.unwrap();
+        assert_eq!(target, task.as_uuid());
+        job.commit().await.unwrap();
+    }
+    assert_eq!(intent_count(f, task, "plane_clear_transient").await, 2);
+    assert_eq!(
+        intent_count(f, task, "plane_clear_recovery_labels").await,
+        2
+    );
+    [readiness.4, retry.4, restart.4]
 }

@@ -87,6 +87,20 @@ pub(super) async fn issue(
         return Err(WorkflowFailure::Conflict);
     }
     if kind == EffectKind::PlaneCompleted {
+        let health = sqlx::query(
+            "INSERT INTO linex.task_sync_health
+             (organization_id,project_id,task_id,task_revision,effect_id,kind,disposition)
+             SELECT organization_id,project_id,task_id,task_revision,id,kind,'pending'
+             FROM linex.task_transition_intents WHERE organization_id=$1 AND id=$2",
+        )
+        .bind(organization.as_uuid())
+        .bind(id.as_uuid())
+        .execute(&mut **tx)
+        .await
+        .map_err(db)?;
+        if health.rows_affected() != 1 {
+            return Err(WorkflowFailure::Conflict);
+        }
         reconciliation::issue(tx, organization, id).await?;
     }
     Ok(())
@@ -130,6 +144,17 @@ async fn publish_due(
     route: EffectRoute,
     due: Option<OffsetDateTime>,
 ) -> Result<(), WorkflowFailure> {
+    sqlx::query(
+        "UPDATE linex.task_sync_health h SET disposition=e.disposition,last_code=e.last_code
+         FROM linex.provider_effects e WHERE h.organization_id=$1 AND h.effect_id=$2
+         AND (e.organization_id,e.id)=(h.organization_id,h.effect_id)
+         AND (h.disposition,h.last_code) IS DISTINCT FROM (e.disposition,e.last_code)",
+    )
+    .bind(route.organization.as_uuid())
+    .bind(route.id.as_uuid())
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
     let changed = sqlx::query(
         "UPDATE linex.provider_effect_dispatch SET due_at=$3 WHERE organization_id=$1 AND effect_id=$2",
     )

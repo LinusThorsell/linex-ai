@@ -140,5 +140,11 @@ async fn invalidate(
         sqlx::query("UPDATE linex.github_connections SET state='invalid',revision=revision+1,generation=generation+1 WHERE organization_id=$1 AND id=$2")
             .bind(org).bind(c).execute(&mut **tx).await.map_err(unavailable)?;
     }
-    Ok(())
+    super::invalidate_task_git_bindings(
+        tx,
+        s.route().organization_id,
+        s.route().connection_id,
+        ids.map(Vec::as_slice),
+    )
+    .await
 }

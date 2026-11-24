@@ -36,6 +36,7 @@ async fn postgres_m4_5_contract() {
     set_test_project_lifecycle(&f, f.config.scope().project_id().unwrap(), "enabled").await;
     eprintln!("M4.5 independent claims, process recovery and completion");
     recover_unknown_send(&f).await;
+    observe_completion_over_http(&f).await;
     eprintln!("M4.5 retry, audit and exact scope");
     retry_and_discard(&f, old).await;
     eprintln!("M4.5 missed observation reconciliation");
@@ -101,11 +102,33 @@ async fn populated_upgrade(f: &Fixture) -> EffectRoute {
     .await
     .unwrap();
     tx.commit().await.unwrap();
+    let mut before = migration_connection(&f.migration).await;
+    embedded_migrator().run_to(20, &mut before).await.unwrap();
+    drop(before);
+    seed_retained_setup_operations(f, previous.project_id).await;
     migrate(
         &required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL"),
         &f.migration,
     )
     .await;
+    let mut upgraded =
+        crate::context::begin_active_tenant(&f.second.pool, f.grant.tenant_context())
+            .await
+            .unwrap();
+    let project_evidence: (i64, Option<i64>, i64, bool) = sqlx::query_as(
+        "SELECT p.latest_setup_number,t.work_item_eligibility_setup_number,g.setup_number,g.invalidated FROM linex.tasks t
+         JOIN linex.projects p ON (p.organization_id,p.id)=(t.organization_id,t.project_id)
+         JOIN linex.project_task_git_bindings g ON (g.organization_id,g.project_id)=(p.organization_id,p.id)
+         WHERE t.organization_id=$1 AND t.project_id=$2 AND t.id=$3",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(task)
+    .fetch_one(&mut *upgraded)
+    .await
+    .unwrap();
+    assert_eq!(project_evidence, (2, None, 2, false));
+    upgraded.commit().await.unwrap();
     let route = effect_route(f, current);
     assert_eq!(
         effect_row(f, route).await.get::<&str, _>("disposition"),
@@ -119,6 +142,37 @@ async fn populated_upgrade(f: &Fixture) -> EffectRoute {
     );
     assert!(f.first.due_effects().await.unwrap().contains(&route));
     route
+}
+
+async fn seed_retained_setup_operations(f: &Fixture, project: ProjectId) {
+    let mut tx = crate::context::begin_active_tenant(&f.first.pool, f.config.tenant_context())
+        .await
+        .unwrap();
+    let rows = sqlx::query(
+        "INSERT INTO linex.project_setup_operations
+         (id,organization_id,project_id,number,actor_user_id,project_revision,settings_id,
+          plane_connection_id,plane_connection_revision,plane_credential_version,
+          github_connection_id,github_connection_revision,state,fence,attempts,created_at,finished_at)
+         SELECT uuidv7(),p.organization_id,p.id,setup.number,$3,p.revision,$4,
+          plane.id,plane.revision,plane.current_version_id,github.id,github.revision,
+          'canceled',0,0,statement_timestamp(),statement_timestamp()
+         FROM linex.projects p JOIN linex.project_provider_mappings m
+           ON (m.organization_id,m.project_id)=(p.organization_id,p.id)
+         JOIN linex.plane_connections plane ON (plane.organization_id,plane.id)=(m.organization_id,m.plane_connection_id)
+         JOIN linex.github_connections github ON (github.organization_id,github.id)=(m.organization_id,m.github_connection_id)
+         CROSS JOIN (VALUES (1),(2)) setup(number)
+         WHERE p.organization_id=$1 AND p.id=$2",
+    )
+    .bind(f.owner.organization_id().as_uuid())
+    .bind(project.as_uuid())
+    .bind(f.user.user_id().as_uuid())
+    .bind(f.settings.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap()
+    .rows_affected();
+    assert_eq!(rows, 2);
+    tx.commit().await.unwrap();
 }
 
 async fn effect_row(f: &Fixture, route: EffectRoute) -> sqlx::postgres::PgRow {
@@ -313,6 +367,85 @@ async fn recover_unknown_send(f: &Fixture) {
     assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 1);
     assert_eq!(status(f, completed.id).await, completed);
     std::fs::remove_file(file).unwrap();
+}
+
+async fn observe_completion_over_http(f: &Fixture) {
+    let Some(reader) = std::env::var_os("LINEX_TEST_TASK_HTTP_CONTRACT") else {
+        return;
+    };
+    let (review, pr) = verified_review(f, "completion-http").await;
+    let ObservationOutcome::Applied(completed) =
+        observe(f, review, VerifiedTaskSignal::GitHubMerge(pr)).await
+    else {
+        panic!("verified merge must complete the HTTP fixture");
+    };
+    let route = effect_for_completed(f, completed).await;
+    let member = f
+        .first
+        .add_membership_as_owner(
+            f.owner,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new("w-member@example.invalid").unwrap(),
+                role: OrganizationRole::Member,
+                idempotency: test_idempotency(115),
+            },
+        )
+        .await
+        .unwrap()
+        .membership;
+    let roles = authorize_project::<ManageProjectRoleAssignments>(
+        f.first.as_ref(),
+        f.user,
+        completed.project_id,
+    )
+    .await
+    .unwrap();
+    f.first
+        .add_project_role(
+            roles,
+            None,
+            AddProjectRoleCommand {
+                assignment_id: ProjectRoleAssignmentId::generate(),
+                membership_id: member.id,
+                role: ProjectRole::Viewer,
+                idempotency: test_idempotency(116),
+            },
+        )
+        .await
+        .unwrap();
+
+    let user = f.member.user_id();
+    let result = tokio::task::spawn_blocking(move || {
+        Command::new(reader)
+            .args([
+                "--ignored",
+                "--exact",
+                "task_read_vertical::completion_health_http_child",
+            ])
+            .env("LINEX_TEST_TASK_HTTP_ORG", route.organization.to_string())
+            .env("LINEX_TEST_SYNC_TASK", completed.id.to_string())
+            .env("LINEX_TEST_SYNC_EFFECT", route.id.to_string())
+            .env("LINEX_TEST_TASK_HTTP_ACTOR", user.to_string())
+            .output()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        result.status.success(),
+        "completion health HTTP child failed: {}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("test result: ok. 1 passed;"));
+    let delivery = effect_row(f, route).await;
+    assert_eq!(delivery.get::<&str, _>("disposition"), "dead_letter");
+    assert_eq!(
+        delivery.get::<&str, _>("comment_id"),
+        "synthetic-restricted-completion-receipt"
+    );
+    assert_eq!(status(f, completed.id).await, completed);
+    println!("M4.6 completion-health HTTP contract passed");
 }
 
 fn resource(f: &Fixture, item: &str) -> Resource {
@@ -613,6 +746,7 @@ fn retry_request(
     reason = "qualifies one retained effect across delivery, retry, discard and audit"
 )]
 async fn retry_and_discard(f: &Fixture, route: EffectRoute) {
+    use linex_application::workflow::queries::TaskQueries as _;
     assert!(linex_domain::AdministrativeReason::new("  ").is_err());
     assert_eq!(
         f.first
@@ -626,6 +760,9 @@ async fn retry_and_discard(f: &Fixture, route: EffectRoute) {
     let historic = TaskId::from_uuid(effect_row(f, route).await.get("task_id")).unwrap();
     let completed = status(f, historic).await;
     assert_eq!(completed.lifecycle, TaskLifecycle::Completed);
+    let projected = f.second.viewer_task(f.view, historic).await.unwrap().task;
+    assert_eq!(projected.status.lifecycle, TaskLifecycle::Completed);
+    assert_eq!(projected.sync.unwrap().status, SyncHealth::Pending);
 
     let lease = take(f, route, AdmissionMode::Send).await;
     let discard = retry_request(f, route, lease.fence, RecoveryAction::Discard);
@@ -738,6 +875,9 @@ async fn retry_and_discard(f: &Fixture, route: EffectRoute) {
     );
     assert_eq!(status(f, historic).await, completed);
     assert!(!f.second.due_effects().await.unwrap().contains(&route));
+    let projected = f.second.viewer_task(f.view, historic).await.unwrap().task;
+    assert_eq!(projected.status.lifecycle, TaskLifecycle::Completed);
+    assert_eq!(projected.sync.unwrap().status, SyncHealth::Failed);
     assert_eq!(
         f.first
             .effect_health(f.source, route)

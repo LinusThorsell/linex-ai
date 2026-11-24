@@ -122,6 +122,10 @@ impl TicketProvider for Ticket {
                 value: WorkItem {
                     resource: resource.clone(),
                     title: UntrustedText::new("Independent synthetic title").unwrap(),
+                    list_metadata: linex_application::workflow::queries::TicketListMetadata {
+                        author: Some(ExternalId::new("synthetic-plane-author").unwrap()),
+                        priority: Some(linex_application::workflow::queries::TicketPriority::High),
+                    },
                     description: Some(
                         UntrustedText::new("Independent synthetic description").unwrap(),
                     ),
@@ -272,8 +276,8 @@ async fn assert_trigger_cancellation(migration: &str, project: ProjectId) {
     let mut c = migration_connection(migration).await;
     let mut tx = c.begin().await.unwrap();
     tx.execute("ALTER TABLE linex.tasks DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_events DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_transition_intents DISABLE ROW LEVEL SECURITY").await.unwrap();
-    let state: (String,String,String) = sqlx::query_as(
-        "SELECT t.lifecycle_state,e.reason_code,i.kind FROM linex.tasks t
+    let state: (String,String,String,String) = sqlx::query_as(
+        "SELECT t.lifecycle_state,e.reason_code,i.kind,t.work_item_eligibility FROM linex.tasks t
          JOIN linex.task_events e ON (e.organization_id,e.project_id,e.task_id,e.revision)=
               (t.organization_id,t.project_id,t.id,t.revision)
          JOIN linex.task_transition_intents i ON (i.organization_id,i.project_id,i.task_id,i.task_revision)=
@@ -285,7 +289,8 @@ async fn assert_trigger_cancellation(migration: &str, project: ProjectId) {
         (
             "canceled".into(),
             "trigger_removed".into(),
-            "plane_clear_transient".into()
+            "plane_clear_transient".into(),
+            "ineligible".into(),
         )
     );
     tx.rollback().await.unwrap();
@@ -307,6 +312,38 @@ async fn move_job_deadlines(migration: &str, project: ProjectId, stale: Option<P
     .bind(project.as_uuid()).bind(stale.map(|lease| lease.route.delivery.as_uuid()))
     .execute(&mut *tx).await.unwrap();
     tx.execute("ALTER TABLE linex.plane_ingestion_queue ENABLE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn expire_browser_proof(
+    migration: &str,
+    organization: OrganizationId,
+    project: ProjectId,
+    id: linex_domain::TaskId,
+    verdict: &str,
+) {
+    let mut c = migration_connection(migration).await;
+    let mut tx = c.begin().await.unwrap();
+    tx.execute("ALTER TABLE linex.tasks NO FORCE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    let changed = sqlx::query(
+        "UPDATE linex.tasks SET work_item_eligibility_at=clock_timestamp()-INTERVAL '3 minutes'
+         WHERE organization_id=$1 AND project_id=$2 AND id=$3
+           AND work_item_eligibility=$4 AND work_item_metadata_at IS NULL",
+    )
+    .bind(organization.as_uuid())
+    .bind(project.as_uuid())
+    .bind(id.as_uuid())
+    .bind(verdict)
+    .execute(&mut *tx)
+    .await
+    .unwrap()
+    .rows_affected();
+    assert_eq!(changed, 1);
+    tx.execute("ALTER TABLE linex.tasks FORCE ROW LEVEL SECURITY")
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -441,10 +478,10 @@ async fn task_audit_rollback(
         .await
         .unwrap();
     assert_eq!(result, Err(TenancyFailure::Unavailable));
-    assert_eq!(stats(migration, project).await, (2, 3, 7, 2));
+    assert_eq!(stats(migration, project).await, (2, 3, 8, 2));
     move_job_deadlines(migration, project, Some(lease)).await;
     peer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (3, 4, 7, 3));
+    assert_eq!(stats(migration, project).await, (3, 4, 8, 3));
 }
 
 #[allow(
@@ -507,12 +544,21 @@ pub(super) async fn run(
 
     let first_consumer = processor(first.clone(), raw.clone(), oracle.clone());
     let second_consumer = processor(second.clone(), raw.clone(), oracle.clone());
-    let (a, b) = tokio::join!(first_consumer.poll_once(), second_consumer.poll_once());
-    assert_eq!((a, b), (Ok(()), Ok(())));
+    let (first_poll, second_poll) =
+        tokio::join!(first_consumer.poll_once(), second_consumer.poll_once());
+    assert_eq!((first_poll, second_poll), (Ok(()), Ok(())));
     assert_eq!(stats(migration, project).await, (1, 1, 2, 1));
     assert!(oracle.reads.load(Ordering::SeqCst) > 0);
-    move_job_deadlines(migration, project, None).await;
-    first_consumer.poll_once().await.unwrap();
+    accept_browser_start(
+        first.as_ref(),
+        second.as_ref(),
+        owner,
+        project,
+        migration,
+        (&a, hash, &first_consumer),
+        &oracle.trigger,
+    )
+    .await;
 
     oracle.open.store(false, Ordering::SeqCst);
     // The payload claims nothing about current eligibility. Reversed intake
@@ -521,7 +567,7 @@ pub(super) async fn run(
     assert_eq!(ingest(&a, hash, 4, ITEM_B, true).await, Ok(()));
     assert_eq!(ingest(&a, hash, 3, ITEM_B, false).await, Ok(()));
     second_consumer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (1, 1, 4, 1));
+    assert_eq!(stats(migration, project).await, (1, 1, 5, 1));
 
     oracle.open.store(true, Ordering::SeqCst);
     oracle.has_trigger.store(false, Ordering::SeqCst);
@@ -529,7 +575,7 @@ pub(super) async fn run(
     first_consumer.poll_once().await.unwrap();
     assert_trigger_cancellation(migration, project).await;
     oracle.has_trigger.store(true, Ordering::SeqCst);
-    assert_eq!(stats(migration, project).await, (1, 2, 5, 1));
+    assert_eq!(stats(migration, project).await, (1, 2, 6, 1));
 
     // Simulate a replica stopping after its durable claim and before any read.
     assert_eq!(ingest(&a, hash, 6, ITEM_B, false).await, Ok(()));
@@ -545,10 +591,10 @@ pub(super) async fn run(
     let (old_context, old_lease) = held.0.lock().unwrap().unwrap();
     assert_claim_and_raw_scope(&second, foreign_organization, old_context, old_lease.route).await;
     second_consumer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (1, 2, 6, 1));
+    assert_eq!(stats(migration, project).await, (1, 2, 7, 1));
     move_job_deadlines(migration, project, Some(old_lease)).await;
     second_consumer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (2, 3, 6, 2));
+    assert_eq!(stats(migration, project).await, (2, 3, 7, 2));
     assert_eq!(
         first.read_target(old_context, old_lease).await.unwrap_err(),
         TenancyFailure::Forbidden
@@ -556,11 +602,11 @@ pub(super) async fn run(
 
     expire_raw(migration, project).await;
     second_consumer.poll_once().await.unwrap();
-    assert_eq!(raw.count(), 5);
+    assert_eq!(raw.count(), 6);
     assert_eq!(ingest(&a, hash, 1, ITEM, false).await, Ok(()));
     assert_eq!(
         raw.count(),
-        5,
+        6,
         "expired raw objects are never restored by replay"
     );
 
@@ -578,13 +624,23 @@ pub(super) async fn run(
     );
     first_consumer.poll_once().await.unwrap();
     assert_eq!(oracle.reads.load(Ordering::SeqCst), read_count);
-    assert_eq!(stats(migration, project).await, (3, 4, 8, 3));
+    assert_eq!(stats(migration, project).await, (3, 4, 9, 3));
     suspend_organization(migration, org, false).await;
     assert_eq!(ingest(&a, hash, 9, item_d, false).await, Ok(()));
+    newer_setup_invalidates_ticket(&first, &second, grant, owner).await;
     secret(second.as_ref(), grant, 76).await;
     first_consumer.poll_once().await.unwrap();
     assert_eq!(oracle.reads.load(Ordering::SeqCst), read_count);
-    assert_eq!(stats(migration, project).await, (3, 4, 9, 3));
+    assert_eq!(stats(migration, project).await, (3, 4, 10, 3));
+    monitor_without_current_setup(
+        &first,
+        &second,
+        owner,
+        project,
+        (&a, hash, &first_consumer),
+        &oracle,
+    )
+    .await;
 
     let mut ordinary = crate::context::begin_member(&first.pool, owner.member())
         .await
@@ -600,4 +656,617 @@ pub(super) async fn run(
     assert_eq!(visible, (0, 0));
     ordinary.commit().await.unwrap();
     set_lifecycle(migration, project, "draft").await;
+}
+
+async fn newer_setup_invalidates_ticket(
+    first: &PostgresPersistence,
+    second: &PostgresPersistence,
+    configurator: Grant,
+    owner: OrganizationOwnerContext,
+) {
+    use linex_application::{
+        StartTask, ViewProjectSourceContent,
+        workflow::{
+            CommandRecord, WorkflowFailure,
+            operations::BrowserTaskOperations,
+            queries::{TaskPageQuery, TaskPageSize, TaskQueries},
+            transitions::CommandFacts,
+        },
+    };
+    use linex_domain::{
+        DomainEventId,
+        workflow::{TaskCommandKind, TaskLifecycle, WorkflowOrigin, task::BranchRecovery},
+    };
+
+    let project = configurator.scope().project_id().unwrap();
+    let actor = AuthenticatedUserContext::from_authenticated_session(
+        owner.user_id(),
+        CorrelationId::generate(),
+    );
+    let source = authorize_project::<ViewProjectSourceContent>(second, actor, project)
+        .await
+        .unwrap();
+    let start_grant = authorize_project::<StartTask>(second, actor, project)
+        .await
+        .unwrap();
+    let tasks = second
+        .list_tasks(
+            owner.member(),
+            TaskPageQuery {
+                project: Some(project),
+                lifecycle: Some(TaskLifecycle::Queued),
+                author: None,
+                search: Some(ITEM_B.into()),
+                after: None,
+                size: TaskPageSize::new(1).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    let task = tasks.items[0].status;
+    let before = second.developer_task(source, task.id).await.unwrap().task;
+    let kind = TaskCommandKind::Continue;
+    assert!(before.allowed_actions.contains(&kind));
+    assert_qualified_setup_time(second, source.tenant_context(), project, task.id).await;
+
+    let next = start(first, configurator, 78).await;
+    assert_eq!(next.state, SetupOperationState::Pending);
+    assert_eq!(start(second, configurator, 78).await.id, next.id);
+    let after = second.developer_task(source, task.id).await.unwrap().task;
+    assert_eq!(after.operational, before.operational);
+    assert!(!after.allowed_actions.contains(&kind));
+    assert_eq!(
+        second
+            .execute_browser_command(
+                start_grant,
+                CommandRecord {
+                    id: DomainEventId::generate(),
+                    task_id: task.id,
+                    origin: WorkflowOrigin::Ui,
+                    kind,
+                    expected_revision: task.revision,
+                    source_id: "superseded-setup-continue".into(),
+                    source_version: Some("browser-v1".into()),
+                    delivery_id: None,
+                    provider_actor_id: None,
+                    fingerprint: [11; 32],
+                    instruction: None,
+                    head_sha: None,
+                },
+                task.lifecycle,
+                CommandFacts {
+                    ticket: None,
+                    branch: BranchRecovery::Unknown
+                }
+            )
+            .await,
+        Err(WorkflowFailure::PrerequisiteUnavailable)
+    );
+}
+
+async fn monitor_without_current_setup(
+    first: &PostgresPersistence,
+    second: &PostgresPersistence,
+    owner: OrganizationOwnerContext,
+    project: ProjectId,
+    (intake, hash, consumer): (&PlaneIngestionService, [u8; 32], &PlaneDeliveryProcessor),
+    oracle: &TicketOracle,
+) {
+    use linex_application::{
+        StartTask, ViewProjectSourceContent,
+        workflow::{
+            CommandRecord, WorkflowFailure,
+            operations::BrowserTaskOperations,
+            queries::{TaskPageQuery, TaskPageSize, TaskQueries},
+            transitions::CommandFacts,
+        },
+    };
+    use linex_domain::{
+        DomainEventId,
+        workflow::{TaskCommandKind, TaskLifecycle, WorkflowOrigin, task::BranchRecovery},
+    };
+
+    let actor = AuthenticatedUserContext::from_authenticated_session(
+        owner.user_id(),
+        CorrelationId::generate(),
+    );
+    let source = authorize_project::<ViewProjectSourceContent>(second, actor, project)
+        .await
+        .unwrap();
+    let grant = authorize_project::<StartTask>(first, actor, project)
+        .await
+        .unwrap();
+    let page = second
+        .list_tasks(
+            owner.member(),
+            TaskPageQuery {
+                project: Some(project),
+                lifecycle: Some(TaskLifecycle::Queued),
+                author: None,
+                search: Some(ITEM_B.into()),
+                after: None,
+                size: TaskPageSize::new(1).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    let [task] = page.items.as_slice() else {
+        panic!("one task from the previously qualified delivery");
+    };
+    let before = second.developer_task(source, task.status.id).await.unwrap();
+    let action = TaskCommandKind::Continue;
+    assert!(!before.task.allowed_actions.contains(&action));
+
+    // The new delivery uses the rotated secret. The older verified label ID
+    // still authorizes lifecycle monitoring while setup remains unqualified.
+    let reads = oracle.reads.load(Ordering::SeqCst);
+    assert_eq!(ingest(intake, hash, 11, ITEM_B, false).await, Ok(()));
+    consumer.poll_once().await.unwrap();
+    assert_eq!(oracle.reads.load(Ordering::SeqCst), reads + 1);
+    let monitored = second.developer_task(source, task.status.id).await.unwrap();
+    assert!(!monitored.task.allowed_actions.contains(&action));
+    assert_eq!(monitored.task.operational, before.task.operational);
+    let command = CommandRecord {
+        id: DomainEventId::generate(),
+        task_id: task.status.id,
+        expected_revision: task.status.revision,
+        origin: WorkflowOrigin::Ui,
+        kind: action,
+        source_id: "monitoring-only-continue".into(),
+        source_version: Some("browser-v1".into()),
+        delivery_id: None,
+        provider_actor_id: None,
+        fingerprint: [10; 32],
+        instruction: None,
+        head_sha: None,
+    };
+    assert_eq!(
+        first
+            .execute_browser_command(
+                grant,
+                command,
+                TaskLifecycle::Queued,
+                CommandFacts {
+                    ticket: None,
+                    branch: BranchRecovery::Unknown,
+                }
+            )
+            .await,
+        Err(WorkflowFailure::PrerequisiteUnavailable)
+    );
+
+    oracle.has_trigger.store(false, Ordering::SeqCst);
+    assert_eq!(ingest(intake, hash, 12, ITEM_B, false).await, Ok(()));
+    consumer.poll_once().await.unwrap();
+    assert_eq!(oracle.reads.load(Ordering::SeqCst), reads + 2);
+    let canceled = second.developer_task(source, task.status.id).await.unwrap();
+    assert_eq!(
+        canceled.task.operational.status.lifecycle,
+        TaskLifecycle::Canceled
+    );
+}
+
+async fn accept_browser_start(
+    first: &PostgresPersistence,
+    second: &PostgresPersistence,
+    owner: OrganizationOwnerContext,
+    project: ProjectId,
+    migration: &str,
+    (intake, hash, consumer): (&PlaneIngestionService, [u8; 32], &PlaneDeliveryProcessor),
+    trigger: &ExternalId,
+) {
+    use linex_application::{
+        StartTask, ViewProjectSourceContent,
+        workflow::{
+            CommandRecord,
+            operations::{BrowserTaskOperations, CommandProgress, TaskOperationQueries},
+            queries::{TaskPageQuery, TaskPageSize, TaskQueries},
+            transitions::CommandFacts,
+        },
+    };
+    use linex_domain::{
+        DomainEventId,
+        workflow::{TaskCommandKind, TaskLifecycle, WorkflowOrigin, task::BranchRecovery},
+    };
+
+    let actor = AuthenticatedUserContext::from_authenticated_session(
+        owner.user_id(),
+        CorrelationId::generate(),
+    );
+    let grant = authorize_project::<StartTask>(first, actor, project)
+        .await
+        .unwrap();
+    let source = authorize_project::<ViewProjectSourceContent>(second, actor, project)
+        .await
+        .unwrap();
+    let tasks = second
+        .list_tasks(
+            owner.member(),
+            TaskPageQuery {
+                project: Some(project),
+                lifecycle: Some(TaskLifecycle::Queued),
+                author: Some("synthetic-plane-author".into()),
+                search: Some(ITEM.into()),
+                after: None,
+                size: TaskPageSize::new(1).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    let task = &tasks.items[0];
+    assert_eq!(task.title.as_deref(), Some("Independent synthetic title"));
+    let details = second.developer_task(source, task.status.id).await.unwrap();
+    assert_eq!(
+        details.task.author.as_deref(),
+        Some("synthetic-plane-author")
+    );
+    let action = TaskCommandKind::Continue;
+    assert!(details.task.allowed_actions.contains(&action));
+    assert_qualified_setup_time(second, source.tenant_context(), project, task.status.id).await;
+    expire_browser_proof(
+        migration,
+        owner.organization_id(),
+        project,
+        task.status.id,
+        "eligible",
+    )
+    .await;
+    let expired = second.developer_task(source, task.status.id).await.unwrap();
+    assert!(!expired.task.allowed_actions.contains(&action));
+    assert_eq!(ingest(intake, hash, 10, ITEM, false).await, Ok(()));
+    consumer.poll_once().await.unwrap();
+    let renewed = second.developer_task(source, task.status.id).await.unwrap();
+    assert!(renewed.task.allowed_actions.contains(&action));
+    assert_eq!(renewed.task.operational, details.task.operational);
+
+    if let Some(executable) = std::env::var_os("LINEX_TEST_TASK_HTTP_CONTRACT") {
+        qualify_browser_refresh(first, migration, owner, task.status, trigger, &executable).await;
+        return;
+    }
+
+    let operation = DomainEventId::generate();
+    let accepted = first
+        .execute_browser_command(
+            grant,
+            CommandRecord {
+                id: operation,
+                task_id: task.status.id,
+                expected_revision: task.status.revision,
+                origin: WorkflowOrigin::Ui,
+                kind: TaskCommandKind::Continue,
+                source_id: "verified-plane-continue".into(),
+                source_version: Some("browser-v1".into()),
+                delivery_id: None,
+                provider_actor_id: None,
+                fingerprint: [9; 32],
+                instruction: None,
+                head_sha: None,
+            },
+            TaskLifecycle::Queued,
+            CommandFacts {
+                ticket: None,
+                branch: BranchRecovery::Unknown,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(accepted.command_id, operation);
+    let read = second
+        .task_operation(source, task.status.id, operation)
+        .await
+        .unwrap();
+    assert_eq!(read.progress, CommandProgress::Pending);
+}
+
+async fn qualify_browser_refresh(
+    repository: &PostgresPersistence,
+    migration: &str,
+    owner: OrganizationOwnerContext,
+    task: linex_application::workflow::TaskStatus,
+    trigger: &ExternalId,
+    executable: &std::ffi::OsStr,
+) {
+    let project = task.project_id;
+    let org = owner.organization_id();
+    expire_browser_proof(migration, org, project, task.id, "eligible").await;
+    let developer =
+        browser_refresh_actor(repository, owner, project, ProjectRole::Developer, 230).await;
+    let viewer = browser_refresh_actor(repository, owner, project, ProjectRole::Viewer, 232).await;
+    let connection =
+        verify_refresh_credential_scope(repository, owner, task, developer, viewer).await;
+    set_refresh_budget(repository, owner, connection, true).await;
+    qualify_http_refresh(
+        executable,
+        owner,
+        task.id,
+        trigger,
+        (developer, viewer),
+        "limited",
+    )
+    .await;
+    set_refresh_budget(repository, owner, connection, false).await;
+    qualify_http_refresh(
+        executable,
+        owner,
+        task.id,
+        trigger,
+        (developer, viewer),
+        "ineligible",
+    )
+    .await;
+    expire_browser_proof(migration, org, project, task.id, "ineligible").await;
+    qualify_http_refresh(
+        executable,
+        owner,
+        task.id,
+        trigger,
+        (developer, viewer),
+        "accepted",
+    )
+    .await;
+    assert_refresh_audit(migration, org, project, task.id, developer).await;
+}
+
+async fn browser_refresh_actor(
+    repository: &PostgresPersistence,
+    owner: OrganizationOwnerContext,
+    project: ProjectId,
+    role: ProjectRole,
+    idempotency: u8,
+) -> UserId {
+    let name = format!("refresh-{}", role.as_str());
+    let email = format!("{name}@example.invalid");
+    let identity = repository
+        .resolve_and_refresh(provider_identity(
+            37000 + i64::from(idempotency),
+            &name,
+            Some((&email, true)),
+        ))
+        .await
+        .unwrap();
+    let membership = repository
+        .add_membership_as_owner(
+            owner,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new(&email).unwrap(),
+                role: OrganizationRole::Member,
+                idempotency: test_idempotency(idempotency),
+            },
+        )
+        .await
+        .unwrap()
+        .membership;
+    let roles = authorize_project::<ManageProjectRoleAssignments>(
+        repository,
+        AuthenticatedUserContext::from_authenticated_session(
+            owner.user_id(),
+            CorrelationId::generate(),
+        ),
+        project,
+    )
+    .await
+    .unwrap();
+    repository
+        .add_project_role(
+            roles,
+            None,
+            AddProjectRoleCommand {
+                assignment_id: ProjectRoleAssignmentId::generate(),
+                membership_id: membership.id,
+                role,
+                idempotency: test_idempotency(idempotency + 1),
+            },
+        )
+        .await
+        .unwrap();
+    identity.user_id
+}
+
+async fn verify_refresh_credential_scope(
+    repository: &PostgresPersistence,
+    owner: OrganizationOwnerContext,
+    task: linex_application::workflow::TaskStatus,
+    developer: UserId,
+    viewer: UserId,
+) -> uuid::Uuid {
+    use linex_application::{
+        CsrfToken, SessionIssue, SessionIssuer, SessionVerifierHash, ViewProjectOperationalStatus,
+    };
+    use linex_domain::SessionId;
+
+    let mut owner_tx = crate::context::begin_member(&repository.pool, owner.member())
+        .await
+        .unwrap();
+    let (connection, version): (uuid::Uuid, uuid::Uuid) = sqlx::query_as(
+        "SELECT c.id,c.current_version_id FROM linex.tasks t JOIN linex.plane_connections c
+            ON (c.organization_id,c.id)=(t.organization_id,t.plane_connection_id)
+         WHERE t.organization_id=$1 AND t.project_id=$2 AND t.id=$3",
+    )
+    .bind(owner.organization_id().as_uuid())
+    .bind(task.project_id.as_uuid())
+    .bind(task.id.as_uuid())
+    .fetch_one(&mut *owner_tx)
+    .await
+    .unwrap();
+    owner_tx.commit().await.unwrap();
+    for (user, permitted) in [(developer, true), (viewer, false)] {
+        let grant = authorize_project::<ViewProjectOperationalStatus>(
+            repository,
+            AuthenticatedUserContext::from_authenticated_session(user, CorrelationId::generate()),
+            task.project_id,
+        )
+        .await
+        .unwrap();
+        let session = SessionId::generate();
+        let verifier = SessionVerifierHash::new([if permitted { 0x74 } else { 0x76 }; 32]);
+        repository
+            .issue(SessionIssue {
+                id: session,
+                user_id: user,
+                verifier_hash: verifier,
+                csrf_token: CsrfToken::new([0x75; 32]),
+            })
+            .await
+            .unwrap();
+        let mut tx = crate::context::begin_active_tenant(&repository.pool, grant.tenant_context())
+            .await
+            .unwrap();
+        sqlx::query(
+            "SELECT set_config('linex.browser_plane_task',$1,true),
+                            set_config('linex.browser_plane_task_revision',$2,true),
+                            set_config('linex.browser_plane_credential',$3,true),
+                            set_config('linex.browser_plane_session',$4,true)",
+        )
+        .bind(task.id.to_string())
+        .bind(task.revision.get().to_string())
+        .bind(version.to_string())
+        .bind(session.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(
+            visible_refresh_credential(&mut tx, owner.organization_id(), connection, version).await,
+            0
+        );
+        sqlx::query("SELECT set_config('linex.browser_plane_verifier',encode($1,'hex'),true)")
+            .bind(verifier.expose().as_slice())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(
+            visible_refresh_credential(&mut tx, owner.organization_id(), connection, version).await,
+            i64::from(permitted)
+        );
+        sqlx::query("SELECT set_config('linex.browser_plane_task_revision','999',true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(
+            visible_refresh_credential(&mut tx, owner.organization_id(), connection, version).await,
+            0
+        );
+        tx.rollback().await.unwrap();
+    }
+    connection
+}
+
+async fn set_refresh_budget(
+    repository: &PostgresPersistence,
+    owner: OrganizationOwnerContext,
+    connection: uuid::Uuid,
+    blocked: bool,
+) {
+    let mut tx = crate::context::begin_member(&repository.pool, owner.member())
+        .await
+        .unwrap();
+    let changed = sqlx::query("UPDATE linex.plane_connection_limits SET remaining=0,
+         blocked_until=clock_timestamp()+(CASE WHEN $3 THEN INTERVAL '1 minute' ELSE INTERVAL '0' END),
+         resets_at=clock_timestamp()+(CASE WHEN $3 THEN INTERVAL '1 minute' ELSE INTERVAL '0' END)
+         WHERE (organization_id,connection_id)=($1,$2)")
+         .bind(owner.organization_id().as_uuid()).bind(connection).bind(blocked)
+         .execute(&mut *tx).await.unwrap().rows_affected();
+    assert_eq!(changed, 1);
+    tx.commit().await.unwrap();
+}
+
+async fn visible_refresh_credential(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org: OrganizationId,
+    connection: uuid::Uuid,
+    version: uuid::Uuid,
+) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM linex.plane_credential_versions WHERE (organization_id,connection_id,id)=($1,$2,$3)")
+        .bind(org.as_uuid()).bind(connection).bind(version).fetch_one(&mut **tx).await.unwrap()
+}
+
+async fn assert_refresh_audit(
+    migration: &str,
+    org: OrganizationId,
+    project: ProjectId,
+    task: linex_domain::TaskId,
+    actor: UserId,
+) {
+    let mut connection = migration_connection(migration).await;
+    let mut tx = connection.begin().await.unwrap();
+    tx.execute("ALTER TABLE linex.audit_events NO FORCE ROW LEVEL SECURITY")
+        .await
+        .unwrap();
+    let bound: i64 = sqlx::query_scalar("SELECT count(*) FROM linex.audit_events
+        WHERE (organization_id,project_id,actor_user_id)=($1,$2,$3) AND action='workflow.ticket_refresh'
+          AND after_state->>'task_id'=$4 AND after_state->>'command_kind'='continue'")
+        .bind(org.as_uuid()).bind(project.as_uuid()).bind(actor.as_uuid()).bind(task.to_string())
+        .fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(bound, 4);
+    tx.rollback().await.unwrap();
+}
+
+async fn qualify_http_refresh(
+    executable: &std::ffi::OsStr,
+    owner: OrganizationOwnerContext,
+    task: linex_domain::TaskId,
+    trigger: &ExternalId,
+    (developer, viewer): (UserId, UserId),
+    scenario: &str,
+) {
+    let executable = executable.to_os_string();
+    let trigger = trigger.as_str().to_owned();
+    let scenario = scenario.to_owned();
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(executable)
+            .args([
+                "task_read_vertical::plane_refresh::browser_refresh_http_child",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(
+                "LINEX_TEST_TASK_HTTP_ORG",
+                owner.organization_id().to_string(),
+            )
+            .env("LINEX_TEST_TASK_HTTP_ACTOR", developer.to_string())
+            .env("LINEX_TEST_TASK_HTTP_VIEWER", viewer.to_string())
+            .env("LINEX_TEST_TASK_HTTP_REFRESH_TASK", task.to_string())
+            .env("LINEX_TEST_TASK_HTTP_REFRESH_RESOURCE", ITEM)
+            .env("LINEX_TEST_TASK_HTTP_REFRESH_TRIGGER", trigger)
+            .env("LINEX_TEST_TASK_HTTP_REFRESH_SCENARIO", scenario)
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
+        "browser Plane refresh HTTP child failed\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    println!("M4.6 browser Plane refresh HTTP contract passed");
+}
+
+async fn assert_qualified_setup_time(
+    store: &PostgresPersistence,
+    context: TenantContext,
+    project: ProjectId,
+    task: linex_domain::TaskId,
+) {
+    let mut tx = crate::context::begin_active_tenant(&store.pool, context)
+        .await
+        .unwrap();
+    let (proof, setup, proof_number, setup_number): (time::OffsetDateTime, time::OffsetDateTime, i64, i64) = sqlx::query_as(
+        "SELECT t.work_item_eligibility_setup_at, setup.observed_at,
+             t.work_item_eligibility_setup_number, setup.number FROM linex.tasks t
+         JOIN LATERAL (
+           SELECT o.observed_at,s.number FROM linex.project_setup_operations s
+           JOIN linex.project_setup_observations o
+             ON (o.organization_id,o.project_id,o.operation_id)=(s.organization_id,s.project_id,s.id)
+           WHERE s.organization_id=t.organization_id AND s.project_id=t.project_id AND s.state='succeeded'
+           ORDER BY s.number DESC LIMIT 1
+         ) setup ON true WHERE t.organization_id=$1 AND t.project_id=$2 AND t.id=$3",
+    )
+    .bind(context.organization_id().as_uuid()).bind(project.as_uuid()).bind(task.as_uuid())
+    .fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(proof, setup);
+    assert_eq!(proof_number, setup_number);
+    tx.commit().await.unwrap();
 }

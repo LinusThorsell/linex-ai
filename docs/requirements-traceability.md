@@ -512,3 +512,57 @@ consumers.
 | PLANE-03, REL-02                   | Bounded classification and database-time jitter honoring reset and retry hints                                  | Application outbox policy matrix, PostgreSQL rate scheduling and retained exhausted attempts                                                                          |
 | REL-03                             | Five-minute scope-bound checkpoint and atomic observation-only requeue                                          | Competing checkpoint owners, stale owner, cursor expiry and substitution, late rollback, replay convergence and unforced dispatch plan                                |
 | DATA-04, SEC-01                    | Forced RLS, restricted projections, exact runtime ACLs, no new routines or triggers                             | Runtime role integration, readiness/catalog checks, ADR-0016 checker and Compose smoke                                                                                |
+
+### M4.6 task API qualification in progress
+
+For TASK-04 and REL-02, `postgres_m4_6_contract` injects an audit failure
+after Start and Cancel stage their writes through the Manager HTTP routes.
+The task revision, command, timeline, intent, job, outbox and dispatch rows
+roll back together. The same command keys then succeed and commit the
+corresponding job and outbox rows under the normal HTTP contract.
+
+For TASK-04 and AUTH-05, `postgres_m4_6_contract` commits a verified GitHub
+repository removal and checks the Developer command projection and HTTP
+start on another pool with a still-fresh ticket proof. An unrelated removal
+retains Continue, and the selected removal leaves Cancel available. The
+runtime-role check denies direct binding changes and keeps the original
+provider catalog outside the Developer's reads. `postgres_m4_5_contract`
+checks the binding backfill from populated schema 20.
+
+For TASK-04, `postgres_m4_6_contract` verifies that a trusted ticket cannot
+bypass an absent persisted proof or a withdrawn GitHub binding. It combines
+trusted ancestry with persisted Plane proof, checks the retained retry
+lineage and settings, and rereads the exact replay and pending operation
+through another runtime pool. Missing or diverged ancestry leaves the
+task unchanged.
+
+For AUTH-07 and API-02, the Git HTTP vertical removes a Viewer project
+assignment on one Manager while the Viewer holds an authorized task stream
+on a different Manager. It verifies closure and a non-enumerating denial
+when the former Viewer presents the previously authorized replay position.
+
+For TASK-04, AUTH-05, and credential isolation, the M4.6 Plane refresh
+contract reuses the qualified setup fixture in `postgres_m3_6_contract`.
+It uses a live Developer session and the production runtime role on two
+Managers. It checks exact credential visibility, Viewer and stale-revision
+denial, a substituted response, a retained ineligible verdict, session
+revocation before command commit, the shared connection limit, the scoped
+admission audit, and exact replay without another Plane read.
+
+For AUTH-05 and UI-03, `postgres_m4_6_contract` checks that notification
+candidate identities replay across pools and that the previous grant fails
+after another pool removes the recipient's project role. M9.4 owns storage
+and the delivery product.
+
+For TASK-04, the M3.6 contract queues a new setup through the existing
+configuration authority and checks that a fresh earlier ticket proof stops
+qualifying browser commands on another pool. The M4.6 HTTP contract checks
+the action projection and `409 project_not_ready`. The M4.5 PostgreSQL
+contract verifies the setup-operation backfill from populated schema 20.
+
+| Requirement           | Implementation                                                                                                        | Qualification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| AUTH-05–07, API-01–02 | Task read projections, scoped runtime-role SQL, signed pages and replay, current session and authorization generation | Cursor binding tests, runtime-role keyset plans, and `postgres_m4_6_contract` cover UUID tie-breaking at equal priority and creation time, insertion between pages, and author filtering by project role. The Git HTTP vertical covers cross-pool replay, resync on reconnect, before an unread snapshot, and during a buffered replay page, downgrades, logout, suspension, deletion, heartbeat and shutdown. Actual HTTP list replay rejects cross-filter, cross-tenant and cross-audience substitution. A scoped trace confirms that request logging, API errors and resync frames omit private inputs.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| TASK-01–02, REL-02    | Forward migration 21 and atomic redacted Plane completion health                                                      | `postgres_m4_5_contract` covers the populated schema-20 upgrade and actual pending-to-failed delivery through the Viewer detail and SSE routes, including same-revision replacement, reconnect on another pool, and a restricted provider receipt canary.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| AUTH-08, TASK-04      | Replay-safe task command acceptance and durable operation progress from the committing transition or exact linked job | The M3.6 contract covers expired eligibility, renewal through the signed-delivery reader without a provider timestamp, Start after renewal, and proof invalidation on trigger removal. New signed deliveries after webhook secret rotation exercise the monitoring fallback, deny Continue, and still cancel on trigger removal. The M4.6 HTTP contract exercises Start and its Continue alias, Cancel, Steer, Retry before an attempt, Restart, and head-bound Merge. It checks replay, conflicting input, independently expired ticket and setup evidence, retained-branch proof denial, operation state, and persisted preparation lineage and jobs. After the leased jobs settle, a separate Manager pool exposes applied, failed and superseded operations and redacts the internal failure classification. The PostgreSQL runtime-role contract also injects a late command audit failure and checks that no operation or timeline entry survives. The trusted proof path for a successful retained-branch Retry remains open. |
+| AUTH-05, AUTH-08      | Reasoned platform task administration and operation-scoped audit                                                      | The Git HTTP vertical covers the separate administrator detail, command, operation and stream routes, plus exact replay and changed-reason conflict. `postgres_m4_6_contract` verifies the committed actor, tenant, project, task and operation ID and rejects disclosure when the audit write fails.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |

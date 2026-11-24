@@ -138,7 +138,94 @@ async fn take(p: &PostgresPersistence, route: JobRoute) -> ClaimedTaskJob {
         .expect("job should be claimable")
 }
 
-async fn exact_context(p: &PostgresPersistence, route: JobRoute) -> Tx<'_> {
+pub(super) async fn settle_browser_operations(
+    f: &Fixture,
+    task: TaskStatus,
+    work_item_key: &str,
+    jobs: [uuid::Uuid; 3],
+) -> [DomainEventId; 3] {
+    use linex_application::workflow::queries::{TaskPageSize, TaskQueries, TimelineQuery};
+
+    let events = f
+        .second
+        .developer_timeline(
+            f.source,
+            task.id,
+            TimelineQuery {
+                after: None,
+                size: TaskPageSize::new(10).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    let trigger = ExternalId::new("browser-job-verified-trigger").unwrap();
+    let item = work_item(f, work_item_key, &trigger);
+    let project_revision = project_revision(f, task.project_id).await;
+    let mut operations = Vec::with_capacity(3);
+    for (id, attempt) in jobs.into_iter().zip([
+        AttemptType::Readiness,
+        AttemptType::Retry,
+        AttemptType::Restart,
+    ]) {
+        let route = JobRoute {
+            organization: f.owner.organization_id(),
+            id: DomainEventId::from_uuid(id).unwrap(),
+        };
+        let job = take(f.first.as_ref(), route).await;
+        assert_eq!(job.task.task, task.id);
+        assert_eq!(job.kind, TaskJobKind::PrepareAttempt);
+        operations.push(
+            events
+                .items
+                .iter()
+                .find(|event| event.operational.revision == job.issuing_revision)
+                .and_then(|event| event.command)
+                .expect("browser operation for the leased job"),
+        );
+        if attempt == AttemptType::Retry {
+            assert!(
+                f.second
+                    .fail_job(
+                        route.manager_context(),
+                        job.lease,
+                        JobFailure::UnsupportedPayload
+                    )
+                    .await
+                    .unwrap()
+            );
+        } else {
+            let ticket = CurrentTaskTicket {
+                item: &item,
+                trigger_label: &trigger,
+                automation_identity: None,
+                project_revision,
+                task_revision: job.issuing_revision,
+            };
+            let mut seed = f.execution(task.id, job.issuing_revision);
+            seed.attempt_type = attempt;
+            let result = f
+                .second
+                .complete_preparation(route.manager_context(), job.lease, seed, ticket)
+                .await
+                .unwrap();
+            assert!(
+                matches!(
+                    (attempt, result),
+                    (AttemptType::Readiness, JobCompletion::Stale)
+                        | (AttemptType::Restart, JobCompletion::Applied(_))
+                ),
+                "{attempt:?} settled as {result:?}"
+            );
+        }
+    }
+    assert_eq!(
+        status(f, task.id).await.lifecycle,
+        TaskLifecycle::Provisioning
+    );
+    operations.try_into().unwrap()
+}
+
+pub(super) async fn exact_context(p: &PostgresPersistence, route: JobRoute) -> Tx<'_> {
     let mut tx = crate::context::begin_task_job(&p.pool, route.manager_context(), route)
         .await
         .unwrap();
@@ -1083,6 +1170,7 @@ async fn emit_child() {
             id: ExternalId::new("m44-process-death").unwrap(),
         },
         title: UntrustedText::new("Independent synthetic ticket").unwrap(),
+        list_metadata: linex_application::workflow::queries::TicketListMetadata::default(),
         description: Some(UntrustedText::new("Synthetic description").unwrap()),
         labels: vec![trigger_label.clone()],
         assignees: vec![],

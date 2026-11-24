@@ -334,7 +334,7 @@ async fn eligible_user(
     Ok(result)
 }
 
-async fn require_member(
+pub(crate) async fn require_member(
     transaction: &mut Transaction<'_, Postgres>,
     context: OrganizationMemberContext,
 ) -> Result<(), TenancyFailure> {

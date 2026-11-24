@@ -16,6 +16,7 @@ pub enum WorkItemState {
 pub struct WorkItem {
     pub resource: Resource,
     pub title: UntrustedText,
+    pub list_metadata: crate::workflow::queries::TicketListMetadata,
     pub description: Option<UntrustedText>,
     pub state: WorkItemState,
     pub assignees: Vec<super::ExternalId>,

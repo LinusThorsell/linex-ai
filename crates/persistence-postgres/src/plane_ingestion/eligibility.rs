@@ -13,14 +13,15 @@ use linex_application::{
     },
     plane_ingestion::{
         Eligibility, EligibilityFacts, PlaneAssessment, PlaneCredentialAdmission,
-        PlaneEligibilityRepository, PlaneReadTarget, PlaneWorkKind, PlaneWorkLease,
-        SchedulingAuthority, evaluate_eligibility,
+        PlaneEligibilityRepository, PlaneReadTarget, PlaneSetupQualification, PlaneWorkKind,
+        PlaneWorkLease, SchedulingAuthority, evaluate_eligibility,
     },
     ports::providers::{ExternalId, RateObservation, Resource, WorkItem},
     project_settings::{pin_latest_settings, settings_validation_complete},
     project_setup::git::GitSetupResult,
+    workflow::transitions::{TicketEligibility, TicketProjectionUpdate},
 };
-use linex_domain::{AuditEventId, DomainEventId, ProjectLifecycle, Revision, TaskId};
+use linex_domain::{AuditEventId, DomainEventId, ProjectLifecycle, Revision, TaskId, UtcTimestamp};
 use sqlx::{Row, postgres::PgRow};
 
 async fn begin(
@@ -72,8 +73,8 @@ async fn current_target(
     let route = lease.route;
     let revision =
         Revision::new(input.try_get("project_revision").map_err(invalid)?).map_err(invalid)?;
-    let lifecycle = sqlx::query_scalar::<_, String>(
-        "SELECT lifecycle_state FROM linex.projects WHERE organization_id=$1 AND id=$2 AND ordinary_access
+    let project = sqlx::query_as::<_, (String, Option<i64>)>(
+        "SELECT lifecycle_state,latest_setup_number FROM linex.projects WHERE organization_id=$1 AND id=$2 AND ordinary_access
          AND lifecycle_state IN ('enabled','disabled') AND revision=$3 FOR UPDATE",
     )
     .bind(route.organization.as_uuid())
@@ -82,7 +83,7 @@ async fn current_target(
     .fetch_optional(&mut **tx)
     .await
     .map_err(unavailable)?;
-    let Some(lifecycle) = lifecycle else {
+    let Some((lifecycle, latest_setup_number)) = project else {
         return Ok(None);
     };
     let (binding, head) = match current_setup(tx, route.organization, route.project).await {
@@ -138,11 +139,18 @@ async fn current_target(
     let scope = &binding.plane_scope;
     let work_item = input.try_get::<&str, _>("work_item_id").map_err(invalid)?;
     let create_trigger = if lifecycle == "enabled" {
-        qualified_trigger(tx, lease, revision, &head.effective.trigger_label).await?
+        qualified_trigger(
+            tx,
+            lease,
+            revision,
+            latest_setup_number,
+            &head.effective.trigger_label,
+        )
+        .await?
     } else {
         None
     };
-    let (trigger_label, existing_task_only, settings_id, settings_number) = if let Some(label) =
+    let (trigger_label, setup, settings_id, settings_number) = if let Some((label, qualification)) =
         create_trigger
     {
         // The enabled lifecycle is granted only by the project's readiness gate.
@@ -156,7 +164,12 @@ async fn current_target(
         )
         .map_err(invalid)?;
 
-        (label, false, pin.reference().id(), pin.reference().number())
+        (
+            label,
+            Some(qualification),
+            pin.reference().id(),
+            pin.reference().number(),
+        )
     } else {
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM linex.tasks WHERE organization_id=$1 AND project_id=$2
@@ -171,7 +184,7 @@ async fn current_target(
         else {
             return Ok(None);
         };
-        (label, true, head.id, head.number)
+        (label, None, head.id, head.number)
     };
     Ok(Some(PlaneReadTarget {
         resource: Resource {
@@ -188,7 +201,7 @@ async fn current_target(
         plane_discovery_id: mappings.plane_discovery_id,
         settings_id,
         settings_number,
-        existing_task_only,
+        setup,
         credential_version: binding.plane_credential_version,
         trigger_label,
         automation_identity: head
@@ -204,8 +217,9 @@ async fn qualified_trigger(
     tx: &mut Tx<'_>,
     lease: PlaneWorkLease,
     revision: Revision,
+    latest_setup_number: Option<i64>,
     label: &str,
-) -> Result<Option<ExternalId>, TenancyFailure> {
+) -> Result<Option<(ExternalId, PlaneSetupQualification)>, TenancyFailure> {
     let route = lease.route;
     let report = stored_setup(tx, route.organization, route.project, revision, true).await?;
     if !report.observation_current
@@ -221,11 +235,23 @@ async fn qualified_trigger(
     else {
         return Ok(None);
     };
+    let operation_number = report
+        .latest_operation
+        .ok_or(TenancyFailure::Internal)?
+        .number;
+    if Some(operation_number.get()) != latest_setup_number {
+        return Ok(None);
+    }
+    let qualification = PlaneSetupQualification {
+        operation_number,
+        observed_at: report.observed_at.ok_or(TenancyFailure::Internal)?,
+    };
     Ok(validation
         .labels
         .into_iter()
         .find(|requirement| requirement.name.as_str() == label)
-        .and_then(|requirement| requirement.observed_ids.into_iter().next()))
+        .and_then(|requirement| requirement.observed_ids.into_iter().next())
+        .map(|label| (label, qualification)))
 }
 
 async fn verify_target(
@@ -258,7 +284,7 @@ async fn verify_target(
     .bind(route.organization.as_uuid()).bind(route.project.as_uuid()).bind(route.delivery.as_uuid())
     .bind(target.credential_version.as_uuid()).bind(target.resource.scope.connection_id.as_uuid())
     .bind(target.resource.id.as_str()).bind(&target.workspace).bind(target.plane_discovery_id.as_uuid())
-    .bind(target.settings_id.as_uuid()).bind(target.existing_task_only)
+    .bind(target.settings_id.as_uuid()).bind(target.setup.is_none())
     .fetch_optional(&mut **tx).await.map_err(unavailable)?;
     if current != Some(true) {
         return Err(TenancyFailure::Forbidden);
@@ -402,7 +428,10 @@ impl PlaneEligibilityRepository for PostgresPersistence {
                     finish_work(&mut tx, lease, Some(retry)).await?;
                     return tx.commit().await.map_err(unavailable);
                 }
-                (Some(_), PlaneAssessment::Missing) => "decided",
+                (Some(target), PlaneAssessment::Missing) => {
+                    clear_ticket_eligibility(&mut tx, lease, target).await?;
+                    "decided"
+                }
                 (Some(_), PlaneAssessment::ProviderFailed) => "dead_letter",
                 _ => "stale",
             };
@@ -422,6 +451,10 @@ impl PlaneEligibilityRepository for PostgresPersistence {
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one scoped transaction commits the item projection, task, event and audit"
+)]
 async fn consider_task(
     tx: &mut Tx<'_>,
     lease: PlaneWorkLease,
@@ -437,12 +470,50 @@ async fn consider_task(
     let project = route.project.as_uuid();
     let connection = target.resource.scope.connection_id.as_uuid();
     let item_id = target.resource.id.as_str();
-    let existing = sqlx::query_scalar::<_, uuid::Uuid>(
-        "SELECT id FROM linex.tasks WHERE organization_id=$1 AND project_id=$2 AND plane_connection_id=$3 AND plane_work_item_id=$4",
+    let title = linex_application::workflow::queries::operational_title(item.title.as_str());
+    let priority = item
+        .list_metadata
+        .priority
+        .map(linex_application::workflow::queries::TicketPriority::rank);
+    let author = item.list_metadata.author.as_ref().map(ExternalId::as_str);
+    let observed = item.observation.provider_updated_at;
+    let setup_at = target
+        .setup
+        .map(|setup| setup.observed_at.as_offset_datetime());
+    let setup_number = target.setup.map(|setup| setup.operation_number.get());
+    let authority = if target.setup.is_none() {
+        SchedulingAuthority::ProjectBlocked
+    } else {
+        SchedulingAuthority::Current
+    };
+    let eligibility = evaluate_eligibility(&EligibilityFacts {
+        item,
+        trigger_label: &target.trigger_label,
+        automation_identity: target.automation_identity.as_ref(),
+        existing_task: false,
+        authority,
+    });
+    let ticket_eligibility = TicketEligibility::from(eligibility);
+    let project_revision =
+        Revision::new(input.try_get("project_revision").map_err(invalid)?).map_err(invalid)?;
+    let existing = sqlx::query(
+        "SELECT id,work_item_metadata_at,work_item_eligibility,work_item_eligibility_revision
+         FROM linex.tasks WHERE organization_id=$1 AND project_id=$2
+         AND plane_connection_id=$3 AND plane_work_item_id=$4 AND plane_workspace=$5 AND plane_project_id=$6
+         FOR UPDATE",
     )
-    .bind(org).bind(project).bind(connection).bind(item_id).fetch_optional(&mut **tx).await.map_err(unavailable)?;
-    if let Some(id) = existing {
+    .bind(org).bind(project).bind(connection).bind(item_id).bind(&target.workspace)
+    .bind(target.plane_project_id.as_str()).fetch_optional(&mut **tx).await.map_err(unavailable)?;
+    if let Some(existing) = existing {
+        let id = existing.try_get("id").map_err(invalid)?;
         let task = TaskId::from_uuid(id).map_err(invalid)?;
+        let metadata_time = existing
+            .try_get::<Option<time::OffsetDateTime>, _>("work_item_metadata_at")
+            .map_err(invalid)?
+            .map(UtcTimestamp::from_offset_datetime)
+            .transpose()
+            .map_err(invalid)?;
+        let previous_eligibility = retained_eligibility(&existing)?;
         let correlation = linex_domain::CorrelationId::from_uuid(
             input.try_get("correlation_id").map_err(invalid)?,
         )
@@ -452,17 +523,62 @@ async fn consider_task(
             &target.trigger_label,
             target.automation_identity.as_ref(),
         );
+        match ticket_eligibility.qualify_observation(
+            metadata_time,
+            observed,
+            previous_eligibility,
+            project_revision,
+            authority,
+        ) {
+            TicketProjectionUpdate::Preserve => {}
+            TicketProjectionUpdate::InvalidateEligibility => {
+                clear_ticket_eligibility(tx, lease, target).await?;
+            }
+            TicketProjectionUpdate::RenewEligibility(eligible) => {
+                sqlx::query(
+                    "UPDATE linex.tasks SET work_item_eligibility=$4,
+                        work_item_eligibility_revision=$5,work_item_eligibility_at=clock_timestamp(),
+                        work_item_eligibility_setup_at=$6,work_item_eligibility_setup_number=$7
+                     WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+                )
+                .bind(org)
+                .bind(project)
+                .bind(id)
+                .bind(eligible.as_str())
+                .bind(project_revision.get())
+                .bind(setup_at)
+                .bind(setup_number)
+                .execute(&mut **tx)
+                .await
+                .map_err(unavailable)?;
+            }
+            TicketProjectionUpdate::AdvanceMetadata(eligible) => {
+                sqlx::query(
+                    "UPDATE linex.tasks SET work_item_title=$4,work_item_priority=$5,
+                        work_item_author=$6,work_item_metadata_at=$7,work_item_eligibility=$8,
+                        work_item_eligibility_revision=$9,work_item_eligibility_at=clock_timestamp(),
+                        work_item_eligibility_setup_at=$10,work_item_eligibility_setup_number=$11
+                     WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+                )
+                .bind(org)
+                .bind(project)
+                .bind(id)
+                .bind(&title)
+                .bind(priority)
+                .bind(author)
+                .bind(observed.map(UtcTimestamp::as_offset_datetime))
+                .bind(eligible.as_str())
+                .bind(project_revision.get())
+                .bind(setup_at)
+                .bind(setup_number)
+                .execute(&mut **tx)
+                .await
+                .map_err(unavailable)?;
+            }
+        }
         return crate::workflow::observe_plane(tx, route, correlation, task, change).await;
     }
-    if target.existing_task_only
-        || evaluate_eligibility(&EligibilityFacts {
-            item,
-            trigger_label: &target.trigger_label,
-            automation_identity: target.automation_identity.as_ref(),
-            existing_task: false,
-            authority: SchedulingAuthority::Current,
-        }) != Eligibility::Eligible
-    {
+    if eligibility != Eligibility::Eligible {
         return Ok(());
     }
     let id = TaskId::generate().as_uuid();
@@ -472,13 +588,18 @@ async fn consider_task(
         .map_err(unavailable)?;
     let inserted = sqlx::query(
         "INSERT INTO linex.tasks(id,organization_id,project_id,plane_connection_id,plane_discovery_id,plane_workspace,
-         plane_project_id,plane_work_item_id,settings_revision_id,settings_number,lifecycle_state,scheduling_status,revision,created_at,updated_at)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'queued','eligible',1,$11,$11)
+         plane_project_id,plane_work_item_id,settings_revision_id,settings_number,lifecycle_state,scheduling_status,revision,created_at,updated_at,
+         work_item_title,work_item_priority,work_item_author,work_item_metadata_at,
+         work_item_eligibility,work_item_eligibility_revision,work_item_eligibility_at,
+         work_item_eligibility_setup_at,work_item_eligibility_setup_number)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'queued','eligible',1,$11,$11,$12,$13,$14,$15,$16,$17,$11,$18,$19)
          ON CONFLICT(plane_connection_id,plane_work_item_id) DO NOTHING",
     )
     .bind(id).bind(org).bind(project).bind(connection).bind(target.plane_discovery_id.as_uuid())
     .bind(&target.workspace).bind(target.plane_project_id.as_str()).bind(item_id)
     .bind(target.settings_id.as_uuid()).bind(target.settings_number.get()).bind(at)
+    .bind(title).bind(priority).bind(author).bind(observed.map(UtcTimestamp::as_offset_datetime))
+    .bind(ticket_eligibility.as_str()).bind(project_revision.get()).bind(setup_at).bind(setup_number)
     .execute(&mut **tx).await.map_err(unavailable)?.rows_affected();
     if inserted == 0 {
         return Ok(());
@@ -501,4 +622,48 @@ async fn consider_task(
     .bind(AuditEventId::generate().as_uuid()).bind(org).bind(project).bind(id).bind(correlation).bind(at)
     .execute(&mut **tx).await.map_err(unavailable)?;
     Ok(())
+}
+
+async fn clear_ticket_eligibility(
+    tx: &mut Tx<'_>,
+    lease: PlaneWorkLease,
+    target: &PlaneReadTarget,
+) -> Result<(), TenancyFailure> {
+    let route = lease.route;
+    sqlx::query(
+        "UPDATE linex.tasks SET work_item_eligibility=NULL,
+         work_item_eligibility_revision=NULL,work_item_eligibility_at=NULL,
+         work_item_eligibility_setup_at=NULL,work_item_eligibility_setup_number=NULL
+         WHERE organization_id=$1 AND project_id=$2 AND plane_connection_id=$3
+           AND plane_workspace=$4 AND plane_project_id=$5 AND plane_work_item_id=$6",
+    )
+    .bind(route.organization.as_uuid())
+    .bind(route.project.as_uuid())
+    .bind(target.resource.scope.connection_id.as_uuid())
+    .bind(&target.workspace)
+    .bind(target.plane_project_id.as_str())
+    .bind(target.resource.id.as_str())
+    .execute(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(())
+}
+
+fn retained_eligibility(
+    row: &PgRow,
+) -> Result<Option<(Revision, TicketEligibility)>, TenancyFailure> {
+    let revision = row
+        .try_get::<Option<i64>, _>("work_item_eligibility_revision")
+        .map_err(invalid)?;
+    let verdict = row
+        .try_get::<Option<&str>, _>("work_item_eligibility")
+        .map_err(invalid)?;
+    match (revision, verdict) {
+        (None, None) => Ok(None),
+        (Some(revision), Some(verdict)) => Ok(Some((
+            Revision::new(revision).map_err(invalid)?,
+            TicketEligibility::parse(verdict).ok_or(TenancyFailure::Internal)?,
+        ))),
+        _ => Err(TenancyFailure::Internal),
+    }
 }

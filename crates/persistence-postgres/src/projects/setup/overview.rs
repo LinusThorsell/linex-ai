@@ -53,7 +53,7 @@ fn names(value: &str) -> Result<Vec<TicketLabelName>, TenancyFailure> {
         .map(|name| TicketLabelName::new(name).map_err(invalid))
         .collect()
 }
-fn decode_catalog(
+pub(crate) fn decode_catalog(
     stored: &sqlx::postgres::PgRow,
     scope: &ResourceScope,
 ) -> Result<(Vec<TicketLabel>, Vec<TicketState>), TenancyFailure> {

@@ -15,6 +15,8 @@ mod adversarial;
 mod deliveries;
 #[path = "plan_tests.rs"]
 mod plans;
+#[path = "query_tests.rs"]
+mod queries;
 #[path = "reference_tests.rs"]
 mod references;
 #[path = "transition_tests.rs"]

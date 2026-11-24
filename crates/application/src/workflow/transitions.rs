@@ -2,20 +2,161 @@
 
 use linex_domain::{
     CapabilityCode, DomainEventId, OrganizationId, ProjectId, ProviderConnectionId, Revision,
+    UtcTimestamp,
     workflow::{
         HistoryError, TaskCommandKind,
-        task::{BranchRecovery, PlaneChange, TaskRejection},
+        task::{BranchRecovery, PlaneChange, TaskFacts, TaskRejection},
     },
 };
 
 use crate::{
     AuthorizationGrant, BoxFuture, CancelTask, Capability, RequestMerge, RestartTask, RetryTask,
     StartTask, SteerTask,
-    plane_ingestion::{Eligibility, EligibilityFacts, SchedulingAuthority, evaluate_eligibility},
+    plane_ingestion::{
+        Eligibility, EligibilityFacts, PlaneSetupQualification, SchedulingAuthority,
+        evaluate_eligibility,
+    },
     ports::providers::{ExternalId, WorkItem, WorkItemState},
 };
 
 use super::{CommandRecord, TaskStatus, WorkflowFailure, validate_command_record};
+
+/// Redacted result of an independent, resource-bound Plane eligibility read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TicketEligibility {
+    Eligible,
+    UnrecognizedAssignee,
+    Ineligible,
+}
+
+/// Projection changes authorized by an independent, already scoped Plane read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TicketProjectionUpdate {
+    Preserve,
+    InvalidateEligibility,
+    RenewEligibility(TicketEligibility),
+    AdvanceMetadata(TicketEligibility),
+}
+
+impl From<Eligibility> for TicketEligibility {
+    fn from(value: Eligibility) -> Self {
+        match value {
+            Eligibility::Eligible => Self::Eligible,
+            Eligibility::UnrecognizedAssignee => Self::UnrecognizedAssignee,
+            _ => Self::Ineligible,
+        }
+    }
+}
+
+impl TicketEligibility {
+    /// Admits only a recent database-observed verification with current setup
+    /// evidence and project revision. Preparation independently checks the ticket.
+    #[must_use]
+    pub fn is_current(
+        observed: UtcTimestamp,
+        setup: PlaneSetupQualification,
+        now: UtcTimestamp,
+        observed_revision: Revision,
+        project_revision: Revision,
+        latest_setup: Revision,
+    ) -> bool {
+        const VALIDITY_MICROS: i128 = 120_000_000;
+        let age = now.unix_timestamp_micros() - observed.unix_timestamp_micros();
+        observed_revision == project_revision
+            && setup.operation_number == latest_setup
+            && (0..VALIDITY_MICROS).contains(&age)
+            && setup.observed_at <= observed
+            && crate::project_setup::observation_time_is_current(setup.observed_at, now)
+    }
+
+    /// Provider time orders metadata. A verified read orders the local proof
+    /// when there is no conflicting or stronger provider ordering evidence.
+    #[must_use]
+    pub fn qualify_observation(
+        self,
+        retained_time: Option<UtcTimestamp>,
+        provider_time: Option<UtcTimestamp>,
+        retained_proof: Option<(Revision, Self)>,
+        project_revision: Revision,
+        authority: SchedulingAuthority,
+    ) -> TicketProjectionUpdate {
+        use TicketProjectionUpdate::{
+            AdvanceMetadata, InvalidateEligibility, Preserve, RenewEligibility,
+        };
+
+        if authority != SchedulingAuthority::Current {
+            return match retained_proof {
+                Some((_, Self::Eligible | Self::UnrecognizedAssignee)) => InvalidateEligibility,
+                _ => Preserve,
+            };
+        }
+
+        match (retained_time, provider_time) {
+            (None, None) => RenewEligibility(self),
+            (prior, Some(now)) if prior.is_none_or(|prior| now > prior) => AdvanceMetadata(self),
+            (Some(prior), Some(now)) if prior == now => {
+                let disagrees = retained_proof.is_some_and(|(revision, verdict)| {
+                    revision == project_revision && verdict != self
+                });
+                RenewEligibility(if disagrees { Self::Ineligible } else { self })
+            }
+            _ => Preserve,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Eligible => "eligible",
+            Self::UnrecognizedAssignee => "unrecognized_assignee",
+            Self::Ineligible => "ineligible",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "eligible" => Some(Self::Eligible),
+            "unrecognized_assignee" => Some(Self::UnrecognizedAssignee),
+            "ineligible" => Some(Self::Ineligible),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn permits(self, kind: TaskCommandKind, has_started: bool) -> bool {
+        match self {
+            Self::Eligible => true,
+            Self::UnrecognizedAssignee => {
+                has_started && matches!(kind, TaskCommandKind::Continue | TaskCommandKind::Steer)
+            }
+            Self::Ineligible => false,
+        }
+    }
+}
+
+/// Current prerequisites established independently of browser input.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BrowserCommandEvidence {
+    pub project_prerequisites_current: bool,
+    pub eligibility: Option<TicketEligibility>,
+}
+
+impl BrowserCommandEvidence {
+    #[must_use]
+    pub fn apply(self, mut facts: TaskFacts, kind: TaskCommandKind) -> TaskFacts {
+        facts.prerequisites_current = self.project_prerequisites_current;
+        facts.start_eligibility_current = self
+            .eligibility
+            .is_some_and(|ticket| ticket.permits(kind, facts.attempt_started));
+        // Before the first attempt there has been no publisher. Once an
+        // attempt exists, absence of a PR observation cannot prove ancestry.
+        if !facts.attempt_started && !facts.has_pull_request {
+            facts.recovery = BranchRecovery::NoRetainedBranch;
+        }
+        facts
+    }
+}
 
 pub trait TaskCommandCapability: Capability {
     const KIND: TaskCommandKind;
@@ -458,4 +599,152 @@ pub async fn observe_admin_claim<C: TaskCommandCapability>(
     repository
         .claim_task_as_admin(grant, reason, observation)
         .await
+}
+
+#[cfg(test)]
+mod ticket_eligibility_tests {
+    use super::*;
+
+    #[test]
+    fn verified_ticket_expiry_and_revision_are_strict() {
+        let at = UtcTimestamp::from_unix_timestamp_micros(1_700_000_000_000_000).unwrap();
+        let after = |micros: i64| {
+            UtcTimestamp::from_unix_timestamp_micros(
+                i64::try_from(at.unix_timestamp_micros()).unwrap() + micros,
+            )
+            .unwrap()
+        };
+        let project = Revision::new(2).unwrap();
+        let old = Revision::new(1).unwrap();
+        let setup_number = Revision::new(3).unwrap();
+        let current = |setup_at, now, observed_project, latest_setup| {
+            TicketEligibility::is_current(
+                at,
+                PlaneSetupQualification {
+                    operation_number: setup_number,
+                    observed_at: after(setup_at),
+                },
+                after(now),
+                observed_project,
+                project,
+                latest_setup,
+            )
+        };
+        assert!(current(0, 119_999_999, project, setup_number));
+        assert!(!current(0, 120_000_000, project, setup_number));
+        assert!(!current(0, -1, project, setup_number));
+        assert!(!current(0, 0, old, setup_number));
+        assert!(!current(0, 0, project, Revision::new(4).unwrap()));
+        assert!(current(-299_000_000, 1_000_000, project, setup_number));
+        assert!(!current(-299_000_000, 1_000_001, project, setup_number));
+        assert!(!current(1, 2, project, setup_number));
+    }
+
+    #[test]
+    fn existing_assignment_only_permits_already_started_continuation() {
+        let ticket = TicketEligibility::UnrecognizedAssignee;
+        assert!(ticket.permits(TaskCommandKind::Steer, true));
+        assert!(ticket.permits(TaskCommandKind::Continue, true));
+        assert!(!ticket.permits(TaskCommandKind::Continue, false));
+        assert!(!ticket.permits(TaskCommandKind::Retry, true));
+        assert!(!ticket.permits(TaskCommandKind::Restart, true));
+    }
+
+    #[test]
+    fn independent_read_renews_eligibility_separately_from_provider_metadata() {
+        use TicketEligibility::{Eligible, Ineligible};
+        use TicketProjectionUpdate::{AdvanceMetadata, Preserve, RenewEligibility};
+
+        let older = UtcTimestamp::from_unix_timestamp_micros(1_700_000_000_000_000).unwrap();
+        let newer = UtcTimestamp::from_unix_timestamp_micros(1_700_000_001_000_000).unwrap();
+        let prior_revision = Revision::new(2).unwrap();
+        let current_revision = Revision::new(3).unwrap();
+        let proof = Some((current_revision, Eligible));
+        for (verdict, retained_time, provider_time, retained_proof, expected) in [
+            (Eligible, None, None, proof, RenewEligibility(Eligible)),
+            (Ineligible, None, None, proof, RenewEligibility(Ineligible)),
+            (
+                Eligible,
+                None,
+                Some(older),
+                proof,
+                AdvanceMetadata(Eligible),
+            ),
+            (
+                Ineligible,
+                Some(older),
+                Some(newer),
+                proof,
+                AdvanceMetadata(Ineligible),
+            ),
+            (Eligible, Some(newer), Some(older), proof, Preserve),
+            (Eligible, Some(newer), None, proof, Preserve),
+            (
+                Eligible,
+                Some(older),
+                Some(older),
+                proof,
+                RenewEligibility(Eligible),
+            ),
+            (
+                Ineligible,
+                Some(older),
+                Some(older),
+                proof,
+                RenewEligibility(Ineligible),
+            ),
+            (
+                Eligible,
+                Some(older),
+                Some(older),
+                Some((current_revision, Ineligible)),
+                RenewEligibility(Ineligible),
+            ),
+            (
+                Eligible,
+                Some(older),
+                Some(older),
+                Some((prior_revision, Ineligible)),
+                RenewEligibility(Eligible),
+            ),
+            (
+                Eligible,
+                Some(older),
+                Some(older),
+                None,
+                RenewEligibility(Eligible),
+            ),
+        ] {
+            assert_eq!(
+                verdict.qualify_observation(
+                    retained_time,
+                    provider_time,
+                    retained_proof,
+                    current_revision,
+                    SchedulingAuthority::Current,
+                ),
+                expected
+            );
+        }
+        assert_eq!(
+            Eligible.qualify_observation(
+                None,
+                Some(newer),
+                proof,
+                current_revision,
+                SchedulingAuthority::ProjectBlocked
+            ),
+            TicketProjectionUpdate::InvalidateEligibility,
+        );
+        assert_eq!(
+            Eligible.qualify_observation(
+                Some(older),
+                Some(newer),
+                Some((current_revision, Ineligible)),
+                current_revision,
+                SchedulingAuthority::ProjectBlocked,
+            ),
+            Preserve,
+        );
+    }
 }

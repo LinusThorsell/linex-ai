@@ -295,6 +295,7 @@ pub(super) async fn finish(
                 .bind(org.as_uuid()).bind(l.connection_id.as_uuid()).bind(l.operation_id.as_uuid()).bind(&ids).bind(&names).bind(&branches).bind(&archived).bind(&disabled).execute(&mut *tx).await.map_err(unavailable)?;
             sqlx::query("UPDATE linex.github_connections SET state='active',revision=revision+1,generation=generation+1,account_id=$3,account_name=$4,verified_at=clock_timestamp() WHERE organization_id=$1 AND id=$2")
                 .bind(org.as_uuid()).bind(l.connection_id.as_uuid()).bind(snapshot.account_id()).bind(snapshot.account_name()).execute(&mut *tx).await.map_err(unavailable)?;
+            super::invalidate_task_git_bindings(&mut tx, org, l.connection_id, None).await?;
             sqlx::query("INSERT INTO linex.github_installation_routes (organization_id,connection_id,app_id,installation_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING")
                 .bind(org.as_uuid()).bind(l.connection_id.as_uuid()).bind(l.app_id).bind(l.installation_id).execute(&mut *tx).await.map_err(unavailable)?;
             sqlx::query("INSERT INTO linex.github_installation_budgets (app_id,installation_id,remaining,resets_at,blocked_until,generation) VALUES ($1,$2,0,clock_timestamp(),clock_timestamp(),0) ON CONFLICT DO NOTHING")

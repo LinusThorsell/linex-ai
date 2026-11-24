@@ -19,4 +19,4 @@ psql -X --no-psqlrc --quiet --set=ON_ERROR_STOP=1 \
   --username=linex_local_manager --file=/opt/linex/postgres-runtime-contract.sql
 unset PGPASSWORD
 
-echo "PostgreSQL schema version 14, role, ownership, grant, and RLS contracts passed"
+echo "PostgreSQL schema version 21, role, ownership, grant, and RLS contracts passed"

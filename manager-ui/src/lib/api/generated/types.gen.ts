@@ -133,6 +133,29 @@ export type DeleteProjectRequest = {
   typed_name: string;
 };
 
+export type DeveloperTaskEventResponse = {
+  actor_user_id?: string | null;
+  command_id?: string | null;
+  event: TaskEventResponse;
+};
+
+export type DeveloperTaskResponse = {
+  allowed_actions: Array<string>;
+  author?: string | null;
+  executions: Array<TaskExecutionResponse>;
+  has_older_executions: boolean;
+  merge_head?: string | null;
+  settings_revision_id: string;
+  task: TaskResponse;
+};
+
+export type DeveloperTaskStreamData = TaskResponse | DeveloperTaskEventResponse | TaskResync;
+
+export type DeveloperTaskTimelineResponse = {
+  items: Array<DeveloperTaskEventResponse>;
+  next_cursor?: string | null;
+};
+
 export type EditProjectRequest = {
   display_name: string;
   mappings: null | ProjectMappingsDto;
@@ -294,6 +317,11 @@ export type MembershipResponse = {
 };
 
 export type MergeMethodDto = 'squash' | 'merge' | 'rebase';
+
+export type MergeTaskRequest = {
+  expected_head: string;
+  expected_state: string;
+};
 
 export type OrganizationAccessDto = 'none' | 'available';
 
@@ -702,6 +730,102 @@ export type SetupStateResponse = {
 
 export type StartProjectSetupRequest = {
   [key: string]: never;
+};
+
+export type SteerTaskRequest = {
+  expected_state: string;
+  instruction: string;
+};
+
+export type TaskAcceptanceResponse = {
+  accepted_revision: number;
+  operation_id: string;
+  operation_url: string;
+};
+
+export type TaskEventResponse = {
+  id: string;
+  lifecycle_state: string;
+  origin: string;
+  prior_state?: string | null;
+  reason_code: string;
+  recorded_at: string;
+  revision: number;
+  scheduling: TaskSchedulingResponse;
+};
+
+export type TaskExecutionResponse = {
+  attempt_number: number;
+  attempt_type: string;
+  created_at: string;
+  ended_at?: string | null;
+  id: string;
+  phase: string;
+  settings_revision_id: string;
+  started_at?: string | null;
+};
+
+export type TaskOperationResponse = {
+  accepted_at: string;
+  accepted_revision: number;
+  error_code?: string | null;
+  id: string;
+  kind: string;
+  settled_at?: string | null;
+  state: TaskOperationStatusResponse;
+  task_url: string;
+};
+
+export type TaskOperationStatusResponse = 'accepted' | 'applied' | 'failed' | 'superseded';
+
+export type TaskPageResponse = {
+  items: Array<TaskResponse>;
+  next_cursor?: string | null;
+};
+
+export type TaskPriorityResponse = 'urgent' | 'high' | 'medium' | 'low' | 'none';
+
+export type TaskResponse = {
+  created_at: string;
+  id: string;
+  lifecycle_state: string;
+  plane_sync?: null | TaskSyncResponse;
+  priority?: null | TaskPriorityResponse;
+  project_id: string;
+  revision: number;
+  scheduling: TaskSchedulingResponse;
+  title?: string | null;
+  updated_at: string;
+  work_item_id: string;
+};
+
+export type TaskResync = {
+  reason: string;
+};
+
+export type TaskSchedulingResponse = {
+  pause_reason?: string | null;
+  pause_until?: string | null;
+  status: string;
+};
+
+export type TaskStateCommandRequest = {
+  expected_state: string;
+};
+
+export type TaskStreamData = TaskResponse | TaskEventResponse | TaskResync;
+
+export type TaskSyncResponse = {
+  diagnostic_code?: string | null;
+  disposition: string;
+  status: TaskSyncStatusResponse;
+};
+
+export type TaskSyncStatusResponse = 'sync_pending' | 'synchronized' | 'sync_failed';
+
+export type TaskTimelineResponse = {
+  items: Array<TaskEventResponse>;
+  next_cursor?: string | null;
 };
 
 export type TransitionRequest = {
@@ -3008,6 +3132,423 @@ export type SuspendOrganizationResponses = {
 export type SuspendOrganizationResponse =
   SuspendOrganizationResponses[keyof SuspendOrganizationResponses];
 
+export type ListAdminTasksData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: {
+    project_id?: string;
+    lifecycle_state?: string;
+    author?: string;
+    search?: string;
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/tasks';
+};
+
+export type ListAdminTasksErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type ListAdminTasksError = ListAdminTasksErrors[keyof ListAdminTasksErrors];
+
+export type ListAdminTasksResponses = {
+  200: TaskPageResponse;
+};
+
+export type ListAdminTasksResponse = ListAdminTasksResponses[keyof ListAdminTasksResponses];
+
+export type GetAdminTaskData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}';
+};
+
+export type GetAdminTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type GetAdminTaskError = GetAdminTaskErrors[keyof GetAdminTaskErrors];
+
+export type GetAdminTaskResponses = {
+  200: DeveloperTaskResponse;
+};
+
+export type GetAdminTaskResponse = GetAdminTaskResponses[keyof GetAdminTaskResponses];
+
+export type AdminCancelTaskData = {
+  body: TaskStateCommandRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/cancel';
+};
+
+export type AdminCancelTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type AdminCancelTaskError = AdminCancelTaskErrors[keyof AdminCancelTaskErrors];
+
+export type AdminCancelTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type AdminCancelTaskResponse = AdminCancelTaskResponses[keyof AdminCancelTaskResponses];
+
+export type AdminContinueTaskData = {
+  body: TaskStateCommandRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/continue';
+};
+
+export type AdminContinueTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type AdminContinueTaskError = AdminContinueTaskErrors[keyof AdminContinueTaskErrors];
+
+export type AdminContinueTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type AdminContinueTaskResponse =
+  AdminContinueTaskResponses[keyof AdminContinueTaskResponses];
+
+export type AdminRequestTaskMergeData = {
+  body: MergeTaskRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/merge';
+};
+
+export type AdminRequestTaskMergeErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRequestTaskMergeError =
+  AdminRequestTaskMergeErrors[keyof AdminRequestTaskMergeErrors];
+
+export type AdminRequestTaskMergeResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type AdminRequestTaskMergeResponse =
+  AdminRequestTaskMergeResponses[keyof AdminRequestTaskMergeResponses];
+
+export type AdminRestartTaskData = {
+  body: TaskStateCommandRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/restart';
+};
+
+export type AdminRestartTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRestartTaskError = AdminRestartTaskErrors[keyof AdminRestartTaskErrors];
+
+export type AdminRestartTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type AdminRestartTaskResponse = AdminRestartTaskResponses[keyof AdminRestartTaskResponses];
+
+export type AdminRetryTaskData = {
+  body: TaskStateCommandRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/retry';
+};
+
+export type AdminRetryTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRetryTaskError = AdminRetryTaskErrors[keyof AdminRetryTaskErrors];
+
+export type AdminRetryTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type AdminRetryTaskResponse = AdminRetryTaskResponses[keyof AdminRetryTaskResponses];
+
+export type AdminStartTaskData = {
+  body: TaskStateCommandRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/start';
+};
+
+export type AdminStartTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type AdminStartTaskError = AdminStartTaskErrors[keyof AdminStartTaskErrors];
+
+export type AdminStartTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type AdminStartTaskResponse = AdminStartTaskResponses[keyof AdminStartTaskResponses];
+
+export type AdminSteerTaskData = {
+  body: SteerTaskRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/commands/steer';
+};
+
+export type AdminSteerTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type AdminSteerTaskError = AdminSteerTaskErrors[keyof AdminSteerTaskErrors];
+
+export type AdminSteerTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type AdminSteerTaskResponse = AdminSteerTaskResponses[keyof AdminSteerTaskResponses];
+
+export type ListAdminTaskEventsData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/events';
+};
+
+export type ListAdminTaskEventsErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type ListAdminTaskEventsError = ListAdminTaskEventsErrors[keyof ListAdminTaskEventsErrors];
+
+export type ListAdminTaskEventsResponses = {
+  200: DeveloperTaskTimelineResponse;
+};
+
+export type ListAdminTaskEventsResponse =
+  ListAdminTaskEventsResponses[keyof ListAdminTaskEventsResponses];
+
+export type AdminGetTaskOperationData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+    operation_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/operations/{operation_id}';
+};
+
+export type AdminGetTaskOperationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type AdminGetTaskOperationError =
+  AdminGetTaskOperationErrors[keyof AdminGetTaskOperationErrors];
+
+export type AdminGetTaskOperationResponses = {
+  200: TaskOperationResponse;
+};
+
+export type AdminGetTaskOperationResponse =
+  AdminGetTaskOperationResponses[keyof AdminGetTaskOperationResponses];
+
+export type StreamAdminTaskEventsData = {
+  body?: never;
+  headers: {
+    'Last-Event-ID'?: string | null;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/tasks/{task_id}/stream';
+};
+
+export type StreamAdminTaskEventsErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type StreamAdminTaskEventsError =
+  StreamAdminTaskEventsErrors[keyof StreamAdminTaskEventsErrors];
+
+export type StreamAdminTaskEventsResponses = {
+  200: DeveloperTaskStreamData;
+};
+
+export type StreamAdminTaskEventsResponse =
+  StreamAdminTaskEventsResponses[keyof StreamAdminTaskEventsResponses];
+
 export type GetAdminUserData = {
   body?: never;
   headers: {
@@ -5110,6 +5651,495 @@ export type ChangeProjectStateResponses = {
 
 export type ChangeProjectStateResponse =
   ChangeProjectStateResponses[keyof ChangeProjectStateResponses];
+
+export type ListTasksData = {
+  body?: never;
+  path: {
+    organization_id: string;
+  };
+  query?: {
+    project_id?: string;
+    lifecycle_state?: string;
+    author?: string;
+    search?: string;
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/organizations/{organization_id}/tasks';
+};
+
+export type ListTasksErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type ListTasksError = ListTasksErrors[keyof ListTasksErrors];
+
+export type ListTasksResponses = {
+  200: TaskPageResponse;
+};
+
+export type ListTasksResponse = ListTasksResponses[keyof ListTasksResponses];
+
+export type GetTaskData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}';
+};
+
+export type GetTaskErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type GetTaskError = GetTaskErrors[keyof GetTaskErrors];
+
+export type GetTaskResponses = {
+  200: TaskResponse;
+};
+
+export type GetTaskResponse = GetTaskResponses[keyof GetTaskResponses];
+
+export type CancelTaskData = {
+  body: TaskStateCommandRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/cancel';
+};
+
+export type CancelTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type CancelTaskError = CancelTaskErrors[keyof CancelTaskErrors];
+
+export type CancelTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type CancelTaskResponse = CancelTaskResponses[keyof CancelTaskResponses];
+
+export type ContinueTaskData = {
+  body: TaskStateCommandRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/continue';
+};
+
+export type ContinueTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type ContinueTaskError = ContinueTaskErrors[keyof ContinueTaskErrors];
+
+export type ContinueTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type ContinueTaskResponse = ContinueTaskResponses[keyof ContinueTaskResponses];
+
+export type RequestTaskMergeData = {
+  body: MergeTaskRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/merge';
+};
+
+export type RequestTaskMergeErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type RequestTaskMergeError = RequestTaskMergeErrors[keyof RequestTaskMergeErrors];
+
+export type RequestTaskMergeResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type RequestTaskMergeResponse = RequestTaskMergeResponses[keyof RequestTaskMergeResponses];
+
+export type RestartTaskData = {
+  body: TaskStateCommandRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/restart';
+};
+
+export type RestartTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type RestartTaskError = RestartTaskErrors[keyof RestartTaskErrors];
+
+export type RestartTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type RestartTaskResponse = RestartTaskResponses[keyof RestartTaskResponses];
+
+export type RetryTaskData = {
+  body: TaskStateCommandRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/retry';
+};
+
+export type RetryTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type RetryTaskError = RetryTaskErrors[keyof RetryTaskErrors];
+
+export type RetryTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type RetryTaskResponse = RetryTaskResponses[keyof RetryTaskResponses];
+
+export type StartTaskData = {
+  body: TaskStateCommandRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/start';
+};
+
+export type StartTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type StartTaskError = StartTaskErrors[keyof StartTaskErrors];
+
+export type StartTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type StartTaskResponse = StartTaskResponses[keyof StartTaskResponses];
+
+export type SteerTaskData = {
+  body: SteerTaskRequest;
+  headers: {
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/commands/steer';
+};
+
+export type SteerTaskErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type SteerTaskError = SteerTaskErrors[keyof SteerTaskErrors];
+
+export type SteerTaskResponses = {
+  202: TaskAcceptanceResponse;
+};
+
+export type SteerTaskResponse = SteerTaskResponses[keyof SteerTaskResponses];
+
+export type GetDeveloperTaskData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/details';
+};
+
+export type GetDeveloperTaskErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type GetDeveloperTaskError = GetDeveloperTaskErrors[keyof GetDeveloperTaskErrors];
+
+export type GetDeveloperTaskResponses = {
+  200: DeveloperTaskResponse;
+};
+
+export type GetDeveloperTaskResponse = GetDeveloperTaskResponses[keyof GetDeveloperTaskResponses];
+
+export type ListDeveloperTaskEventsData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/details/events';
+};
+
+export type ListDeveloperTaskEventsErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type ListDeveloperTaskEventsError =
+  ListDeveloperTaskEventsErrors[keyof ListDeveloperTaskEventsErrors];
+
+export type ListDeveloperTaskEventsResponses = {
+  200: DeveloperTaskTimelineResponse;
+};
+
+export type ListDeveloperTaskEventsResponse =
+  ListDeveloperTaskEventsResponses[keyof ListDeveloperTaskEventsResponses];
+
+export type StreamDeveloperTaskEventsData = {
+  body?: never;
+  headers?: {
+    'Last-Event-ID'?: string | null;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/details/stream';
+};
+
+export type StreamDeveloperTaskEventsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type StreamDeveloperTaskEventsError =
+  StreamDeveloperTaskEventsErrors[keyof StreamDeveloperTaskEventsErrors];
+
+export type StreamDeveloperTaskEventsResponses = {
+  200: DeveloperTaskStreamData;
+};
+
+export type StreamDeveloperTaskEventsResponse =
+  StreamDeveloperTaskEventsResponses[keyof StreamDeveloperTaskEventsResponses];
+
+export type ListTaskEventsData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: {
+    limit?: number;
+    cursor?: string;
+  };
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/events';
+};
+
+export type ListTaskEventsErrors = {
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type ListTaskEventsError = ListTaskEventsErrors[keyof ListTaskEventsErrors];
+
+export type ListTaskEventsResponses = {
+  200: TaskTimelineResponse;
+};
+
+export type ListTaskEventsResponse = ListTaskEventsResponses[keyof ListTaskEventsResponses];
+
+export type GetTaskOperationData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    task_id: string;
+    operation_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/operations/{operation_id}';
+};
+
+export type GetTaskOperationErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type GetTaskOperationError = GetTaskOperationErrors[keyof GetTaskOperationErrors];
+
+export type GetTaskOperationResponses = {
+  200: TaskOperationResponse;
+};
+
+export type GetTaskOperationResponse = GetTaskOperationResponses[keyof GetTaskOperationResponses];
+
+export type StreamTaskEventsData = {
+  body?: never;
+  headers?: {
+    'Last-Event-ID'?: string | null;
+  };
+  path: {
+    organization_id: string;
+    task_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/tasks/{task_id}/stream';
+};
+
+export type StreamTaskEventsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  503: ApiErrorEnvelope;
+};
+
+export type StreamTaskEventsError = StreamTaskEventsErrors[keyof StreamTaskEventsErrors];
+
+export type StreamTaskEventsResponses = {
+  200: TaskStreamData;
+};
+
+export type StreamTaskEventsResponse = StreamTaskEventsResponses[keyof StreamTaskEventsResponses];
 
 export type GetProjectData = {
   body?: never;

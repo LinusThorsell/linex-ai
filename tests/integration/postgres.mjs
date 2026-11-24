@@ -21,7 +21,7 @@ const runtimePassword = `runtime_${randomBytes(18).toString('hex')}`;
 const attackerPassword = `attacker_${randomBytes(18).toString('hex')}`;
 const canaries = [adminPassword, migrationPassword, runtimePassword, attackerPassword];
 canaries.push('synthetic-plane-vertical-key-canary');
-canaries.push('synthetic-github-vertical-code-canary');
+canaries.push('synthetic-github-vertical-code-canary', 'synthetic-restricted-completion-receipt');
 const abandoned83647b5Checksums = [
   '127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb',
   '9d86200c98bae16e33737c87d1fbace0c10202b31ef9fdb9259cd482a69edef356b96e0f91b13dbd1b1f3937141ca924',
@@ -583,13 +583,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 20 ||
+    currentHistoryRows.length !== 21 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain twenty SHA-384 checksums');
+    fail('current migration history did not contain twenty-one SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(
@@ -1232,11 +1232,33 @@ ANALYZE linex.project_role_assignments;
   const cases = inventory
     .split('\n')
     .flatMap((line) => /^(\S+::postgres_m\d[\d_]*_contract): test$/u.exec(line)?.[1] ?? []);
-  if (cases.length !== 13)
-    fail(`expected exactly thirteen PostgreSQL contract entry points, found ${cases.length}`);
+  if (cases.length !== 14)
+    fail(`expected exactly fourteen PostgreSQL contract entry points, found ${cases.length}`);
+
+  const managerArtifacts = run('cargo', [
+    'test',
+    '-p',
+    'linex-manager',
+    '--test',
+    'git_vertical',
+    '--no-run',
+    '--message-format=json',
+  ]);
+  const taskHttpContract = managerArtifacts
+    .split('\n')
+    .map((line) => JSON.parse(line))
+    .find(
+      (entry) =>
+        entry.reason === 'compiler-artifact' &&
+        entry.target.name === 'git_vertical' &&
+        entry.executable,
+    )?.executable;
+  if (!taskHttpContract) fail('Manager task HTTP contract binary missing');
 
   // Keep the fixtures sequential and give each its own bounded test window.
   for (const name of cases) {
+    const setupAndRefresh = name.endsWith('::postgres_m3_6_contract');
+    const taskHttp = setupAndRefresh || /::postgres_m4_[56]_contract$/u.test(name);
     const output = run(
       'cargo',
       [
@@ -1249,10 +1271,29 @@ ANALYZE linex.project_role_assignments;
         '--ignored',
         '--nocapture',
       ],
-      { env: testEnvironment, timeout: 300_000 },
+      {
+        env: taskHttp
+          ? { ...testEnvironment, LINEX_TEST_TASK_HTTP_CONTRACT: taskHttpContract }
+          : testEnvironment,
+        // The setup fixture also runs the three browser refresh scenarios on separate Manager pools.
+        timeout: setupAndRefresh ? 420_000 : 300_000,
+      },
     );
     if (!output.includes('test result: ok. 1 passed;'))
       fail(`PostgreSQL contract ${name} did not execute`);
+    if (setupAndRefresh && !output.includes('M4.6 browser Plane refresh HTTP contract passed'))
+      fail('M4.6 browser Plane refresh HTTP contract did not execute');
+    if (
+      name.endsWith('::postgres_m4_5_contract') &&
+      !output.includes('M4.6 completion-health HTTP contract passed')
+    )
+      fail('M4.6 completion-health HTTP contract did not execute');
+    if (
+      name.endsWith('::postgres_m4_6_contract') &&
+      (!output.includes('M4.6 task-command HTTP contract passed') ||
+        !output.includes('M4.6 GitHub removal HTTP contract passed'))
+    )
+      fail('M4.6 task-command HTTP contract did not execute');
     console.log(`PostgreSQL contract ${name} passed.`);
   }
   const planeVertical = run(
@@ -1264,8 +1305,19 @@ ANALYZE linex.project_role_assignments;
     fail('Plane HTTP/application/PostgreSQL vertical contract did not execute');
   const gitVertical = run(
     'cargo',
-    ['test', '-p', 'linex-manager', '--test', 'git_vertical', '--', '--ignored', '--nocapture'],
-    { env: testEnvironment, timeout: 120_000 },
+    [
+      'test',
+      '-p',
+      'linex-manager',
+      '--test',
+      'git_vertical',
+      'git_connection_vertical_contract',
+      '--',
+      '--exact',
+      '--ignored',
+      '--nocapture',
+    ],
+    { env: testEnvironment, timeout: 180_000 },
   );
   if (!gitVertical.includes('1 passed'))
     fail('GitHub HTTP/session/application/PostgreSQL vertical contract did not execute');

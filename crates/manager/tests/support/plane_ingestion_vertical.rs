@@ -29,7 +29,7 @@ use std::{
 
 #[path = "../../../../tests/contract/providers/webhook_objects.rs"]
 mod objects;
-pub(super) use objects::WebhookObjects;
+pub(super) use objects::{WebhookObjects, metadata};
 
 const PROJECT: &str = "d2100000-0000-4000-8000-000000000001";
 const REMAPPED_PROJECT: &str = "d2100000-0000-4000-8000-000000000002";
@@ -131,7 +131,10 @@ pub(super) fn configure(
     }
 }
 
-async fn mapped_callback(f: &Fixture, github_connection: &str) -> (String, String) {
+async fn mapped_callback(
+    f: &Fixture,
+    github_connection: &str,
+) -> (String, String, linex_domain::TaskId) {
     let organization = format!("/api/v1/organizations/{}", f.org);
     let collection = format!("{organization}/connections/plane");
     let connection = send(&f.app, "POST", &collection, &f.owner,
@@ -201,8 +204,9 @@ async fn mapped_callback(f: &Fixture, github_connection: &str) -> (String, Strin
     )
     .await;
     assert_eq!(configured.status, StatusCode::OK);
+    let task = super::task_read_vertical::exercise(f, &path, connection, discovery, PROJECT).await;
     let url = url::Url::parse(configured.body["callback_url"].as_str().unwrap()).unwrap();
-    (setup, url.path().to_owned())
+    (setup, url.path().to_owned(), task)
 }
 
 fn sign(body: &Value) -> String {
@@ -242,7 +246,7 @@ async fn webhook(
 pub(super) async fn run(f: &Fixture, github_connection: &str) {
     const DELETE: &str = "d2300000-0000-4000-8000-000000000001";
     const UPDATE: &str = "d2300000-0000-4000-8000-000000000002";
-    let (setup, path) = mapped_callback(f, github_connection).await;
+    let (setup, path, task) = mapped_callback(f, github_connection).await;
     let deleted = json!({"version":"v2","event":"workitem.deleted","entity_id":ITEM,"event_id":DELETE,"delivery_id":DELETE,"data":{}});
     let a = webhook(f, &path, "workitem.deleted", DELETE, deleted, None).await;
     assert_eq!(a.status, StatusCode::OK);
@@ -293,10 +297,16 @@ pub(super) async fn run(f: &Fixture, github_connection: &str) {
     let verified = send(&f.app, "GET", &setup, &f.owner, None, &[]).await;
     assert_eq!(verified.body["webhook"]["ingestion_available"], true);
     assert!(verified.body["webhook"]["last_authenticated_at"].is_string());
-    reject_after_remap_and_delete(f, &setup, &path, update).await;
+    reject_after_remap_and_delete(f, &setup, &path, update, task).await;
 }
 
-async fn reject_after_remap_and_delete(f: &Fixture, setup: &str, path: &str, old_body: Value) {
+async fn reject_after_remap_and_delete(
+    f: &Fixture,
+    setup: &str,
+    path: &str,
+    old_body: Value,
+    task: linex_domain::TaskId,
+) {
     const NEXT: &str = "d2300000-0000-4000-8000-000000000003";
     let project = setup.strip_suffix("/setup").unwrap();
     let current = send(&f.app, "GET", project, &f.owner, None, &[]).await;
@@ -317,6 +327,13 @@ async fn reject_after_remap_and_delete(f: &Fixture, setup: &str, path: &str, old
     assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
     assert_eq!(f.plane_objects.count(), 2);
 
+    let task_stream = format!("/api/v1/organizations/{}/tasks/{task}/stream", f.org);
+    let mut stream = super::task_read_vertical::stream(&f.app, &task_stream, &f.owner, None).await;
+    assert!(
+        super::task_read_vertical::frame(&mut stream)
+            .await
+            .contains("event: task_snapshot")
+    );
     let removed = send(
         &f.app,
         "DELETE",
@@ -327,6 +344,7 @@ async fn reject_after_remap_and_delete(f: &Fixture, setup: &str, path: &str, old
     )
     .await;
     assert_eq!(removed.status, StatusCode::OK);
+    super::task_read_vertical::assert_closed(&mut stream).await;
     let body =
         json!({"event":"issue","action":"updated","data":{"project":REMAPPED_PROJECT,"id":ITEM}});
     let deleted = webhook(f, path, "issue", NEXT, body, None).await;

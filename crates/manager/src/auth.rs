@@ -18,6 +18,7 @@ use crate::config::SessionConfig;
 
 #[derive(Clone)]
 pub struct AuthState {
+    pub tasks: Option<crate::http::tasks::TaskApi>,
     pub project_setup: Option<crate::http::project_setup::ProjectSetupState>,
     pub project_settings:
         Option<Arc<dyn linex_application::project_settings::ProjectSettingsRepository>>,
@@ -101,6 +102,7 @@ impl AuthState {
             let _ = write!(&mut fingerprint, "{byte:02x}");
         }
         Ok(Self {
+            tasks: None,
             project_setup: None,
             project_settings: Some(persistence.clone()),
             platform_project_settings: Some(persistence.clone()),

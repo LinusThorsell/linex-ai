@@ -105,6 +105,7 @@ pub(super) async fn run(f: &Fixture) {
         );
     }
     tx.commit().await.unwrap();
+    verify_api_keyset(f, project).await;
     assert_eq!(
         WorkflowRepository::reconstruct_execution(f.second.as_ref(), f.source, task, execution)
             .await
@@ -112,4 +113,48 @@ pub(super) async fn run(f: &Fixture) {
             .phase,
         ExecutionPhase::Succeeded
     );
+}
+
+async fn verify_api_keyset(f: &Fixture, project: ProjectId) {
+    use linex_application::workflow::queries::{TaskPageQuery, TaskPageSize, TaskQueries};
+    let filters = TaskPageQuery {
+        project: Some(project),
+        lifecycle: None,
+        author: None,
+        search: None,
+        after: None,
+        size: TaskPageSize::new(25).unwrap(),
+    };
+    let page = f
+        .second
+        .list_tasks(f.owner.member(), filters.clone())
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 25);
+    let last = page.items.last().unwrap().position();
+    let filters = TaskPageQuery {
+        after: Some(last),
+        ..filters
+    };
+    let page = f
+        .second
+        .list_tasks(f.owner.member(), filters.clone())
+        .await
+        .unwrap();
+    let first = page.items[0].position();
+    assert_eq!(first.created_at, last.created_at);
+    assert!(first.id > last.id);
+    let mut tx = crate::context::begin_active_tenant(&f.first.pool, f.grant.tenant_context())
+        .await
+        .unwrap();
+    let plan = crate::workflow::explain_list(&mut tx, f.owner.organization_id(), &filters)
+        .await
+        .unwrap()
+        .join("\n");
+    assert!(
+        plan.contains("tasks_api_project_list") || plan.contains("tasks_api_list"),
+        "{plan}"
+    );
+    assert!(!plan.contains("Seq Scan on tasks"), "{plan}");
+    tx.commit().await.unwrap();
 }

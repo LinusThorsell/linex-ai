@@ -549,8 +549,10 @@ async fn pagination_and_cardinality_bounds_reject_incomplete_results() {
 
 #[tokio::test]
 async fn work_item_reads_use_work_items_and_normalize_state_without_comment_support() {
+    use linex_application::workflow::queries::TicketPriority;
+
     let body = format!(
-        "{{\"id\":\"{PROJECT}\",\"project\":\"{PROJECT}\",\"name\":\"Untrusted title\",\"description_html\":\"<p>content</p>\",\"state\":{{\"group\":\"completed\"}},\"assignees\":[],\"labels\":[],\"updated_at\":null}}"
+        "{{\"id\":\"{PROJECT}\",\"project\":\"{PROJECT}\",\"name\":\"Untrusted title\",\"description_html\":\"<p>content</p>\",\"state\":{{\"group\":\"completed\"}},\"assignees\":[],\"labels\":[],\"updated_at\":null,\"priority\":\"urgent\",\"created_by\":\"{PROJECT}\"}}"
     );
     let fixture = fixture(vec![Reply {
         status: 200,
@@ -570,6 +572,11 @@ async fn work_item_reads_use_work_items_and_normalize_state_without_comment_supp
         .await
         .unwrap();
     assert_eq!(item.value.state, WorkItemState::Completed);
+    assert_eq!(
+        item.value.list_metadata.priority,
+        Some(TicketPriority::Urgent)
+    );
+    assert_eq!(item.value.list_metadata.author.unwrap().as_str(), PROJECT);
     let requests = fixture.requests.lock().unwrap();
     assert!(requests[0].contains("/work-items/"));
     assert!(!requests[0].contains("/issues/"));
