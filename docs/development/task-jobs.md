@@ -22,7 +22,7 @@ issuer. The queue has no generic source-bearing JSON payload.
 | `run_readiness`, `run_implementation` | Current execution binding and the corresponding independent stage result                                                   |
 | `verify_and_publish`                  | Deterministic checks and an independent publication observation                                                            |
 | `cleanup_worker`                      | Exact retained execution obligation                                                                                        |
-| `verify_merge`                        | Reserved for the delayed merge verifier with current command authority and head                                            |
+| `verify_merge`                        | Delayed merge verifier with current command authority, exact head and independent requirements                             |
 
 The Manager starts the cleanup consumer. The other typed jobs remain durable
 until their respective trusted input producers are available. The schema-19
@@ -34,6 +34,12 @@ A successful cleanup completes a current cancellation through the usual
 workflow path while ordinary access is available. If access has ended, the
 retained disposition records completion of that exact cleanup obligation.
 It does not read the hidden task or reauthorize progress.
+
+The trusted execution handler can reload the current execution binding, phase
+and lineage from a live job lease. The read rechecks the task revision and
+lease in the same transaction. For a verified checkout on a reservation,
+the reservation epoch, checkout transition and job disposition use the same
+transaction and fence. The reservation carries no worker identity or capability.
 
 Unsupported versions dead-letter before invoking a handler. The schema
 rejects job kinds outside the internal contract. Unconfigured verifiers do not
@@ -106,3 +112,8 @@ Schema 20 consumes the provider-facing intents through the [provider
 outbox](provider-outbox.md). The internal job vocabulary and cleanup lease
 remain as described here. In particular, merge verification stays a job and
 the provider mutation has its own scoped effect identity.
+
+The M4.7 test composition supplies trusted execution and verification inputs
+through these job boundaries. A successful leased merge verification admits
+the existing merge effect in the same transaction as the task transition and
+job result. [Walking skeleton](walking-skeleton.md)

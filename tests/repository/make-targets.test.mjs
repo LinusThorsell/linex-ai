@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-test('required and deferred Make target semantics', () => {
+test('required Make targets invoke their workflows', () => {
   const result = spawnSync('node', ['tooling/checks/make-targets.mjs'], {
     cwd: root,
     encoding: 'utf8',

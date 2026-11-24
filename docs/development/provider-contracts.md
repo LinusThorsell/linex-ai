@@ -98,6 +98,22 @@ claims only; it cannot become a remote Git observation, validation exit record,
 verified push or merge. Cancellation remains explicit and delayed completion
 cannot replace the canceled fixture outcome. M7 owns actual process-tree cleanup.
 
+### Git publication, approval and merge in M4.7
+
+`GitPublicationProvider` looks up ready publication by exact repository and
+effect identity. It may report confirmed absence only from a complete and
+current observation of that effect. Publication qualification also observes
+the branch independently and compares its head with the checked commit and
+the ready PR. M8 owns the live publication adapter and recovery protocol.
+
+`GitReviewProvider` qualifies the PR head, eligible human approval, checks and
+protections in one normalized observation. `GitMergeProvider` uses the same
+read contract immediately before the head-bound mutate call. It then observes
+the merge independently by repository, PR and effect identity. The Git lease
+records when the send may have crossed the provider boundary. Manager observes
+an unresolved send under the original effect identity after takeover.
+[Walking skeleton](walking-skeleton.md) · [ADR-0034](../adr/0034-leased-merge-effect-admission.md)
+
 ## Diagnostics
 
 `ProviderMetadata` is separate from normalized values: provider kind, operation,

@@ -2,7 +2,7 @@
 pub(super) mod claims;
 mod commands;
 pub(super) use commands::available_actions;
-mod git;
+pub(super) mod git;
 mod lifecycle;
 pub(super) mod observations;
 mod plane_refresh;

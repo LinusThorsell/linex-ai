@@ -1,4 +1,4 @@
-//! Independently captured schema-20 outbox and reconciliation catalogs.
+//! Independently captured outbox and reconciliation catalogs.
 use crate::{PersistenceError, PersistenceErrorKind, workflow_catalog::check};
 use sqlx::postgres::PgConnection;
 
@@ -9,9 +9,9 @@ const TABLES: &[&str] = &[
     "provider_reconciliation",
     "provider_reconciliation_dispatch",
 ];
-const COLUMNS: &str = "cbd2b4c585e7f23a6bf693df561ce35308b8fa9512dd032b8524c039fa58d4bf7ab195edfb93608cc8f22d889850b1e3";
-const CONSTRAINTS: &str = "5d5ca23275f51b152a9d33e661d892d1784c53d55bdcfab77b98fb83aa19e26db608c727d08566af42e1523e57cda3a3";
-const INDEXES: &str = "bcc670a0d3b97f61338b7e9c9c66ff8a050b2ec38546341ba0b64e96b9e7fc049a89f4b37d5c9ca04bb1f95f078229a7";
+const COLUMNS: &str = "c91d55fac36d9402ed066712aac56779c95667216f1e78eaa18b0373147f3f9d821239893bab79369fb334b0f5b03417";
+const CONSTRAINTS: &str = "392673d75d583931bf066be939f7c0d11ab55ea0336d2a545aa267794882116e0e12173b7e9bd997b7d3486b044145ea";
+const INDEXES: &str = "150632b49756e509feb64663dd6752c1a48385f42c3f78bbe3df5fe2bcb3dce73261fda4c3d865728d633541ad4fbef5";
 
 fn unavailable(_: sqlx::Error) -> PersistenceError {
     PersistenceError::new(PersistenceErrorKind::InsecureStructure)

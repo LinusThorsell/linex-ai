@@ -388,7 +388,7 @@ async fn read_stream_snapshot(f: &Fixture, path: &str) -> String {
     snapshot
 }
 
-fn event_id(frame: &str) -> &str {
+pub(super) fn event_id(frame: &str) -> &str {
     frame
         .lines()
         .find_map(|line| line.strip_prefix("id: "))
@@ -399,7 +399,7 @@ fn event_revision(frame: &str) -> i64 {
     event_data(frame)["revision"].as_i64().unwrap()
 }
 
-fn event_data(frame: &str) -> serde_json::Value {
+pub(super) fn event_data(frame: &str) -> serde_json::Value {
     let json = frame
         .lines()
         .find_map(|line| line.strip_prefix("data: "))

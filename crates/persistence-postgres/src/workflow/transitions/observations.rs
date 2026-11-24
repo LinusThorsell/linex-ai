@@ -13,10 +13,11 @@ use linex_application::{
     AuthorizationGrant, BoxFuture, TenancyFailure,
     workflow::{
         ExecutionSeed, TaskStatus, WorkflowFailure,
+        jobs::{ClaimedTaskJob, ExecutionJobInput},
         transitions::{
-            CommandFacts, ObservationOutcome, PublicationChecks, TaskCommandCapability,
-            TaskObservation, TaskObservationRepository, TaskRoute, VerifiedExecutionFact,
-            VerifiedTaskSignal,
+            BoundExecution, CommandFacts, ObservationOutcome, PublicationChecks,
+            TaskCommandCapability, TaskObservation, TaskObservationRepository, TaskRoute,
+            VerifiedExecutionFact, VerifiedTaskSignal,
         },
     },
 };
@@ -443,6 +444,82 @@ pub(in crate::workflow) async fn apply_observation_in_transaction(
     } else {
         apply_observation(tx, s, &row, &locked, observation.signal, admin_reason).await
     }
+}
+
+pub(in crate::workflow) async fn read_execution_input(
+    tx: &mut Tx<'_>,
+    scope: Scope,
+    job: ClaimedTaskJob,
+) -> Result<Option<ExecutionJobInput>, WorkflowFailure> {
+    let current = status(&task(tx, scope, job.task.task).await?)?;
+    if current.revision != job.issuing_revision {
+        return Ok(None);
+    }
+    let locked = locked_facts(tx, scope, current).await?;
+    if !locked.execution_history_matches {
+        return Err(HistoryError::Inconsistent.into());
+    }
+    let Some((execution, projection)) = locked.execution else {
+        return Ok(None);
+    };
+    if Some(execution) != job.execution {
+        return Ok(None);
+    }
+    let prepared = locked.prepared.ok_or(HistoryError::Inconsistent)?;
+    Ok(Some(ExecutionJobInput {
+        binding: BoundExecution {
+            execution,
+            expected: projection.into(),
+        },
+        lineage: prepared.lineage,
+        phase: projection.phase,
+    }))
+}
+
+pub(in crate::workflow) async fn reserve_checkout(
+    tx: &mut Tx<'_>,
+    scope: Scope,
+    job: ClaimedTaskJob,
+    binding: BoundExecution,
+) -> Result<Option<BoundExecution>, WorkflowFailure> {
+    let current = status(&task(tx, scope, job.task.task).await?)?;
+    if current.revision != job.issuing_revision || current.lifecycle != TaskLifecycle::Provisioning
+    {
+        return Ok(None);
+    }
+    let (projection, intact) =
+        super::runtime_integrity(tx, scope, current.id, binding.execution).await?;
+    if !intact {
+        return Err(HistoryError::Inconsistent.into());
+    }
+    if projection.assignment_id.is_some() || projection.check_expected(binding.expected).is_err() {
+        return Ok(None);
+    }
+    let at = now(tx).await?;
+    let projection = super::append_execution_fact(
+        tx,
+        scope,
+        linex_application::workflow::ExecutionWrite {
+            task_id: current.id,
+            execution_id: binding.execution,
+            expected_task_revision: current.revision,
+            expected: binding.expected,
+            change: linex_domain::workflow::ExecutionAppend::Epoch {
+                id: job.lease.route.id,
+                revoked: false,
+            },
+            reason_code: "assignment_reserved".into(),
+            stage: None,
+            terminal: None,
+        },
+        WorkflowOrigin::Manager,
+        at,
+    )
+    .await?;
+    Ok(Some(BoundExecution {
+        expected: projection.into(),
+        ..binding
+    }))
 }
 
 async fn check_repair_spent(

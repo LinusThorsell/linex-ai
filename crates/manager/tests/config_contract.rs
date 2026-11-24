@@ -602,6 +602,24 @@ fn github_oauth_and_app_are_independent_and_fake_endpoints_are_non_production_on
 }
 
 #[test]
+fn production_rejects_walking_skeleton_provider_switches() {
+    for key in [
+        "LINEX_PLANE_MODE",
+        "LINEX_GITHUB_APP_MODE",
+        "LINEX_HETZNER_MODE",
+        "LINEX_CODEX_MODE",
+        "LINEX_S3_MODE",
+    ] {
+        assert_error(
+            &MapEnvironment::production().with(key, "fake"),
+            &production_reader(),
+            key,
+            ConfigErrorKind::UnknownSetting,
+        );
+    }
+}
+
+#[test]
 fn secret_sources_fail_closed_and_file_failures_are_value_free() {
     let conflicting = MapEnvironment::test()
         .with("LINEX_DATABASE_URL", "postgresql://db.invalid/linex")

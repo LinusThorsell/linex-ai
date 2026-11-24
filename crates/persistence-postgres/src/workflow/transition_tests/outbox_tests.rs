@@ -106,11 +106,57 @@ async fn populated_upgrade(f: &Fixture) -> EffectRoute {
     embedded_migrator().run_to(20, &mut before).await.unwrap();
     drop(before);
     seed_retained_setup_operations(f, previous.project_id).await;
+    let mut schema_21 = migration_connection(&f.migration).await;
+    embedded_migrator()
+        .run_to(21, &mut schema_21)
+        .await
+        .unwrap();
+    drop(schema_21);
+    let route = effect_route(f, current);
+    let stale_route = effect_route(f, stale);
+    let before = [
+        dispatch_entry(f, route).await,
+        dispatch_entry(f, stale_route).await,
+    ];
     migrate(
         &required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL"),
         &f.migration,
     )
     .await;
+    assert_retained_project_evidence(f, org, project, task).await;
+    assert_eq!(
+        effect_row(f, route).await.get::<&str, _>("disposition"),
+        "pending"
+    );
+    assert_eq!(
+        effect_row(f, stale_route)
+            .await
+            .get::<&str, _>("disposition"),
+        "obsolete"
+    );
+    assert!(f.first.due_effects().await.unwrap().contains(&route));
+    for ((effect, expected_kind), expected_due) in
+        [(route, "plane_completed"), (stale_route, "plane_running")]
+            .into_iter()
+            .zip(before)
+    {
+        let mut tx = crate::context::begin_provider_effect(&f.second.pool, effect)
+            .await
+            .unwrap();
+        let (kind, due): (String, Option<time::OffsetDateTime>) = sqlx::query_as(
+            "SELECT kind,due_at FROM linex.provider_effect_dispatch WHERE organization_id=$1 AND effect_id=$2",
+        ).bind(effect.organization.as_uuid()).bind(effect.id.as_uuid()).fetch_one(&mut *tx).await.unwrap();
+        assert_eq!((kind.as_str(), due), (expected_kind, expected_due));
+    }
+    route
+}
+
+async fn assert_retained_project_evidence(
+    f: &Fixture,
+    org: uuid::Uuid,
+    project: uuid::Uuid,
+    task: uuid::Uuid,
+) {
     let mut upgraded =
         crate::context::begin_active_tenant(&f.second.pool, f.grant.tenant_context())
             .await
@@ -129,19 +175,15 @@ async fn populated_upgrade(f: &Fixture) -> EffectRoute {
     .unwrap();
     assert_eq!(project_evidence, (2, None, 2, false));
     upgraded.commit().await.unwrap();
-    let route = effect_route(f, current);
-    assert_eq!(
-        effect_row(f, route).await.get::<&str, _>("disposition"),
-        "pending"
-    );
-    assert_eq!(
-        effect_row(f, effect_route(f, stale))
-            .await
-            .get::<&str, _>("disposition"),
-        "obsolete"
-    );
-    assert!(f.first.due_effects().await.unwrap().contains(&route));
-    route
+}
+
+async fn dispatch_entry(f: &Fixture, effect: EffectRoute) -> Option<time::OffsetDateTime> {
+    let mut tx = crate::context::begin_provider_effect(&f.first.pool, effect)
+        .await
+        .unwrap();
+    sqlx::query_scalar(
+        "SELECT due_at FROM linex.provider_effect_dispatch WHERE organization_id=$1 AND effect_id=$2",
+    ).bind(effect.organization.as_uuid()).bind(effect.id.as_uuid()).fetch_one(&mut *tx).await.unwrap()
 }
 
 async fn seed_retained_setup_operations(f: &Fixture, project: ProjectId) {
@@ -1265,10 +1307,10 @@ async fn seed_retained_issuers(f: &Fixture, from: TaskStatus) {
                 r.plane_workspace,r.plane_project_id,i.available_at,
                 CASE WHEN i.kind='plane_completed' THEN 'dead_letter' ELSE 'deferred' END,
                 i.kind='plane_completed', CASE WHEN i.kind='plane_completed' THEN 'exhausted' END
-            FROM intent i JOIN retained r ON r.id=i.task_id RETURNING organization_id,id
+            FROM intent i JOIN retained r ON r.id=i.task_id RETURNING organization_id,id,kind
          )
-         INSERT INTO linex.provider_effect_dispatch (organization_id,effect_id)
-         SELECT organization_id,id FROM effect",
+         INSERT INTO linex.provider_effect_dispatch (organization_id,effect_id,kind)
+         SELECT organization_id,id,kind FROM effect",
     ).bind(from.id.as_uuid()).bind(CorrelationId::generate().as_uuid()).execute(&mut *tx).await.unwrap();
     tx.execute(
         "SET CONSTRAINTS ALL IMMEDIATE;
@@ -1294,7 +1336,8 @@ async fn dispatch_plan(f: &Fixture) {
         .unwrap();
     let plan: Vec<String> = sqlx::query_scalar(
         "EXPLAIN SELECT organization_id,effect_id FROM linex.provider_effect_dispatch
-         WHERE due_at<=clock_timestamp() ORDER BY due_at,effect_id LIMIT 16",
+         WHERE kind='plane_completed' AND due_at<=clock_timestamp()
+         ORDER BY due_at,effect_id LIMIT 16",
     )
     .fetch_all(&mut *tx)
     .await
@@ -1372,6 +1415,10 @@ async fn stale_write_after_lock_wait(f: &Fixture) {
     .execute(&mut *tx)
     .await
     .unwrap();
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
     let other = Arc::clone(&f.second);
     let late = tokio::spawn(async move {
         other
@@ -1385,13 +1432,20 @@ async fn stale_write_after_lock_wait(f: &Fixture) {
         loop {
             let waiting: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock'
-                 AND query LIKE '%SELECT attempts,send_pending,comment_id FROM linex.provider_effects%'
-                 AND pid<>pg_backend_pid())",
-            ).fetch_one(&f.first.pool).await.unwrap();
-            if waiting { break; }
+                 AND $1=ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(blocker)
+            .fetch_one(&f.first.pool)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
             tokio::task::yield_now().await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     sqlx::query("UPDATE linex.provider_effects SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1")
         .bind(route.id.as_uuid()).execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();

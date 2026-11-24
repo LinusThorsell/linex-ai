@@ -1,15 +1,16 @@
 //! Bounded dispatch and exact job transactions. Workflow writes are in transitions.
 
 mod completion;
+pub(super) use completion::{finish as finish_observed_job, finish_scoped_read};
 
 use linex_application::{
     BoxFuture, TenancyFailure, TenantContext,
     workflow::{
         ExecutionSeed, WorkflowFailure,
         jobs::{
-            ClaimedTaskJob, DISPATCH_LIMIT, DeliveryDecision, JobCompletion, JobFailure, JobLease,
-            JobRoute, LEASE_SECONDS, PAYLOAD_VERSION, TaskJobKind, TaskJobRepository, can_claim,
-            delivery_failure, renewed_deadline,
+            ClaimedTaskJob, DISPATCH_LIMIT, DeliveryDecision, ExecutionJobInput, JobCompletion,
+            JobFailure, JobLease, JobRoute, LEASE_SECONDS, PAYLOAD_VERSION, TaskJobKind,
+            TaskJobRepository, can_claim, delivery_failure, renewed_deadline,
         },
         transitions::{BoundExecution, CurrentTaskTicket, TaskRoute, VerifiedExecutionFact},
     },
@@ -313,6 +314,14 @@ impl TaskJobRepository for PostgresPersistence {
         })
     }
 
+    fn execution_input(
+        &self,
+        context: TenantContext,
+        lease: JobLease,
+    ) -> BoxFuture<'_, Result<Option<ExecutionJobInput>, WorkflowFailure>> {
+        Box::pin(completion::execution_input(self, context, lease))
+    }
+
     fn complete_preparation<'a>(
         &'a self,
         context: TenantContext,
@@ -331,6 +340,14 @@ impl TaskJobRepository for PostgresPersistence {
         Box::pin(completion::cleanup(self, context, lease))
     }
 
+    fn cleanup_reservation(
+        &self,
+        context: TenantContext,
+        lease: JobLease,
+    ) -> BoxFuture<'_, Result<Option<DomainEventId>, WorkflowFailure>> {
+        Box::pin(completion::cleanup_reservation(self, context, lease))
+    }
+
     fn complete_execution(
         &self,
         context: TenantContext,
@@ -338,11 +355,29 @@ impl TaskJobRepository for PostgresPersistence {
         binding: BoundExecution,
         fact: VerifiedExecutionFact,
     ) -> BoxFuture<'_, Result<JobCompletion, WorkflowFailure>> {
-        Box::pin(completion::execution(self, context, lease, binding, fact))
+        Box::pin(completion::execution(
+            self, context, lease, binding, fact, false,
+        ))
+    }
+
+    fn complete_reserved_checkout(
+        &self,
+        context: TenantContext,
+        lease: JobLease,
+        binding: BoundExecution,
+    ) -> BoxFuture<'_, Result<JobCompletion, WorkflowFailure>> {
+        Box::pin(completion::execution(
+            self,
+            context,
+            lease,
+            binding,
+            VerifiedExecutionFact::WorkerSelfCheckAndCheckout,
+            true,
+        ))
     }
 }
 
-async fn read_current(
+pub(super) async fn read_current(
     p: &PostgresPersistence,
     context: TenantContext,
     lease: JobLease,

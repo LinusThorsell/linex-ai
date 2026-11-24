@@ -7,7 +7,7 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use linex_application::{
     AuthenticatedUserContext, BoxFuture, CreateOrganizationCommand, CsrfToken, IdempotencyInput,
-    IdentityBootstrapRepository, NormalizedProviderIdentity,
+    IdentityBootstrapRepository, NormalizedProviderIdentity, PlatformAdminContext,
     PlatformGlobalAdministrationRepository, PlatformScope, ProtocolSecret, SessionIssue,
     SessionIssuer, SessionVerifierHash, authorize_platform_administrator,
     git_connections::{
@@ -230,6 +230,25 @@ async fn send(
     body: Option<Value>,
     headers: &[(&str, &str)],
 ) -> Reply {
+    send_body(
+        app,
+        method,
+        path,
+        cookie,
+        body.map_or_else(Body::empty, |value| Body::from(value.to_string())),
+        headers,
+    )
+    .await
+}
+
+async fn send_body(
+    app: &Router,
+    method: &str,
+    path: &str,
+    cookie: &str,
+    body: Body,
+    headers: &[(&str, &str)],
+) -> Reply {
     let mut request = Request::builder()
         .method(method)
         .uri(path)
@@ -240,9 +259,7 @@ async fn send(
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
-    let mut request = request
-        .body(body.map_or_else(Body::empty, |v| Body::from(v.to_string())))
-        .unwrap();
+    let mut request = request.body(body).unwrap();
     request.extensions_mut().insert(axum::extract::ConnectInfo(
         "127.0.0.1:43210".parse::<std::net::SocketAddr>().unwrap(),
     ));
@@ -284,6 +301,7 @@ struct Fixture {
     other: String,
     other_user: UserId,
     admin: String,
+    scoped_admin: PlatformAdminContext,
     calls: Arc<AtomicUsize>,
     plane_objects: Arc<plane_ingestion_vertical::WebhookObjects>,
 }
@@ -293,6 +311,8 @@ mod plane_ingestion_vertical;
 mod task_read_vertical;
 #[path = "support/trace_capture.rs"]
 mod trace_capture;
+#[path = "support/walking_skeleton.rs"]
+mod walking_skeleton;
 impl Fixture {
     #[allow(
         clippy::too_many_lines,
@@ -343,6 +363,16 @@ impl Fixture {
         )
         .unwrap();
         let org = OrganizationId::generate();
+        let scoped_admin = authorize_platform_administrator(
+            AuthenticatedUserContext::from_authenticated_session(
+                identities[0].user_id,
+                CorrelationId::generate(),
+            ),
+            &identities[0],
+            &BTreeSet::from([44_001]),
+            PlatformScope::Organization(org),
+        )
+        .unwrap();
         p.create_organization(
             admin,
             CreateOrganizationCommand {
@@ -434,6 +464,7 @@ impl Fixture {
             other,
             other_user: identities[2].user_id,
             admin,
+            scoped_admin,
             calls,
             plane_objects,
         }
@@ -622,6 +653,36 @@ async fn git_connection_vertical_contract() {
         send(&f.app, "GET", &item, &f.owner, None, &[]).await.status,
         StatusCode::NOT_FOUND
     );
+    f.p.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+async fn walking_skeleton_contract() {
+    let f = Fixture::new().await;
+    assert_eq!(
+        f.p.readiness().await,
+        linex_persistence_postgres::ReadinessState::Ready
+    );
+    let collection = f.path();
+    let created = send(
+        &f.app,
+        "POST",
+        &collection,
+        &f.owner,
+        Some(json!({"installation_id":"123","display_name":"Walking skeleton repository"})),
+        &[("Idempotency-Key", "walking-skeleton-installation")],
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::ACCEPTED);
+    let connection = created.body["connection"]["id"].as_str().unwrap();
+    let operation = created.body["operation"]["id"].as_str().unwrap();
+    let cookie = format!("{}; {}", f.owner, app_cookie(&created));
+    let reply = send(&f.app, "GET", &callback_path(&created), &cookie, None, &[]).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let path = format!("{collection}/{connection}/operations/{operation}");
+    assert_eq!(f.poll(&path, &f.owner, &[]).await["state"], "succeeded");
+    walking_skeleton::run(&f, connection).await;
     f.p.close().await;
 }
 

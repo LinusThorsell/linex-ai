@@ -36,6 +36,17 @@ pub struct PlaneWorkRoute {
     pub kind: PlaneWorkKind,
 }
 
+impl PlaneWorkRoute {
+    #[must_use]
+    pub fn manager_context(self) -> TenantContext {
+        TenantContext::new(
+            self.organization,
+            Actor::System(SystemActor::Manager),
+            CorrelationId::generate(),
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct PlaneWorkLease {
     pub route: PlaneWorkRoute,
@@ -126,11 +137,7 @@ impl PlaneDeliveryProcessor {
     }
 
     async fn process_route(&self, route: PlaneWorkRoute) -> Result<(), TenancyFailure> {
-        let context = TenantContext::new(
-            route.organization,
-            Actor::System(SystemActor::Manager),
-            CorrelationId::generate(),
-        );
+        let context = route.manager_context();
         let Some(lease) = self.queue.claim_work(context, route).await? else {
             return Ok(());
         };

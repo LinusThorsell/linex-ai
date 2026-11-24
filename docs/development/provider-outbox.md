@@ -23,7 +23,7 @@ to the immutable PR observation of the bound lineage and command head.
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `plane_completed`       | Post an origin-marked completion comment with a stable body and effect marker, then independently read that exact marker on the same work item |
 | Other `plane_*` intents | Retained in their typed deferred lanes for Plane status synchronization                                                                        |
-| `merge_pull_request`    | Retained with command provenance and the exact PR observation for M8                                                                           |
+| `merge_pull_request`    | Leased exact-head mutation and independent confirmation through the test-composed Git port in M4.7                                             |
 | `verify_merge`          | Internal task job with the existing independent approval/head/check guard                                                                      |
 
 The live Plane adapter currently reports comment operations unsupported.
@@ -36,8 +36,9 @@ provider mutation its own durable effect identity and normalized contract.
 
 ## Lock and crash boundaries
 
-The unscoped dispatch queries expose bounded due routes with only tenant
-ID, effect or checkpoint ID, and due time. Work contexts are transaction-local
+The unscoped dispatch queries expose bounded due routes with tenant ID,
+effect or checkpoint ID, and due time. Migration 22 binds effect dispatch
+to its immutable kind for lane selection. Work contexts are transaction-local
 and exact. The issuer and delivery tables retain forced RLS. Scoped operators
 use the separate platform administration repository.
 
@@ -45,12 +46,13 @@ use the separate platform administration repository.
    the corresponding route under a 30-second lease and a monotonic fence.
    The attempt ledger appends a claim fact.
 2. Admission locks organization, project, task, current binding, and effect.
-   The only supported issuer is the verified GitHub completion event on the
+   The Plane comment issuer is the verified GitHub completion event on the
    current immutable task revision. A disabled project can finish this
    synchronization while that exact mapping remains available. Remapped or
-   unavailable scopes fail closed. Issuer provenance by itself gives no
-   provider authority. A future merge handler must separately reauthorize the
-   command and reverify approval, head, protections and selected repository.
+   unavailable scopes fail closed. For a Git merge, the application rechecks
+   exact-head human approval, checks, protections and the current command actor.
+   Storage reauthorizes the actor and binds the current task and selected
+   repository before committing the send marker.
 3. Send admission commits the send marker immediately before I/O. A receipt
    can separately commit a known comment identity while the outcome stays
    unresolved. Result writes acquire effect then dispatch and compare owner,
@@ -72,10 +74,13 @@ use the separate platform administration repository.
 
 Manager stops taking claims on shutdown and bounds in-flight handling to
 five seconds. Unstarted, safe sends can be returned. An uncertain send
-remains durable for recovery after expiry. Dispositions and attempt facts
-leave authoritative task state unchanged. The application can read a
-scoped, redacted delivery-health projection without including provider
-identities or source data.
+remains durable for recovery after expiry. Plane delivery attempts leave the
+completed task state intact. The application exposes scoped delivery health
+with safe status codes. Git confirmation commits its provider receipt,
+authoritative completion, task event and the Plane comment intent together.
+The production Git merge adapter and dispatch wiring belong to M8.6.
+The fixture exercises both lanes through the walking skeleton.
+[ADR-0034](../adr/0034-leased-merge-effect-admission.md) · [Walking skeleton](walking-skeleton.md)
 
 ## Audited recovery
 

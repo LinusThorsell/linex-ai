@@ -282,7 +282,10 @@
         "uuid"
       ],
       "kind": "normal",
-      "crates": ["linex-persistence-postgres"]
+      "kinds": {
+        "linex-manager": "dev"
+      },
+      "crates": ["linex-manager", "linex-persistence-postgres"]
     },
     "thiserror": {
       "version": "2.0.20",

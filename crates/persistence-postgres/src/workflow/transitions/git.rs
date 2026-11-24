@@ -1,4 +1,9 @@
-use super::super::{PostgresPersistence, Scope, Tx, begin, db, internal, status, task};
+use super::super::{
+    PostgresPersistence, Scope, Tx, begin, db, internal,
+    jobs::{finish_observed_job, finish_scoped_read, read_current},
+    outbox::activate_verified_merge,
+    status, task,
+};
 use super::{
     Attribution, PreparedAttempt,
     commands::begin_admin,
@@ -6,17 +11,18 @@ use super::{
     observations::{begin_observation, project_is_enabled},
 };
 use linex_application::{
-    AuthorizationGrant, BoxFuture, TenancyFailure,
+    AuthorizationGrant, BoxFuture, TenancyFailure, TenantContext,
     workflow::{
         TaskStatus, WorkflowFailure,
+        jobs::{JobCompletion, JobLease, TaskJobKind},
         transitions::{
-            MergeObservation, MergeRequirements, ObservationOutcome, PullRequestObservation,
-            TaskMergeRepository, TaskRoute,
+            MergeJobInput, MergeObservation, MergeRequirements, ObservationOutcome,
+            PullRequestObservation, TaskMergeRepository, TaskRoute,
         },
     },
 };
 use linex_domain::{
-    DomainEventId, ProviderConnectionId,
+    DomainEventId, ProviderConnectionId, Revision,
     workflow::{
         HistoryError, TaskLifecycle, WorkflowOrigin,
         task::{MergeCheck, TaskInput, TaskRejection},
@@ -145,6 +151,44 @@ async fn merge_command(
 }
 
 impl TaskMergeRepository for PostgresPersistence {
+    fn merge_job_input(
+        &self,
+        context: TenantContext,
+        lease: JobLease,
+    ) -> BoxFuture<'_, Result<Option<MergeJobInput>, WorkflowFailure>> {
+        Box::pin(async move {
+            let Some(job) =
+                read_current(self, context, lease, Some(TaskJobKind::VerifyMerge)).await?
+            else {
+                return Ok(None);
+            };
+            let (mut tx, scope) = begin_observation(self, context, job.task).await?;
+            let current = status(&task(&mut tx, scope, job.task.task).await?)?;
+            if current.revision != job.issuing_revision
+                || current.lifecycle != TaskLifecycle::MergeQueued
+            {
+                return Ok(None);
+            }
+            let locked = locked_facts(&mut tx, scope, current).await?;
+            let pull_request = locked.pull_request.ok_or(HistoryError::Inconsistent)?;
+            let command_id = issued_merge_command(&mut tx, job.task, current)
+                .await?
+                .ok_or(HistoryError::Inconsistent)?;
+            finish_scoped_read(
+                tx,
+                context,
+                lease,
+                Some(MergeJobInput {
+                    route: job.task,
+                    revision: current.revision,
+                    command_id,
+                    pull_request,
+                }),
+            )
+            .await
+        })
+    }
+
     fn merge_command_actor(
         &self,
         context: linex_application::TenantContext,
@@ -168,12 +212,21 @@ impl TaskMergeRepository for PostgresPersistence {
         &self,
         grant: AuthorizationGrant<linex_application::RequestMerge>,
         observation: MergeObservation,
+        lease: Option<JobLease>,
     ) -> BoxFuture<'_, Result<ObservationOutcome, WorkflowFailure>> {
         Box::pin(async move {
+            if !current_merge_job(self, lease, &observation).await? {
+                return Ok(ObservationOutcome::Stale);
+            }
             let (mut tx, scope) = begin(self, grant, true).await?;
+            let route = observation.route;
             let outcome = merge_check(&mut tx, scope, observation, false, None).await?;
-            tx.commit().await.map_err(db)?;
-            Ok(outcome)
+            if let (Some(_), ObservationOutcome::Applied(status)) = (lease, outcome)
+                && status.lifecycle == TaskLifecycle::Merging
+            {
+                activate_verified_merge(&mut tx, route, status.revision).await?;
+            }
+            commit_checked_job(tx, lease, outcome).await
         })
     }
 
@@ -196,14 +249,166 @@ impl TaskMergeRepository for PostgresPersistence {
         &self,
         context: linex_application::TenantContext,
         observation: MergeObservation,
+        lease: Option<JobLease>,
     ) -> BoxFuture<'_, Result<ObservationOutcome, WorkflowFailure>> {
         Box::pin(async move {
+            if !current_merge_job(self, lease, &observation).await? {
+                return Ok(ObservationOutcome::Stale);
+            }
             let (mut tx, scope) = begin_observation(self, context, observation.route).await?;
             let outcome = merge_check(&mut tx, scope, observation, true, None).await?;
-            tx.commit().await.map_err(db)?;
-            Ok(outcome)
+            commit_checked_job(tx, lease, outcome).await
         })
     }
+}
+
+async fn current_merge_job(
+    p: &PostgresPersistence,
+    lease: Option<JobLease>,
+    observation: &MergeObservation,
+) -> Result<bool, WorkflowFailure> {
+    let Some(lease) = lease else { return Ok(true) };
+    let Some(job) = read_current(
+        p,
+        lease.route.manager_context(),
+        lease,
+        Some(TaskJobKind::VerifyMerge),
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    Ok(job.task == observation.route && job.issuing_revision == observation.revision)
+}
+
+async fn commit_checked_job(
+    tx: Tx<'_>,
+    lease: Option<JobLease>,
+    outcome: ObservationOutcome,
+) -> Result<ObservationOutcome, WorkflowFailure> {
+    let Some(lease) = lease else {
+        tx.commit().await.map_err(db)?;
+        return Ok(outcome);
+    };
+    let context = lease.route.manager_context();
+    let ObservationOutcome::Applied(status) = outcome else {
+        return Ok(finish_scoped_read(tx, context, lease, Some(outcome))
+            .await?
+            .unwrap_or(ObservationOutcome::Stale));
+    };
+    if finish_observed_job(tx, context, lease, JobCompletion::Applied(status.revision)).await?
+        == JobCompletion::Applied(status.revision)
+    {
+        Ok(outcome)
+    } else {
+        Ok(ObservationOutcome::Stale)
+    }
+}
+
+async fn issued_merge_command(
+    tx: &mut Tx<'_>,
+    route: TaskRoute,
+    current: TaskStatus,
+) -> Result<Option<DomainEventId>, WorkflowFailure> {
+    sqlx::query_scalar::<_, Option<uuid::Uuid>>(
+        "SELECT command_id FROM linex.task_events WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND revision<=$4 AND reason_code='merge_requested' ORDER BY revision DESC LIMIT 1",
+    ).bind(route.organization.as_uuid()).bind(route.project.as_uuid()).bind(current.id.as_uuid()).bind(current.revision.get())
+    .fetch_optional(&mut **tx).await.map_err(db)?.flatten().map(DomainEventId::from_uuid).transpose().map_err(internal)
+}
+
+pub(in crate::workflow) async fn merge_effect_state(
+    tx: &mut Tx<'_>,
+    scope: Scope,
+    route: TaskRoute,
+    revision: Revision,
+    observation_revision: i64,
+) -> Result<Option<MergeJobInput>, WorkflowFailure> {
+    if (scope.org, scope.project) != (route.organization, route.project) {
+        return Err(TenancyFailure::Forbidden.into());
+    }
+    let current = status(&task(tx, scope, route.task).await?)?;
+    if current.revision != revision || current.lifecycle != TaskLifecycle::Merging {
+        return Ok(None);
+    }
+    let locked = locked_facts(tx, scope, current).await?;
+    let pull_request = locked.pull_request.ok_or(HistoryError::Inconsistent)?;
+    let exact: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM linex.task_git_observations
+         WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND task_revision=$4
+         AND connection_id=$5 AND repository_id=$6 AND branch_lineage_id=$7
+         AND pull_request_number=$8 AND head_sha=$9)",
+    )
+    .bind(route.organization.as_uuid())
+    .bind(route.project.as_uuid())
+    .bind(route.task.as_uuid())
+    .bind(observation_revision)
+    .bind(pull_request.connection.as_uuid())
+    .bind(pull_request.repository.as_str())
+    .bind(pull_request.lineage.as_uuid())
+    .bind(i64::try_from(pull_request.number.get()).map_err(internal)?)
+    .bind(pull_request.head.as_str())
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db)?;
+    if !exact {
+        return Ok(None);
+    }
+    let command_id = issued_merge_command(tx, route, current)
+        .await?
+        .ok_or(HistoryError::Inconsistent)?;
+    Ok(Some(MergeJobInput {
+        route,
+        revision,
+        command_id,
+        pull_request,
+    }))
+}
+
+pub(in crate::workflow) async fn authorize_effect_send(
+    tx: &mut Tx<'_>,
+    scope: Scope,
+    current: MergeJobInput,
+    observed: &MergeObservation,
+) -> Result<bool, WorkflowFailure> {
+    if current.command_id != observed.command_id
+        || current.route != observed.route
+        || current.revision != observed.revision
+        || observed.requirements != MergeRequirements::Satisfied
+        || current.pull_request.head != observed.pull_request.head
+        || !matches_pull_request(Some(&current.pull_request), &observed.pull_request)
+    {
+        return Ok(false);
+    }
+    let command = merge_command(tx, current.route, current.command_id).await?;
+    if scope.actor != Some(command.actor) || command.platform {
+        return Err(TenancyFailure::Forbidden.into());
+    }
+    if command.head != current.pull_request.head.as_str() {
+        return Ok(false);
+    }
+    let expected = current
+        .pull_request
+        .repository
+        .as_str()
+        .parse::<i64>()
+        .map_err(internal)?;
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM linex.projects p
+         JOIN linex.project_task_git_bindings b ON (b.organization_id,b.project_id,b.setup_number)=(p.organization_id,p.id,p.latest_setup_number)
+         JOIN linex.project_provider_mappings m ON (m.organization_id,m.project_id)=(p.organization_id,p.id)
+          WHERE p.organization_id=$1 AND p.id=$2 AND p.ordinary_access AND p.lifecycle_state='enabled'
+            AND NOT b.invalidated AND (b.github_connection_id,b.github_repository_id)=($3,$4)
+            AND (m.github_connection_id,m.github_repository_id)=($3,$4))",
+    ).bind(scope.org.as_uuid()).bind(scope.project.as_uuid())
+    .bind(current.pull_request.connection.as_uuid()).bind(expected).fetch_one(&mut **tx).await.map_err(db)
+}
+
+pub(in crate::workflow) async fn deny_effect_send(
+    tx: &mut Tx<'_>,
+    scope: Scope,
+    observation: MergeObservation,
+) -> Result<ObservationOutcome, WorkflowFailure> {
+    merge_check(tx, scope, observation, true, None).await
 }
 
 async fn merge_check(
@@ -226,12 +431,8 @@ async fn merge_check(
     {
         return Ok(ObservationOutcome::Stale);
     }
-    let issued_command: Option<uuid::Uuid> = sqlx::query_scalar(
-        "SELECT command_id FROM linex.task_events WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND revision<=$4 AND reason_code='merge_requested' ORDER BY revision DESC LIMIT 1",
-    )
-    .bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(current.id.as_uuid()).bind(current.revision.get())
-    .fetch_optional(&mut **tx).await.map_err(db)?.flatten();
-    if issued_command != Some(observation.command_id.as_uuid()) {
+    let issued_command = issued_merge_command(tx, observation.route, current).await?;
+    if issued_command != Some(observation.command_id) {
         return Ok(ObservationOutcome::Stale);
     }
     let command = merge_command(tx, observation.route, observation.command_id).await?;

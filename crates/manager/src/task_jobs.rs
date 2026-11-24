@@ -105,7 +105,7 @@ mod tests {
         BoxFuture, TenantContext,
         workflow::{
             ExecutionSeed,
-            jobs::{ClaimedTaskJob, JobCompletion, JobLease, JobRoute},
+            jobs::{ClaimedTaskJob, ExecutionJobInput, JobCompletion, JobLease, JobRoute},
             transitions::{BoundExecution, CurrentTaskTicket, TaskRoute, VerifiedExecutionFact},
         },
     };
@@ -178,6 +178,14 @@ mod tests {
             })
         }
 
+        fn cleanup_reservation(
+            &self,
+            _: TenantContext,
+            _: JobLease,
+        ) -> BoxFuture<'_, Result<Option<DomainEventId>, WorkflowFailure>> {
+            panic!("the worker-free cleanup consumer does not inspect reservations")
+        }
+
         fn fail_job(
             &self,
             _: TenantContext,
@@ -198,6 +206,14 @@ mod tests {
             panic!("cleanup polling does not renew")
         }
 
+        fn execution_input(
+            &self,
+            _: TenantContext,
+            _: JobLease,
+        ) -> BoxFuture<'_, Result<Option<ExecutionJobInput>, WorkflowFailure>> {
+            panic!("cleanup polling does not read execution inputs")
+        }
+
         fn complete_preparation<'a>(
             &'a self,
             _: TenantContext,
@@ -216,6 +232,15 @@ mod tests {
             _: VerifiedExecutionFact,
         ) -> BoxFuture<'_, Result<JobCompletion, WorkflowFailure>> {
             panic!("cleanup polling does not handle execution")
+        }
+
+        fn complete_reserved_checkout(
+            &self,
+            _: TenantContext,
+            _: JobLease,
+            _: BoundExecution,
+        ) -> BoxFuture<'_, Result<JobCompletion, WorkflowFailure>> {
+            panic!("cleanup polling does not handle checkout")
         }
     }
 

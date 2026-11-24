@@ -6,6 +6,7 @@ use linex_domain::ProviderEffectId;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
+    num::NonZeroU64,
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -51,6 +52,8 @@ enum EffectInput {
     DeleteMachine(ComputeResource),
     Invoke(AgentInvocation),
     Cancel(ExternalId),
+    Publish(ReadyPublicationRequest),
+    Merge(MergePullRequestRequest),
     Put(PutObject),
     DeleteObject(ObjectKey),
 }
@@ -67,6 +70,12 @@ struct State {
     tickets: BTreeMap<Resource, WorkItem>,
     ticket_reads: BTreeMap<Resource, VecDeque<WorkItem>>,
     repositories: BTreeMap<Resource, Repository>,
+    branches: BTreeMap<(Resource, RefName), CommitId>,
+    publications: HashMap<(Resource, ProviderEffectId), PublishedPullRequest>,
+    merge_requirements: HashMap<(Resource, NonZeroU64), MergeRequirements>,
+    merges: HashMap<(Resource, NonZeroU64, ProviderEffectId), ObservedMerge>,
+    next_head_observation: Option<CommitId>,
+    next_pr_head_observation: Option<CommitId>,
     collaboration: BTreeMap<Resource, Vec<Collaboration>>,
     head: CommitId,
     ticket_requested_version: Option<VersionLabel>,
@@ -84,9 +93,17 @@ struct State {
     objects: BTreeMap<(ResourceScope, ObjectKey), StoredObject>,
     effects: HashMap<(Operation, Binding, ProviderEffectId), (EffectInput, EffectReceipt)>,
     faults: HashMap<Operation, VecDeque<Fault>>,
+    calls: HashMap<Operation, usize>,
     cursors: HashMap<Continuation, Cursor>,
     epoch: u64,
     sequence: u64,
+}
+
+#[derive(Default)]
+struct MergeRequirements {
+    approval: Option<PullRequestApproval>,
+    checks_satisfied: bool,
+    protections_satisfied: bool,
 }
 fn kind(op: Operation) -> ProviderKind {
     match op {
@@ -102,6 +119,11 @@ fn kind(op: Operation) -> ProviderKind {
         Operation::GitList
         | Operation::GitRead
         | Operation::GitHead
+        | Operation::GitPublish
+        | Operation::GitPullRequestRead
+        | Operation::GitMergeRequirements
+        | Operation::GitMerge
+        | Operation::GitMergeRead
         | Operation::GitComment
         | Operation::GitCommentRead
         | Operation::GitCollaboration
@@ -206,6 +228,12 @@ impl State {
             tickets,
             ticket_reads: BTreeMap::new(),
             repositories,
+            branches: BTreeMap::new(),
+            publications: HashMap::new(),
+            merge_requirements: HashMap::new(),
+            merges: HashMap::new(),
+            next_head_observation: None,
+            next_pr_head_observation: None,
             collaboration: BTreeMap::new(),
             head: data.expected_head.clone(),
             ticket_requested_version: data.ticket_requested_version.clone(),
@@ -223,6 +251,7 @@ impl State {
             objects: BTreeMap::new(),
             effects: HashMap::new(),
             faults: HashMap::new(),
+            calls: HashMap::new(),
             cursors: HashMap::new(),
             epoch: 0,
             now: timestamp(),
@@ -244,6 +273,7 @@ impl State {
         Ok(())
     }
     fn start(&mut self, op: Operation) -> Result<bool, ProviderFailure> {
+        *self.calls.entry(op).or_default() += 1;
         match self.faults.entry(op).or_default().pop_front() {
             Some(Fault::Reject(kind)) => {
                 let mut error = failure(op, kind);
@@ -382,6 +412,77 @@ impl State {
             return Err(failure(op, FailureKind::Missing));
         }
         finish(op, receipt.clone(), false, receipt)
+    }
+}
+impl Control {
+    pub fn ticket_comment_body(
+        &self,
+        resource: &Resource,
+        effect: ProviderEffectId,
+    ) -> Option<UntrustedText> {
+        let state = self.0.lock().unwrap();
+        let (EffectInput::Comment(comment), _) = state.effects.get(&(
+            Operation::TicketComment,
+            Binding::Tenant(resource.scope.clone()),
+            effect,
+        ))?
+        else {
+            return None;
+        };
+        (comment.resource == *resource).then(|| comment.body.clone())
+    }
+
+    pub fn set_merge_requirements(
+        &self,
+        repository: &Resource,
+        number: NonZeroU64,
+        approval: Option<PullRequestApproval>,
+        checks_satisfied: bool,
+        protections_satisfied: bool,
+    ) {
+        self.0.lock().unwrap().merge_requirements.insert(
+            (repository.clone(), number),
+            MergeRequirements {
+                approval,
+                checks_satisfied,
+                protections_satisfied,
+            },
+        );
+    }
+
+    pub fn compute_create_action(
+        &self,
+        account: &ExternalId,
+        effect: ProviderEffectId,
+    ) -> Option<ExternalId> {
+        self.0
+            .lock()
+            .unwrap()
+            .effects
+            .get(&(
+                Operation::ComputeCreate,
+                Binding::Compute(account.clone()),
+                effect,
+            ))
+            .map(|(_, receipt)| receipt.provider_id.clone())
+    }
+
+    pub fn substitute_next_git_head(&self, head: CommitId) {
+        self.0.lock().unwrap().next_head_observation = Some(head);
+    }
+
+    pub fn substitute_next_pr_head(&self, head: CommitId) {
+        self.0.lock().unwrap().next_pr_head_observation = Some(head);
+    }
+
+    pub fn calls(&self, operation: Operation) -> usize {
+        self.0
+            .lock()
+            .unwrap()
+            .calls
+            .get(&operation)
+            .copied()
+            .unwrap_or(0)
     }
 }
 impl FixtureControl for Control {
@@ -593,15 +694,19 @@ impl GitProvider for BehavioralProvider {
                 .repositories
                 .get(r)
                 .ok_or_else(|| failure(op, FailureKind::Missing))?;
-            if repo.default_ref != *reference {
-                return Err(failure(op, FailureKind::Missing));
-            }
+            let commit = s
+                .branches
+                .get(&(r.clone(), reference.clone()))
+                .cloned()
+                .or_else(|| (repo.default_ref == *reference).then(|| s.head.clone()))
+                .ok_or_else(|| failure(op, FailureKind::Missing))?;
+            let commit = s.next_head_observation.take().unwrap_or(commit);
             let mut result = observed(
                 op,
                 RemoteHead {
                     repository: r.clone(),
                     reference: reference.clone(),
-                    commit: s.head.clone(),
+                    commit,
                 },
             )?;
             result
@@ -655,6 +760,192 @@ impl GitProvider for BehavioralProvider {
         })
     }
 }
+impl GitPublicationProvider for BehavioralProvider {
+    fn publish_ready(
+        &self,
+        context: TenantContext,
+        request: ReadyPublicationRequest,
+    ) -> BoxFuture<'_, ProviderResult<EffectReceipt>> {
+        Box::pin(async move {
+            let operation = Operation::GitPublish;
+            let mut state = self.state();
+            state.tenant(context, &request.repository.scope, operation)?;
+            let repository = state
+                .repositories
+                .get(&request.repository)
+                .ok_or_else(|| failure(operation, FailureKind::Missing))?;
+            if request.branch == request.target || request.target != repository.default_ref {
+                return Err(failure(operation, FailureKind::InvalidInput));
+            }
+            let lost = state.start(operation)?;
+            let receipt = state.receipt(
+                operation,
+                Binding::Tenant(request.repository.scope.clone()),
+                request.effect_id,
+                EffectInput::Publish(request.clone()),
+            )?;
+            let id = receipt
+                .provider_id
+                .as_str()
+                .strip_prefix("effect-")
+                .unwrap()
+                .parse()
+                .unwrap();
+            let number = std::num::NonZeroU64::new(id).unwrap();
+            state.branches.insert(
+                (request.repository.clone(), request.branch.clone()),
+                request.head.clone(),
+            );
+            state.publications.insert(
+                (request.repository.clone(), request.effect_id),
+                PublishedPullRequest {
+                    repository: request.repository,
+                    branch: request.branch,
+                    target: request.target,
+                    number,
+                    head: request.head,
+                    ready: true,
+                },
+            );
+            finish(operation, receipt.clone(), lost, &receipt)
+        })
+    }
+
+    fn observe_publication<'a>(
+        &'a self,
+        context: TenantContext,
+        repository: &'a Resource,
+        effect: ProviderEffectId,
+    ) -> BoxFuture<'a, ProviderResult<PublishedPullRequest>> {
+        Box::pin(async move {
+            let operation = Operation::GitPullRequestRead;
+            let mut state = self.state();
+            state.tenant(context, &repository.scope, operation)?;
+            state.start(operation)?;
+            let mut result = state
+                .publications
+                .get(&(repository.clone(), effect))
+                .cloned()
+                .ok_or_else(|| failure(operation, FailureKind::Missing))?;
+            if let Some(head) = state.next_pr_head_observation.take() {
+                result.head = head;
+            }
+            observed(operation, result)
+        })
+    }
+}
+impl GitReviewProvider for BehavioralProvider {
+    fn observe_merge_requirements<'a>(
+        &'a self,
+        context: TenantContext,
+        repository: &'a Resource,
+        number: NonZeroU64,
+    ) -> BoxFuture<'a, ProviderResult<PullRequestMergeCheck>> {
+        Box::pin(async move {
+            let operation = Operation::GitMergeRequirements;
+            let mut state = self.state();
+            state.tenant(context, &repository.scope, operation)?;
+            state.start(operation)?;
+            let pull_request = state
+                .publications
+                .values()
+                .find(|pr| &pr.repository == repository && pr.number == number)
+                .cloned()
+                .ok_or_else(|| failure(operation, FailureKind::Missing))?;
+            let default = MergeRequirements::default();
+            let requirements = state
+                .merge_requirements
+                .get(&(repository.clone(), number))
+                .unwrap_or(&default);
+            observed(
+                operation,
+                PullRequestMergeCheck {
+                    pull_request,
+                    approval: requirements.approval.clone(),
+                    checks_satisfied: requirements.checks_satisfied,
+                    protections_satisfied: requirements.protections_satisfied,
+                },
+            )
+        })
+    }
+}
+
+impl GitMergeProvider for BehavioralProvider {
+    fn merge_pull_request(
+        &self,
+        context: TenantContext,
+        request: MergePullRequestRequest,
+    ) -> BoxFuture<'_, ProviderResult<EffectReceipt>> {
+        Box::pin(async move {
+            let operation = Operation::GitMerge;
+            let mut state = self.state();
+            state.tenant(context, &request.repository.scope, operation)?;
+            let lost = state.start(operation)?;
+            let pr = state
+                .publications
+                .values()
+                .find(|pr| pr.repository == request.repository && pr.number == request.number)
+                .ok_or_else(|| failure(operation, FailureKind::Missing))?;
+            let requirements = state
+                .merge_requirements
+                .get(&(request.repository.clone(), request.number))
+                .ok_or_else(|| failure(operation, FailureKind::Conflict))?;
+            if !pr.ready
+                || pr.head != request.expected_head
+                || !requirements.checks_satisfied
+                || !requirements.protections_satisfied
+                || !requirements
+                    .approval
+                    .as_ref()
+                    .is_some_and(|approval| approval.eligible_human && approval.head == pr.head)
+            {
+                return Err(failure(operation, FailureKind::Conflict));
+            }
+            let receipt = state.receipt(
+                operation,
+                Binding::Tenant(request.repository.scope.clone()),
+                request.effect_id,
+                EffectInput::Merge(request.clone()),
+            )?;
+            state.merges.insert(
+                (
+                    request.repository.clone(),
+                    request.number,
+                    request.effect_id,
+                ),
+                ObservedMerge {
+                    repository: request.repository,
+                    number: request.number,
+                    head: request.expected_head,
+                    receipt: receipt.clone(),
+                },
+            );
+            finish(operation, receipt.clone(), lost, &receipt)
+        })
+    }
+
+    fn observe_merge<'a>(
+        &'a self,
+        context: TenantContext,
+        repository: &'a Resource,
+        number: NonZeroU64,
+        effect: ProviderEffectId,
+    ) -> BoxFuture<'a, ProviderResult<ObservedMerge>> {
+        Box::pin(async move {
+            let operation = Operation::GitMergeRead;
+            let mut state = self.state();
+            state.tenant(context, &repository.scope, operation)?;
+            state.start(operation)?;
+            let result = state
+                .merges
+                .get(&(repository.clone(), number, effect))
+                .cloned()
+                .ok_or_else(|| failure(operation, FailureKind::Missing))?;
+            observed(operation, result)
+        })
+    }
+}
+
 impl ComputeProvider for BehavioralProvider {
     fn observe_action<'a>(
         &'a self,

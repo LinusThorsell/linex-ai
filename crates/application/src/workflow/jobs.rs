@@ -140,6 +140,13 @@ pub struct ClaimedTaskJob {
     pub execution: Option<ExecutionId>,
 }
 
+#[derive(Clone, Copy)]
+pub struct ExecutionJobInput {
+    pub binding: BoundExecution,
+    pub lineage: DomainEventId,
+    pub phase: linex_domain::workflow::ExecutionPhase,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum JobFailure {
     Unavailable,
@@ -225,6 +232,13 @@ pub trait TaskJobRepository: Send + Sync {
         reason: JobFailure,
     ) -> BoxFuture<'_, Result<bool, WorkflowFailure>>;
 
+    /// Reloads the execution and lineage under the current job and task scope.
+    fn execution_input(
+        &self,
+        context: TenantContext,
+        lease: JobLease,
+    ) -> BoxFuture<'_, Result<Option<ExecutionJobInput>, WorkflowFailure>>;
+
     fn complete_preparation<'a>(
         &'a self,
         context: TenantContext,
@@ -237,6 +251,22 @@ pub trait TaskJobRepository: Send + Sync {
         &self,
         context: TenantContext,
         lease: JobLease,
+    ) -> BoxFuture<'_, Result<JobCompletion, WorkflowFailure>>;
+
+    /// Returns the retained reservation for an exact cleanup obligation.
+    fn cleanup_reservation(
+        &self,
+        context: TenantContext,
+        lease: JobLease,
+    ) -> BoxFuture<'_, Result<Option<DomainEventId>, WorkflowFailure>>;
+
+    /// Records a reservation and verified checkout together under the original
+    /// provision-job lease. A reservation carries no worker or provider identity.
+    fn complete_reserved_checkout(
+        &self,
+        context: TenantContext,
+        lease: JobLease,
+        binding: BoundExecution,
     ) -> BoxFuture<'_, Result<JobCompletion, WorkflowFailure>>;
 
     fn complete_execution(

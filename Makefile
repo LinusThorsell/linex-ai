@@ -18,6 +18,7 @@ help:
 	@echo "  generate-check Verify generated artifacts without rewriting them"
 	@echo "  test-unit      Run Rust unit/property/doc tests and repository policy tests"
 	@echo "  test-integration Run the pinned isolated PostgreSQL contract suite"
+	@echo "  test-walking-skeleton Run the credential-free Manager workflow against PostgreSQL"
 	@echo "  dev            Build, start, and wait for the loopback-only local stack"
 	@echo "  stop           Stop the local stack while preserving its data"
 	@echo "  reset-local    Remove only linex-dev data after an explicit confirmation"
@@ -27,8 +28,7 @@ help:
 	@echo "  migrate        Apply and verify explicit PostgreSQL migrations"
 	@echo "  check-license  Verify project and dependency licenses"
 	@echo "  check-secrets  Scan Git history and the working tree with pinned Gitleaks"
-	@echo "  test           Run every meaningful M2R check"
-	@echo "The M4.7 walking skeleton target remains deliberately deferred."
+	@echo "  test           Run the repository verification targets"
 
 setup:
 	corepack install --global "$$(node -p 'require("./package.json").packageManager')"
@@ -91,6 +91,7 @@ test:
 	$(MAKE) --no-print-directory build-ui
 	$(MAKE) --no-print-directory test-unit
 	$(MAKE) --no-print-directory test-integration
+	$(MAKE) --no-print-directory test-walking-skeleton
 	$(MAKE) --no-print-directory test-e2e
 	$(MAKE) --no-print-directory compose-smoke
 	$(MAKE) --no-print-directory compose-smoke-failure
@@ -129,4 +130,4 @@ compose-smoke-failure:
 	node tests/compose/failure-contract.mjs
 
 test-walking-skeleton:
-	node tooling/deferred-target.mjs test-walking-skeleton M4.7 "the fake-backed production-path walking skeleton"
+	node tests/integration/postgres.mjs --walking-skeleton

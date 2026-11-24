@@ -8,17 +8,24 @@ use linex_application::{
         transitions::{ObservationOutcome, TaskObservation, VerifiedTaskSignal},
     },
 };
-use linex_domain::workflow::{HistoryError, TaskLifecycle};
+use linex_domain::{
+    DomainEventId,
+    workflow::{HistoryError, TaskLifecycle},
+};
 
 use super::{
-    ClaimedTaskJob, CurrentTaskTicket, ExecutionSeed, PostgresPersistence, TenantContext, Tx,
-    WorkflowFailure, begin_job, close_lease, db, lock_lease, read_current, scope_job,
+    BoundExecution, ClaimedTaskJob, CurrentTaskTicket, ExecutionJobInput, ExecutionSeed,
+    PostgresPersistence, TenantContext, Tx, VerifiedExecutionFact, WorkflowFailure, begin_job,
+    close_lease, db, internal, lock_lease, read_current, scope_job,
 };
 use crate::workflow::{
     status, task,
     transitions::{
         claims::begin_claim,
-        observations::{apply_observation_in_transaction, begin_observation},
+        observations::{
+            apply_observation_in_transaction, begin_observation, read_execution_input,
+            reserve_checkout,
+        },
     },
 };
 
@@ -114,12 +121,81 @@ pub(super) async fn cleanup(
     finish(tx, context, lease, final_outcome).await
 }
 
+pub(super) async fn execution_input(
+    p: &PostgresPersistence,
+    context: TenantContext,
+    lease: JobLease,
+) -> Result<Option<ExecutionJobInput>, WorkflowFailure> {
+    let Some(job) = read_current(p, context, lease, None).await? else {
+        return Ok(None);
+    };
+    if !matches!(
+        job.kind,
+        TaskJobKind::ProvisionWorker
+            | TaskJobKind::RunReadiness
+            | TaskJobKind::RunImplementation
+            | TaskJobKind::VerifyAndPublish
+    ) {
+        return Err(HistoryError::InvalidInput.into());
+    }
+    let (mut tx, scope) = match begin_observation(p, context, job.task).await {
+        Ok(started) => started,
+        Err(error) if access_ended(error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let input = read_execution_input(&mut tx, scope, job).await?;
+    finish_scoped_read(tx, context, lease, input).await
+}
+
+pub(super) async fn cleanup_reservation(
+    p: &PostgresPersistence,
+    context: TenantContext,
+    lease: JobLease,
+) -> Result<Option<DomainEventId>, WorkflowFailure> {
+    let Some(job) = read_current(p, context, lease, Some(TaskJobKind::CleanupWorker)).await? else {
+        return Ok(None);
+    };
+    let execution = job.execution.ok_or(HistoryError::InvalidInput)?;
+    let (mut tx, _) = match begin_observation(p, context, job.task).await {
+        Ok(started) => started,
+        Err(error) if access_ended(error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let reservation = sqlx::query_scalar::<_, uuid::Uuid>(
+        "SELECT id FROM linex.execution_assignments
+         WHERE organization_id=$1 AND project_id=$2 AND task_id=$3 AND execution_id=$4 AND disposition='reserved'
+         ORDER BY epoch DESC LIMIT 1",
+    ).bind(job.task.organization.as_uuid()).bind(job.task.project.as_uuid())
+    .bind(job.task.task.as_uuid()).bind(execution.as_uuid())
+    .fetch_optional(&mut *tx).await.map_err(db)?
+    .map(DomainEventId::from_uuid).transpose().map_err(internal)?;
+    finish_scoped_read(tx, context, lease, reservation).await
+}
+
+pub(in crate::workflow) async fn finish_scoped_read<T>(
+    mut tx: Tx<'_>,
+    context: TenantContext,
+    lease: JobLease,
+    input: Option<T>,
+) -> Result<Option<T>, WorkflowFailure> {
+    crate::context::enter_task_job_completion(&mut tx, context, lease.route)
+        .await
+        .map_err(crate::connections::context_error)?;
+    scope_job(&mut tx, lease.route).await?;
+    if lock_lease(&mut tx, lease).await?.is_none() {
+        return Ok(None);
+    }
+    tx.commit().await.map_err(db)?;
+    Ok(input)
+}
+
 pub(super) async fn execution(
     p: &PostgresPersistence,
     context: TenantContext,
     lease: JobLease,
-    binding: linex_application::workflow::transitions::BoundExecution,
-    fact: linex_application::workflow::transitions::VerifiedExecutionFact,
+    binding: BoundExecution,
+    fact: VerifiedExecutionFact,
+    reserve: bool,
 ) -> Result<JobCompletion, WorkflowFailure> {
     use linex_application::workflow::transitions::VerifiedExecutionFact as Fact;
     let expected_kind = match &fact {
@@ -153,6 +229,14 @@ pub(super) async fn execution(
         }
         Err(error) => return Err(error),
     };
+    let binding = if reserve {
+        let Some(reserved) = reserve_checkout(&mut tx, scope, job, binding).await? else {
+            return finish(tx, context, lease, JobCompletion::Stale).await;
+        };
+        reserved
+    } else {
+        binding
+    };
     let outcome = apply_observation_in_transaction(
         &mut tx,
         scope,
@@ -161,6 +245,11 @@ pub(super) async fn execution(
         None,
     )
     .await?;
+    if reserve && matches!(outcome, ObservationOutcome::Stale) {
+        // Never publish a reservation without its matching checkout transition.
+        tx.rollback().await.map_err(db)?;
+        return finish_only(p, context, lease, JobCompletion::Stale).await;
+    }
     finish(tx, context, lease, completion(outcome)).await
 }
 
@@ -200,7 +289,7 @@ async fn finish_only(
     finish(tx, context, lease, outcome).await
 }
 
-async fn finish(
+pub(in crate::workflow) async fn finish(
     mut tx: Tx<'_>,
     context: TenantContext,
     lease: JobLease,

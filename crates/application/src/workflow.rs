@@ -15,9 +15,11 @@ use linex_domain::{
 };
 use thiserror::Error;
 pub mod jobs;
+pub mod merge_delivery;
 pub mod operations;
 pub mod outbox;
 pub mod plane_refresh;
+pub mod publication;
 pub mod queries;
 pub mod reconciliation;
 pub mod transitions;

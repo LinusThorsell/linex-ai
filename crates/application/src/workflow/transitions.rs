@@ -503,8 +503,61 @@ pub struct MergeObservation {
     pub requirements: MergeRequirements,
 }
 
+#[derive(Clone)]
+pub struct MergeJobInput {
+    pub route: TaskRoute,
+    pub revision: Revision,
+    pub command_id: DomainEventId,
+    pub pull_request: PullRequestObservation,
+}
+
+/// Qualifies the current Git observation for the job's exact repository and PR.
+/// # Errors
+/// Rejects a substituted repository or pull request.
+pub fn qualify_merge_check(
+    job: MergeJobInput,
+    repository: &crate::ports::providers::Resource,
+    observed: crate::ports::providers::PullRequestMergeCheck,
+) -> Result<MergeObservation, WorkflowFailure> {
+    let mut pull_request = job.pull_request;
+    if pull_request.organization != repository.scope.organization_id
+        || pull_request.connection != repository.scope.connection_id
+        || pull_request.repository != repository.id
+        || observed.pull_request.repository != *repository
+        || observed.pull_request.number != pull_request.number
+    {
+        return Err(WorkflowFailure::Conflict);
+    }
+    pull_request.head = observed.pull_request.head;
+    let approved = observed
+        .approval
+        .is_some_and(|approval| approval.eligible_human && approval.head == pull_request.head);
+    let requirements = if approved
+        && observed.pull_request.ready
+        && observed.checks_satisfied
+        && observed.protections_satisfied
+    {
+        MergeRequirements::Satisfied
+    } else {
+        MergeRequirements::Pending
+    };
+    Ok(MergeObservation {
+        route: job.route,
+        revision: job.revision,
+        command_id: job.command_id,
+        pull_request,
+        requirements,
+    })
+}
+
 /// Resolves the recorded actor, never the author reported in the merge check.
 pub trait TaskMergeRepository: crate::ProjectAuthorizationRepository {
+    fn merge_job_input(
+        &self,
+        context: crate::TenantContext,
+        lease: super::jobs::JobLease,
+    ) -> BoxFuture<'_, Result<Option<MergeJobInput>, WorkflowFailure>>;
+
     fn merge_command_actor(
         &self,
         context: crate::TenantContext,
@@ -515,6 +568,7 @@ pub trait TaskMergeRepository: crate::ProjectAuthorizationRepository {
         &self,
         grant: AuthorizationGrant<RequestMerge>,
         observation: MergeObservation,
+        lease: Option<super::jobs::JobLease>,
     ) -> BoxFuture<'_, Result<ObservationOutcome, WorkflowFailure>>;
     fn commit_merge_check_as_admin(
         &self,
@@ -526,6 +580,7 @@ pub trait TaskMergeRepository: crate::ProjectAuthorizationRepository {
         &self,
         context: crate::TenantContext,
         observation: MergeObservation,
+        lease: Option<super::jobs::JobLease>,
     ) -> BoxFuture<'_, Result<ObservationOutcome, WorkflowFailure>>;
 }
 
@@ -539,6 +594,29 @@ pub async fn recheck_merge(
     correlation: linex_domain::CorrelationId,
     observation: MergeObservation,
 ) -> Result<ObservationOutcome, WorkflowFailure> {
+    recheck_merge_inner(repository, correlation, observation, None).await
+}
+
+/// Applies a delayed merge observation and settles its exact verification job
+/// under the current job fence. Pending requirements leave the job unsettled.
+///
+/// # Errors
+/// Fails on unavailable authorization, invalid observation or storage failure.
+pub async fn recheck_merge_for_job(
+    repository: &impl TaskMergeRepository,
+    correlation: linex_domain::CorrelationId,
+    observation: MergeObservation,
+    lease: super::jobs::JobLease,
+) -> Result<ObservationOutcome, WorkflowFailure> {
+    recheck_merge_inner(repository, correlation, observation, Some(lease)).await
+}
+
+async fn recheck_merge_inner(
+    repository: &impl TaskMergeRepository,
+    correlation: linex_domain::CorrelationId,
+    observation: MergeObservation,
+    lease: Option<super::jobs::JobLease>,
+) -> Result<ObservationOutcome, WorkflowFailure> {
     use crate::TenancyFailure::{Forbidden, NotFound, OrganizationSuspended};
     let route = observation.route;
     let context = manager_context(route, correlation);
@@ -551,16 +629,20 @@ pub async fn recheck_merge(
         crate::authorize_project::<RequestMerge>(repository, authenticated, route.project).await;
     match grant {
         Ok(grant) => match repository
-            .commit_merge_check(grant, observation.clone())
+            .commit_merge_check(grant, observation.clone(), lease)
             .await
         {
             Err(WorkflowFailure::Access(Forbidden | NotFound | OrganizationSuspended)) => {
-                repository.record_merge_denial(context, observation).await
+                repository
+                    .record_merge_denial(context, observation, lease)
+                    .await
             }
             result => result,
         },
         Err(Forbidden | NotFound | OrganizationSuspended) => {
-            repository.record_merge_denial(context, observation).await
+            repository
+                .record_merge_denial(context, observation, lease)
+                .await
         }
         Err(error) => Err(error.into()),
     }

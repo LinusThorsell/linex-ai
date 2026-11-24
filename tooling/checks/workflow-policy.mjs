@@ -17,6 +17,7 @@ const expectedLocalCommands = [
   'make test-unit',
   'make generate-check build-ui',
   'make test-integration',
+  'make test-walking-skeleton',
   'make compose-smoke',
   'make compose-smoke-failure',
   'make test-e2e',

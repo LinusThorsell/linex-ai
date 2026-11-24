@@ -31,11 +31,11 @@ use std::{
 mod objects;
 pub(super) use objects::{WebhookObjects, metadata};
 
-const PROJECT: &str = "d2100000-0000-4000-8000-000000000001";
+pub(super) const PROJECT: &str = "d2100000-0000-4000-8000-000000000001";
 const REMAPPED_PROJECT: &str = "d2100000-0000-4000-8000-000000000002";
 const ITEM: &str = "d2200000-0000-4000-8000-000000000001";
 const SECRET: &str = "synthetic-plane-vertical-signing-secret";
-const API_KEY: &str = "synthetic-plane-ingress-discovery-key";
+pub(super) const API_KEY: &str = "synthetic-plane-ingress-discovery-key";
 
 struct Discovery;
 struct Provider(Arc<dyn TicketRequestAccess>);
@@ -131,10 +131,14 @@ pub(super) fn configure(
     }
 }
 
-async fn mapped_callback(
-    f: &Fixture,
-    github_connection: &str,
-) -> (String, String, linex_domain::TaskId) {
+pub(super) struct MappedProject {
+    pub path: String,
+    pub plane_connection: String,
+    pub plane_discovery: String,
+    pub callback: String,
+}
+
+pub(super) async fn map_project(f: &Fixture, github_connection: &str) -> MappedProject {
     let organization = format!("/api/v1/organizations/{}", f.org);
     let collection = format!("{organization}/connections/plane");
     let connection = send(&f.app, "POST", &collection, &f.owner,
@@ -204,14 +208,18 @@ async fn mapped_callback(
     )
     .await;
     assert_eq!(configured.status, StatusCode::OK);
-    let task = super::task_read_vertical::exercise(f, &path, connection, discovery, PROJECT).await;
     let url = url::Url::parse(configured.body["callback_url"].as_str().unwrap()).unwrap();
-    (setup, url.path().to_owned(), task)
+    MappedProject {
+        path,
+        plane_connection: connection.to_owned(),
+        plane_discovery: discovery.to_owned(),
+        callback: url.path().to_owned(),
+    }
 }
 
-fn sign(body: &Value) -> String {
+fn sign(body: &str) -> String {
     let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, SECRET.as_bytes());
-    let bytes = ring::hmac::sign(&key, body.to_string().as_bytes());
+    let bytes = ring::hmac::sign(&key, body.as_bytes());
     let mut tag = String::with_capacity(64);
     for b in bytes.as_ref() {
         write!(&mut tag, "{b:02x}").unwrap();
@@ -219,7 +227,7 @@ fn sign(body: &Value) -> String {
     tag
 }
 
-async fn webhook(
+pub(super) async fn webhook_request(
     f: &Fixture,
     path: &str,
     event: &str,
@@ -227,17 +235,41 @@ async fn webhook(
     body: Value,
     signature: Option<&str>,
 ) -> super::Reply {
+    let body = body.to_string();
     let tag = signature.map_or_else(|| sign(&body), str::to_owned);
-    send(
+    raw_webhook_request(f, path, event, delivery, body, &tag).await
+}
+
+pub(super) async fn reject_reencoded_webhook(
+    f: &Fixture,
+    path: &str,
+    delivery: &str,
+    body: &Value,
+) {
+    let signature = sign(&body.to_string());
+    let reencoded = format!("{body}\n");
+    let rejected = raw_webhook_request(f, path, "issue", delivery, reencoded, &signature).await;
+    assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
+}
+
+async fn raw_webhook_request(
+    f: &Fixture,
+    path: &str,
+    event: &str,
+    delivery: &str,
+    body: String,
+    signature: &str,
+) -> super::Reply {
+    super::send_body(
         &f.app,
         "POST",
         path,
         "",
-        Some(body),
+        axum::body::Body::from(body),
         &[
             ("x-plane-delivery", delivery),
             ("x-plane-event", event),
-            ("x-plane-signature", &tag),
+            ("x-plane-signature", signature),
         ],
     )
     .await
@@ -246,17 +278,27 @@ async fn webhook(
 pub(super) async fn run(f: &Fixture, github_connection: &str) {
     const DELETE: &str = "d2300000-0000-4000-8000-000000000001";
     const UPDATE: &str = "d2300000-0000-4000-8000-000000000002";
-    let (setup, path, task) = mapped_callback(f, github_connection).await;
+    let mapped = map_project(f, github_connection).await;
+    let task = super::task_read_vertical::exercise(
+        f,
+        &mapped.path,
+        &mapped.plane_connection,
+        &mapped.plane_discovery,
+        PROJECT,
+    )
+    .await;
+    let setup = format!("{}/setup", mapped.path);
+    let path = mapped.callback;
     let deleted = json!({"version":"v2","event":"workitem.deleted","entity_id":ITEM,"event_id":DELETE,"delivery_id":DELETE,"data":{}});
-    let a = webhook(f, &path, "workitem.deleted", DELETE, deleted, None).await;
+    let a = webhook_request(f, &path, "workitem.deleted", DELETE, deleted, None).await;
     assert_eq!(a.status, StatusCode::OK);
     assert!(a.body.is_null());
     let unconfirmed = send(&f.app, "GET", &setup, &f.owner, None, &[]).await;
     assert!(unconfirmed.body["webhook"]["last_authenticated_at"].is_null());
 
     let update = json!({"event":"issue","action":"updated","data":{"project":PROJECT,"id":ITEM}});
-    let invalid = webhook(f, &path, "issue", UPDATE, update.clone(), Some("bad")).await;
-    let unknown = webhook(
+    let invalid = webhook_request(f, &path, "issue", UPDATE, update.clone(), Some("bad")).await;
+    let unknown = webhook_request(
         f,
         &format!("/webhooks/plane/{}", "A".repeat(43)),
         "issue",
@@ -275,20 +317,20 @@ pub(super) async fn run(f: &Fixture, github_connection: &str) {
 
     f.plane_objects.fail_next.store(true, Ordering::SeqCst);
     assert_eq!(
-        webhook(f, &path, "issue", UPDATE, update.clone(), None)
+        webhook_request(f, &path, "issue", UPDATE, update.clone(), None)
             .await
             .status,
         StatusCode::SERVICE_UNAVAILABLE
     );
     let (a, b) = tokio::join!(
-        webhook(f, &path, "issue", UPDATE, update.clone(), None),
-        webhook(f, &path, "issue", UPDATE, update.clone(), None),
+        webhook_request(f, &path, "issue", UPDATE, update.clone(), None),
+        webhook_request(f, &path, "issue", UPDATE, update.clone(), None),
     );
     assert_eq!((a.status, b.status), (StatusCode::OK, StatusCode::OK));
     let mut conflicting = update.clone();
     conflicting["additive"] = json!(true);
     assert_eq!(
-        webhook(f, &path, "issue", UPDATE, conflicting, None)
+        webhook_request(f, &path, "issue", UPDATE, conflicting, None)
             .await
             .status,
         StatusCode::BAD_REQUEST
@@ -323,7 +365,7 @@ async fn reject_after_remap_and_delete(
     )
     .await;
     assert_eq!(updated.status, StatusCode::OK);
-    let rejected = webhook(f, path, "issue", NEXT, old_body, None).await;
+    let rejected = webhook_request(f, path, "issue", NEXT, old_body, None).await;
     assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
     assert_eq!(f.plane_objects.count(), 2);
 
@@ -347,7 +389,7 @@ async fn reject_after_remap_and_delete(
     super::task_read_vertical::assert_closed(&mut stream).await;
     let body =
         json!({"event":"issue","action":"updated","data":{"project":REMAPPED_PROJECT,"id":ITEM}});
-    let deleted = webhook(f, path, "issue", NEXT, body, None).await;
+    let deleted = webhook_request(f, path, "issue", NEXT, body, None).await;
     assert_eq!(deleted.status, StatusCode::BAD_REQUEST);
     assert_eq!(
         deleted.body["error"]["code"],

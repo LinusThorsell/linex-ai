@@ -1090,7 +1090,7 @@ use crate::{
         begin_test_context, begin_test_identity_context, install_active_tenant_barrier,
         install_organization_lock_barrier, install_user_lock_barrier, lock_user_state,
     },
-    migrations::embedded_migrator,
+    migrations::{MAX_SCHEMA_VERSION, embedded_migrator},
     session::{
         purge_expired_sessions_in_transaction, purge_expired_sessions_with_raw_limit_for_test,
         revoke_all_for_user_in_transaction, revoke_current_in_transaction,
@@ -1675,7 +1675,7 @@ async fn postgres_m2_2_contract() {
 
     // Every exact current-baseline prefix must upgrade through the same
     // embedded forward-only path; no prefix needs history repair.
-    for through in 1..=20 {
+    for through in 1..MAX_SCHEMA_VERSION {
         reset_schema(&migration_url).await;
         let mut prefix_connection = migration_connection(&migration_url).await;
         embedded_migrator()
@@ -1692,9 +1692,7 @@ async fn postgres_m2_2_contract() {
                 .unwrap();
         assert_eq!(
             upgraded_versions,
-            [
-                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
-            ]
+            (1..=MAX_SCHEMA_VERSION).collect::<Vec<_>>()
         );
     }
 
@@ -3842,7 +3840,7 @@ async fn postgres_m2_2_contract() {
         "UPDATE linex._sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
         "DELETE FROM linex._sqlx_migrations WHERE version = 1",
         "UPDATE linex._sqlx_migrations SET checksum = decode('77231ea9ae3160a549ca31b93b8696fa727522b1b0611ad23fc4e96cf42156e270c57e267a07a0d3285206f8e0193ca4', 'hex') WHERE version = 3",
-        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) VALUES (22, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0)",
+        "INSERT INTO linex._sqlx_migrations(version, description, success, checksum, execution_time) SELECT max(version) + 1, 'synthetic newer', true, decode(repeat('00', 48), 'hex'), 0 FROM linex._sqlx_migrations",
     ] {
         reset_schema(&migration_url).await;
         migrate(&runtime_url, &migration_url).await;
@@ -3941,9 +3939,7 @@ async fn postgres_m2_2_contract() {
             .unwrap();
     assert_eq!(
         applied_versions,
-        [
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
-        ]
+        (1..=MAX_SCHEMA_VERSION).collect::<Vec<_>>()
     );
 
     // A deliberately slow SQLx migration proves advisory-lock serialization.

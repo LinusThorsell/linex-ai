@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -21,7 +20,6 @@ const required = [
   'compose-smoke-failure',
   'test-walking-skeleton',
 ];
-const deferred = new Map([['test-walking-skeleton', 'M4.7']]);
 
 for (const target of required) {
   if (!new RegExp(`^${target}:`, 'm').test(makefile))
@@ -36,6 +34,13 @@ if (!/^generate-check:\n\tnode tooling\/generate\.mjs --check$/m.test(makefile))
 }
 if (!/^test-integration:\n\tnode tests\/integration\/postgres\.mjs$/m.test(makefile)) {
   throw new Error('test-integration must run the PostgreSQL M1.4 harness');
+}
+if (
+  !/^test-walking-skeleton:\n\tnode tests\/integration\/postgres\.mjs --walking-skeleton$/m.test(
+    makefile,
+  )
+) {
+  throw new Error('test-walking-skeleton must select the clean PostgreSQL walking skeleton');
 }
 if (!/^migrate:\n\tcargo run --locked -p linex-manager -- migrate$/m.test(makefile)) {
   throw new Error('migrate must invoke the explicit Manager migration command');
@@ -60,18 +65,4 @@ if (/^\t@?(?:true|:)\s*$/m.test(makefile)) {
   throw new Error('Makefile contains a misleading successful no-op recipe');
 }
 
-for (const [target, owner] of deferred) {
-  const recipe = `${target}:\n\tnode tooling/deferred-target.mjs ${target} ${owner}`;
-  if (!makefile.includes(recipe)) throw new Error(`${target} must fail through its ${owner} gate`);
-  const result = spawnSync('make', ['--no-print-directory', target], {
-    cwd: root,
-    encoding: 'utf8',
-  });
-  const output = `${result.stdout}${result.stderr}`;
-  if (result.status === 0) throw new Error(`${target} must fail until ${owner}`);
-  if (!output.includes(`${target} is not available in M1.5`) || !output.includes(owner)) {
-    throw new Error(`${target} did not explain its M1.5 status and owner: ${output.trim()}`);
-  }
-}
-
-console.log('Make targets are exact; the walking skeleton fails with its owning milestone.');
+console.log('Make targets invoke their verified workflows.');

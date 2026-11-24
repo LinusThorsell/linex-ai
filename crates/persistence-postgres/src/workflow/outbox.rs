@@ -1,6 +1,7 @@
 //! Scoped outbox transactions. No provider call runs inside a transaction.
 
 mod administration;
+mod merge;
 pub(super) mod reconciliation;
 use linex_application::{
     BoxFuture, TenancyFailure,
@@ -17,7 +18,8 @@ use linex_application::{
     },
 };
 use linex_domain::{
-    DomainEventId, OrganizationId, ProjectId, ProviderConnectionId, ProviderEffectId, TaskId,
+    DomainEventId, OrganizationId, ProjectId, ProviderConnectionId, ProviderEffectId, Revision,
+    TaskId,
 };
 use sqlx::{Row, postgres::PgRow};
 use time::OffsetDateTime;
@@ -74,8 +76,8 @@ pub(super) async fn issue(
     .bind(EFFECT_VERSION).bind(state.as_str()).bind(merge_revision)
     .execute(&mut **tx).await.map_err(db)?;
     let routes = sqlx::query(
-        "INSERT INTO linex.provider_effect_dispatch (organization_id,effect_id,due_at)
-         SELECT organization_id,id,CASE WHEN kind='plane_completed' THEN available_at END
+        "INSERT INTO linex.provider_effect_dispatch (organization_id,effect_id,kind,due_at)
+         SELECT organization_id,id,kind,CASE WHEN kind='plane_completed' THEN available_at END
          FROM linex.task_transition_intents WHERE organization_id=$1 AND id=$2",
     )
     .bind(organization.as_uuid())
@@ -104,6 +106,44 @@ pub(super) async fn issue(
         reconciliation::issue(tx, organization, id).await?;
     }
     Ok(())
+}
+
+/// Called only after a leased merge verification has applied its transition.
+/// Activation and the verification-job disposition share the issuing transaction.
+pub(super) async fn activate_verified_merge(
+    tx: &mut Tx<'_>,
+    task: TaskRoute,
+    revision: Revision,
+) -> Result<(), WorkflowFailure> {
+    let id = sqlx::query_scalar::<_, uuid::Uuid>(
+        "SELECT id FROM linex.task_transition_intents WHERE organization_id=$1 AND project_id=$2
+         AND task_id=$3 AND task_revision=$4 AND kind='merge_pull_request'",
+    )
+    .bind(task.organization.as_uuid())
+    .bind(task.project.as_uuid())
+    .bind(task.task.as_uuid())
+    .bind(revision.get())
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db)?;
+    let route = EffectRoute {
+        organization: task.organization,
+        id: ProviderEffectId::from_uuid(id).map_err(internal)?,
+    };
+    enter_provider_effect_work(tx, route)
+        .await
+        .map_err(context_error)?;
+    let due = sqlx::query_scalar::<_, OffsetDateTime>(
+        "UPDATE linex.provider_effects SET disposition='pending'
+         WHERE organization_id=$1 AND id=$2 AND kind='merge_pull_request' AND disposition='deferred'
+           AND lease_owner IS NULL AND fence=0 AND attempts=0 RETURNING available_at",
+    )
+    .bind(task.organization.as_uuid())
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db)?;
+    publish_due(tx, route, Some(due)).await
 }
 
 async fn merge_observation_revision(
@@ -217,14 +257,16 @@ async fn claim(
     tx: &mut Tx<'_>,
     route: EffectRoute,
     owner: DomainEventId,
+    kind: EffectKind,
 ) -> Result<Option<(EffectLease, AdmissionMode)>, WorkflowFailure> {
     let Some(row) = sqlx::query(
-        "SELECT kind,payload_version,attempts,send_pending FROM linex.provider_effects
-         WHERE organization_id=$1 AND id=$2 AND disposition IN ('pending','uncertain')
+        "SELECT payload_version,attempts,send_pending FROM linex.provider_effects
+         WHERE organization_id=$1 AND id=$2 AND kind=$3 AND disposition IN ('pending','uncertain')
            AND COALESCE(lease_until,available_at)<=clock_timestamp() FOR UPDATE SKIP LOCKED",
     )
     .bind(route.organization.as_uuid())
     .bind(route.id.as_uuid())
+    .bind(kind.as_str())
     .fetch_optional(&mut **tx)
     .await
     .map_err(db)?
@@ -235,10 +277,6 @@ async fn claim(
     let attempts: i16 = row.try_get("attempts").map_err(internal)?;
     let code = if row.try_get::<i32, _>("payload_version").map_err(internal)? != EFFECT_VERSION {
         Some(DeliveryCode::UnsupportedVersion)
-    } else if row.try_get::<&str, _>("kind").map_err(internal)?
-        != EffectKind::PlaneCompleted.as_str()
-    {
-        Some(DeliveryCode::Unsupported)
     } else if attempts >= MAX_ATTEMPTS {
         Some(DeliveryCode::Exhausted)
     } else {
@@ -291,7 +329,7 @@ async fn lock_effect(
     lease: EffectLease,
 ) -> Result<Option<PgRow>, WorkflowFailure> {
     sqlx::query(
-        "SELECT attempts,send_pending,comment_id FROM linex.provider_effects
+        "SELECT attempts,send_pending,comment_id,action_id,kind FROM linex.provider_effects
          WHERE organization_id=$1 AND id=$2 AND lease_owner=$3 AND fence=$4
             AND disposition IN ('pending','uncertain') FOR UPDATE",
     )
@@ -486,6 +524,7 @@ async fn receipt(
     let stored = sqlx::query(
         "UPDATE linex.provider_effects SET comment_id=$5
          WHERE organization_id=$1 AND id=$2 AND lease_owner=$3 AND fence=$4
+           AND kind='plane_completed'
            AND send_pending AND comment_id IS NULL AND lease_until>clock_timestamp()",
     )
     .bind(lease.route.organization.as_uuid())
@@ -530,10 +569,23 @@ async fn finish(
     let (result_id, action, rate, outcome) = match &result {
         DeliveryResult::Confirmed(id) => {
             let known: Option<&str> = row.try_get("comment_id").map_err(internal)?;
-            if known.is_some_and(|known| known != id.as_str()) {
+            if row.try_get::<&str, _>("kind").map_err(internal)?
+                != EffectKind::PlaneCompleted.as_str()
+                || known.is_some_and(|known| known != id.as_str())
+            {
                 return Err(WorkflowFailure::Conflict);
             }
             (Some(id), None, None, "confirmed")
+        }
+        DeliveryResult::MergeConfirmed(id) => {
+            let known: Option<&str> = row.try_get("action_id").map_err(internal)?;
+            if row.try_get::<&str, _>("kind").map_err(internal)?
+                != EffectKind::MergePullRequest.as_str()
+                || known.is_some_and(|known| known != id.as_str())
+            {
+                return Err(WorkflowFailure::Conflict);
+            }
+            (None, Some(id), None, "confirmed")
         }
         DeliveryResult::Rejected { code, rate } => (None, None, Some(rate), code.as_str()),
         DeliveryResult::Uncertain { code, rate, action } => {
@@ -599,31 +651,37 @@ async fn finish(
     Ok(true)
 }
 
+async fn due_in_lane(
+    repository: &PostgresPersistence,
+    kind: EffectKind,
+) -> Result<Vec<EffectRoute>, WorkflowFailure> {
+    let mut tx = begin_provider_effect_dispatch(&repository.pool)
+        .await
+        .map_err(context_error)?;
+    let routes = sqlx::query_as::<_, (uuid::Uuid, uuid::Uuid)>(
+        "SELECT organization_id,effect_id FROM linex.provider_effect_dispatch
+         WHERE kind=$1 AND due_at<=clock_timestamp() ORDER BY due_at,effect_id LIMIT $2",
+    )
+    .bind(kind.as_str())
+    .bind(DISPATCH_LIMIT)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db)?;
+    tx.commit().await.map_err(db)?;
+    routes
+        .into_iter()
+        .map(|(organization, id)| {
+            Ok(EffectRoute {
+                organization: OrganizationId::from_uuid(organization).map_err(internal)?,
+                id: ProviderEffectId::from_uuid(id).map_err(internal)?,
+            })
+        })
+        .collect()
+}
+
 impl OutboxRepository for PostgresPersistence {
     fn due_effects(&self) -> BoxFuture<'_, Result<Vec<EffectRoute>, WorkflowFailure>> {
-        Box::pin(async move {
-            let mut tx = begin_provider_effect_dispatch(&self.pool)
-                .await
-                .map_err(context_error)?;
-            let routes = sqlx::query_as::<_, (uuid::Uuid, uuid::Uuid)>(
-                "SELECT organization_id,effect_id FROM linex.provider_effect_dispatch
-                 WHERE due_at<=clock_timestamp() ORDER BY due_at,effect_id LIMIT $1",
-            )
-            .bind(DISPATCH_LIMIT)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(db)?;
-            tx.commit().await.map_err(db)?;
-            routes
-                .into_iter()
-                .map(|(organization, id)| {
-                    Ok(EffectRoute {
-                        organization: OrganizationId::from_uuid(organization).map_err(internal)?,
-                        id: ProviderEffectId::from_uuid(id).map_err(internal)?,
-                    })
-                })
-                .collect()
-        })
+        Box::pin(due_in_lane(self, EffectKind::PlaneCompleted))
     }
 
     fn claim_effect(
@@ -635,7 +693,7 @@ impl OutboxRepository for PostgresPersistence {
             let mut tx = begin_provider_effect(&self.pool, route)
                 .await
                 .map_err(context_error)?;
-            let claimed = claim(&mut tx, route, owner).await?;
+            let claimed = claim(&mut tx, route, owner, EffectKind::PlaneCompleted).await?;
             tx.commit().await.map_err(db)?;
             Ok(claimed)
         })
@@ -670,6 +728,9 @@ impl OutboxRepository for PostgresPersistence {
         result: DeliveryResult,
     ) -> BoxFuture<'_, Result<bool, WorkflowFailure>> {
         Box::pin(async move {
+            if matches!(result, DeliveryResult::MergeConfirmed(_)) {
+                return Err(WorkflowFailure::Conflict);
+            }
             let mut tx = begin_provider_effect(&self.pool, lease.route)
                 .await
                 .map_err(context_error)?;

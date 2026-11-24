@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{TenantContext, ports::BoxFuture};
 use linex_domain::ProviderEffectId;
+use std::num::NonZeroU64;
 
 /// Object identity, not a branch name or an agent assertion. Supports SHA-1 and
 /// SHA-256 Git repositories, preserving the exact lowercase object identity.
@@ -50,6 +51,103 @@ pub struct Collaboration {
     pub body: UntrustedText,
     pub head: CommitId,
     pub identity: ObservationIdentity,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReadyPublicationRequest {
+    pub repository: Resource,
+    pub branch: RefName,
+    pub target: RefName,
+    pub head: CommitId,
+    pub effect_id: ProviderEffectId,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PublishedPullRequest {
+    pub repository: Resource,
+    pub branch: RefName,
+    pub target: RefName,
+    pub number: NonZeroU64,
+    pub head: CommitId,
+    pub ready: bool,
+}
+
+/// Trusted publication of an independently validated candidate. A mutation
+/// receipt carries no proof of the branch, pull request or merge state.
+pub trait GitPublicationProvider: Send + Sync {
+    fn publish_ready(
+        &self,
+        context: TenantContext,
+        request: ReadyPublicationRequest,
+    ) -> BoxFuture<'_, ProviderResult<EffectReceipt>>;
+
+    /// Looks up an exact effect. `Missing` must mean definitive absence;
+    /// partial or stale observations cannot authorize publishing again.
+    fn observe_publication<'a>(
+        &'a self,
+        context: TenantContext,
+        repository: &'a Resource,
+        effect: ProviderEffectId,
+    ) -> BoxFuture<'a, ProviderResult<PublishedPullRequest>>;
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PullRequestApproval {
+    pub reviewer: ExternalId,
+    pub head: CommitId,
+    pub eligible_human: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PullRequestMergeCheck {
+    pub pull_request: PublishedPullRequest,
+    pub approval: Option<PullRequestApproval>,
+    pub checks_satisfied: bool,
+    pub protections_satisfied: bool,
+}
+
+pub trait GitReviewProvider: Send + Sync {
+    /// The current effective approval is independently resolved by the Git
+    /// reader. Dismissed and superseded reviews cannot qualify.
+    fn observe_merge_requirements<'a>(
+        &'a self,
+        context: TenantContext,
+        repository: &'a Resource,
+        number: NonZeroU64,
+    ) -> BoxFuture<'a, ProviderResult<PullRequestMergeCheck>>;
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MergePullRequestRequest {
+    pub repository: Resource,
+    pub number: NonZeroU64,
+    pub expected_head: CommitId,
+    pub method: linex_domain::MergeMethod,
+    pub effect_id: ProviderEffectId,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservedMerge {
+    pub repository: Resource,
+    pub number: NonZeroU64,
+    pub head: CommitId,
+    pub receipt: EffectReceipt,
+}
+
+pub trait GitMergeProvider: GitReviewProvider {
+    fn merge_pull_request(
+        &self,
+        context: TenantContext,
+        request: MergePullRequestRequest,
+    ) -> BoxFuture<'_, ProviderResult<EffectReceipt>>;
+
+    fn observe_merge<'a>(
+        &'a self,
+        context: TenantContext,
+        repository: &'a Resource,
+        number: NonZeroU64,
+        effect: ProviderEffectId,
+    ) -> BoxFuture<'a, ProviderResult<ObservedMerge>>;
 }
 
 pub trait GitProvider: Send + Sync {

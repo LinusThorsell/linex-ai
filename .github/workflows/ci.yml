@@ -86,6 +86,7 @@ jobs:
           nix_version: 2.35.1
       - run: nix-shell --run 'make setup'
       - run: nix-shell --run 'make test-integration'
+      - run: nix-shell --run 'make test-walking-skeleton'
 
   compose-smoke:
     name: Compose smoke

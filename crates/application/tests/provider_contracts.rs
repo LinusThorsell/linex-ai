@@ -128,6 +128,66 @@ impl contracts::FixtureFactory for NonIdempotentFactory {
         FakeFactory::with_data(data)
     }
 }
+
+#[test]
+fn ready_publication_uses_independent_reads_and_recovers_the_same_effect() {
+    use contracts::{Fault, FixtureControl, FixtureFactory};
+    use linex_application::{
+        ports::providers::{CommitId, FailureKind, Operation, ReadyPublicationRequest, RefName},
+        workflow::{
+            publication::{PublicationError, publish_verified},
+            transitions::{PublicationChecks, VerifiedExecutionFact},
+        },
+    };
+    use linex_domain::{DomainEventId, ProviderEffectId};
+
+    suites::block_on(async {
+        let fixture = NonIdempotentFactory.fresh();
+        let request = ReadyPublicationRequest {
+            repository: fixture.data.resource(0, "a"),
+            branch: RefName::new("linex/independent-observation").unwrap(),
+            target: fixture.data.git_default_ref.clone(),
+            head: CommitId::new("a".repeat(40)).unwrap(),
+            effect_id: ProviderEffectId::generate(),
+        };
+        let lineage = DomainEventId::generate();
+        let verify = |context, checks| {
+            publish_verified(&fixture.port, context, request.clone(), lineage, checks)
+        };
+        let context = fixture.data.context(0);
+        assert!(matches!(
+            verify(context, PublicationChecks::ValidationFailed).await,
+            Err(PublicationError::Validation)
+        ));
+        assert!(
+            matches!(verify(fixture.data.context(2), PublicationChecks::Passed).await,
+            Err(PublicationError::Provider(error)) if error.kind == FailureKind::Denied)
+        );
+        assert_eq!(fixture.control.calls(Operation::GitPublish), 0);
+
+        fixture
+            .control
+            .fail_next(Operation::GitPublish, Fault::LoseResponse);
+        fixture
+            .control
+            .substitute_next_git_head(fixture.data.expected_head.clone());
+        assert!(matches!(
+            verify(context, PublicationChecks::Passed).await,
+            Err(PublicationError::Mismatch)
+        ));
+        let Ok(VerifiedExecutionFact::ReadyPublication { verified, .. }) =
+            verify(context, PublicationChecks::Passed).await
+        else {
+            panic!("separate exact observations must recover the ready publication");
+        };
+        assert_eq!(verified.head, request.head);
+        assert_eq!(verified.lineage, lineage);
+        assert_eq!(verified.number.get(), 1);
+        assert_eq!(fixture.control.calls(Operation::GitPublish), 1);
+        assert_eq!(fixture.control.calls(Operation::GitHead), 2);
+    });
+}
+
 #[test]
 fn non_idempotent_providers_do_not_promise_exactly_once_effects() {
     suites::run(suites::ticket(&NonIdempotentFactory));

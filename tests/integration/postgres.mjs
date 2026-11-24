@@ -22,6 +22,7 @@ const attackerPassword = `attacker_${randomBytes(18).toString('hex')}`;
 const canaries = [adminPassword, migrationPassword, runtimePassword, attackerPassword];
 canaries.push('synthetic-plane-vertical-key-canary');
 canaries.push('synthetic-github-vertical-code-canary', 'synthetic-restricted-completion-receipt');
+canaries.push('synthetic-plane-ingress-discovery-key', 'synthetic-plane-vertical-signing-secret');
 const abandoned83647b5Checksums = [
   '127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb',
   '9d86200c98bae16e33737c87d1fbace0c10202b31ef9fdb9259cd482a69edef356b96e0f91b13dbd1b1f3937141ca924',
@@ -536,6 +537,52 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
     LINEX_DATABASE_MIGRATION_URL: migrationUrl,
   };
 
+  if (process.argv.includes('--walking-skeleton')) {
+    run('node', ['tooling/checks/rust-boundaries.mjs']);
+    const exclusion = run('cargo', [
+      'test',
+      '--locked',
+      '-p',
+      'linex-manager',
+      '--test',
+      'config_contract',
+      'production_rejects_walking_skeleton_provider_switches',
+      '--',
+      '--exact',
+    ]);
+    if (!exclusion.includes('test result: ok. 1 passed;'))
+      fail('fake configuration exclusion did not execute');
+    run('make', ['--no-print-directory', 'migrate'], { env: migrationCommandEnvironment });
+    const output = run(
+      'cargo',
+      [
+        'test',
+        '--locked',
+        '-p',
+        'linex-manager',
+        '--test',
+        'git_vertical',
+        'walking_skeleton_contract',
+        '--',
+        '--exact',
+        '--ignored',
+        '--nocapture',
+      ],
+      {
+        env: {
+          ...process.env,
+          LINEX_TEST_DATABASE_RUNTIME_URL: runtimeUrl,
+          LINEX_TEST_DATABASE_MIGRATION_URL: migrationUrl,
+          LINEX_TEST_WALKING_WORKSPACE: join(temporary, 'walking-checkout'),
+        },
+        timeout: 300_000,
+      },
+    );
+    if (!output.includes('test result: ok. 1 passed;')) fail('walking skeleton did not execute');
+    console.log(output);
+    return;
+  }
+
   // A normal service process proves liveness while an empty database is not ready,
   // and must leave both the schema and migration history absent.
   const managerPort = await freePort();
@@ -583,7 +630,7 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 21 ||
+    currentHistoryRows.length !== 22 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),

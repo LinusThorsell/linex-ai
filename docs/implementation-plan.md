@@ -1601,6 +1601,31 @@ Retry with potential retained branch history depends on the trusted Git
 ancestry producer owned by M8.2 and M8.5a. M4.7 consumes the committed task,
 command, job, outbox, and stream contracts.
 
+### M4.7 implementation record — complete
+
+`make test-walking-skeleton` runs a credential-free Manager HTTP and PostgreSQL
+vertical from signed Plane intake through verified merge, delivered Plane
+completion and Viewer replay across independent pools. The scenario uses real
+eligibility, job leases, execution fences, merge authorization, outbox admission
+and completion transactions. Its provider and environment fixtures cover
+restarts before effects, false agent success, lost accepted replies, an atomic
+rollback, scoped operator recovery and production fake exclusion. The
+PostgreSQL CI job runs the same target. [Scenario and evidence map](development/walking-skeleton.md)
+
+Forward migration 22 binds effect dispatch by kind and distinguishes a Git merge
+action receipt from a Plane comment receipt. The populated schema-21 regression
+preserves retained effect identity, disposition and scheduling. The freeze
+manifest covers migrations 1–22 and their executable bindings. [ADR-0034](adr/0034-leased-merge-effect-admission.md)
+
+Qualification passed two clean walking-skeleton runs, the full PostgreSQL and
+Manager HTTP integration suite, Compose startup and bounded failure, formatting,
+lint, unit and repository checks, and the applicable pin, license and secret
+scans.
+
+Later packages retain live worker/agent execution, Git publication, the live
+merge consumer and direct merge reconciliation (M8.6), Plane lifecycle writeback
+(M8.7), and the task UI. M10.1 expands the skeleton to the full §25.5 matrix.
+
 ## Milestone 5 — Credentials and secrets
 
 | Package                                                        | Relevant spec       | Dependencies     | Concrete deliverables                                                                                                                                                    | Required tests                                                                                                  | Completion criteria                                                                                              | Security implications                                                                                         |

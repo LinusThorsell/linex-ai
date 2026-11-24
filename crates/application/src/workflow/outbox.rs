@@ -138,6 +138,7 @@ impl DeliveryCode {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeliveryResult {
     Confirmed(ExternalId),
+    MergeConfirmed(ExternalId),
     Rejected {
         code: DeliveryCode,
         rate: RateObservation,
@@ -422,7 +423,7 @@ pub const fn decide_delivery(
     result: &DeliveryResult,
 ) -> DeliveryDecision {
     let (code, unresolved) = match result {
-        DeliveryResult::Confirmed(_) => {
+        DeliveryResult::Confirmed(_) | DeliveryResult::MergeConfirmed(_) => {
             return DeliveryDecision {
                 disposition: DeliveryDisposition::Succeeded,
                 code: None,
