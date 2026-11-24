@@ -75,14 +75,16 @@ pub struct PublishedPullRequest {
 /// Trusted publication of an independently validated candidate. A mutation
 /// receipt carries no proof of the branch, pull request or merge state.
 pub trait GitPublicationProvider: Send + Sync {
+    /// Rejection guarantees that no part of the publication was applied.
+    /// A partial or possibly applied mutation has unknown certainty.
     fn publish_ready(
         &self,
         context: TenantContext,
         request: ReadyPublicationRequest,
     ) -> BoxFuture<'_, ProviderResult<EffectReceipt>>;
 
-    /// Looks up an exact effect. `Missing` must mean definitive absence;
-    /// partial or stale observations cannot authorize publishing again.
+    /// Looks up an exact effect. A missing result cannot rule out a pending
+    /// request that commits later.
     fn observe_publication<'a>(
         &'a self,
         context: TenantContext,
@@ -122,8 +124,10 @@ pub struct MergePullRequestRequest {
     pub repository: Resource,
     pub number: NonZeroU64,
     pub expected_head: CommitId,
+    pub expected_target: RefName,
     pub method: linex_domain::MergeMethod,
     pub effect_id: ProviderEffectId,
+    pub fence: i64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -131,10 +135,22 @@ pub struct ObservedMerge {
     pub repository: Resource,
     pub number: NonZeroU64,
     pub head: CommitId,
+    pub target: RefName,
     pub receipt: EffectReceipt,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MergeEffectObservation {
+    Applied(ObservedMerge),
+    /// Independently confirmed non-application of the exact effect, with all
+    /// earlier send fences permanently excluded from applying it later.
+    Unapplied(MergePullRequestRequest),
+    Unknown,
+}
+
 pub trait GitMergeProvider: GitReviewProvider {
+    /// Applies only to the requested PR, head and target. A provider that can
+    /// prove non-application must reject any send fence it has excluded.
     fn merge_pull_request(
         &self,
         context: TenantContext,
@@ -144,10 +160,8 @@ pub trait GitMergeProvider: GitReviewProvider {
     fn observe_merge<'a>(
         &'a self,
         context: TenantContext,
-        repository: &'a Resource,
-        number: NonZeroU64,
-        effect: ProviderEffectId,
-    ) -> BoxFuture<'a, ProviderResult<ObservedMerge>>;
+        request: &'a MergePullRequestRequest,
+    ) -> BoxFuture<'a, ProviderResult<MergeEffectObservation>>;
 }
 
 pub trait GitProvider: Send + Sync {

@@ -496,6 +496,7 @@ pub enum MergeRequirements {
 
 #[derive(Clone)]
 pub struct MergeObservation {
+    pub target: crate::ports::providers::RefName,
     pub route: TaskRoute,
     pub revision: Revision,
     pub command_id: DomainEventId,
@@ -505,6 +506,8 @@ pub struct MergeObservation {
 
 #[derive(Clone)]
 pub struct MergeJobInput {
+    pub target: crate::ports::providers::RefName,
+    pub method: linex_domain::MergeMethod,
     pub route: TaskRoute,
     pub revision: Revision,
     pub command_id: DomainEventId,
@@ -533,6 +536,7 @@ pub fn qualify_merge_check(
         .approval
         .is_some_and(|approval| approval.eligible_human && approval.head == pull_request.head);
     let requirements = if approved
+        && observed.pull_request.target == job.target
         && observed.pull_request.ready
         && observed.checks_satisfied
         && observed.protections_satisfied
@@ -542,6 +546,7 @@ pub fn qualify_merge_check(
         MergeRequirements::Pending
     };
     Ok(MergeObservation {
+        target: observed.pull_request.target,
         route: job.route,
         revision: job.revision,
         command_id: job.command_id,

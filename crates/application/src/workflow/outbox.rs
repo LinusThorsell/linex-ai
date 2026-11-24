@@ -151,6 +151,38 @@ pub enum DeliveryResult {
     /// Authority or currency prevented even an observation. Preserve evidence
     /// that an earlier attempt may have crossed the provider send boundary.
     Blocked(DeliveryCode),
+    /// Releases a merge lease without consuming a mutation attempt. The current
+    /// send marker is retained while checks or independent reads are pending.
+    MergeWait {
+        code: DeliveryCode,
+        rate: RateObservation,
+    },
+}
+
+impl DeliveryResult {
+    #[must_use]
+    pub fn retry_rate(&self) -> RateObservation {
+        match self {
+            Self::MergeWait {
+                code: DeliveryCode::Released | DeliveryCode::Uncertain,
+                rate,
+            } => {
+                let interval =
+                    u32::try_from(super::reconciliation::RECONCILIATION_INTERVAL_SECONDS)
+                        .unwrap_or(u32::MAX);
+                RateObservation {
+                    retry_after_seconds: Some(
+                        rate.retry_after_seconds.unwrap_or_default().max(interval),
+                    ),
+                    ..rate.clone()
+                }
+            }
+            Self::MergeWait { rate, .. }
+            | Self::Rejected { rate, .. }
+            | Self::Uncertain { rate, .. } => rate.clone(),
+            _ => RateObservation::default(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -433,6 +465,17 @@ pub const fn decide_delivery(
         DeliveryResult::Rejected { code, .. } => (*code, false),
         DeliveryResult::Uncertain { code, .. } => (*code, true),
         DeliveryResult::Blocked(code) => (*code, send_pending),
+        DeliveryResult::MergeWait { code, .. } => {
+            return DeliveryDecision {
+                disposition: if send_pending {
+                    DeliveryDisposition::Uncertain
+                } else {
+                    DeliveryDisposition::Pending
+                },
+                code: Some(*code),
+                send_pending,
+            };
+        }
     };
     let exhausted = retryable(code) && attempts >= MAX_ATTEMPTS;
     let disposition = if retryable(code) && !exhausted {
@@ -619,6 +662,27 @@ mod tests {
             assert_eq!(
                 due.unix_timestamp_micros(),
                 i128::from(expected) * 1_000_000
+            );
+        }
+    }
+
+    #[test]
+    fn merge_wait_preserves_send_certainty_at_the_attempt_limit() {
+        for (send_pending, disposition) in [
+            (false, DeliveryDisposition::Pending),
+            (true, DeliveryDisposition::Uncertain),
+        ] {
+            let result = DeliveryResult::MergeWait {
+                code: DeliveryCode::RateLimited,
+                rate: RateObservation::default(),
+            };
+            assert_eq!(
+                decide_delivery(MAX_ATTEMPTS, send_pending, &result),
+                DeliveryDecision {
+                    disposition,
+                    code: Some(DeliveryCode::RateLimited),
+                    send_pending,
+                }
             );
         }
     }

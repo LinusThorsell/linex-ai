@@ -616,6 +616,11 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
     ),
     (
         "project_settings_revisions",
+        "project_settings_revisions_merge_task_read",
+        "b6095b5a7ee332717c78bba12a87e4a2749c072dc7b515b566bf2422f8aac3fd60aa4c5fb17daba793d5b46aa49b0c58",
+    ),
+    (
+        "project_settings_revisions",
         "project_settings_revisions_plane_work_read",
         "aabedd83a1301d0d71ce5334b8d0727078f9aaf9ad5d807eb4d1300840f6566fd3f4efabf89ca0968b94527b448c1dec",
     ),
@@ -1581,7 +1586,7 @@ async fn verify_acl_contract(
              WHERE namespace.nspname = 'linex' \
                  AND class.relkind IN ('r', 'v', 'm', 'p', 'f') \
                  AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) = 147 AND bool_and( \
+         AND (SELECT count(*) = 148 AND bool_and( \
                  ((class.relname = 'users' \
                        AND attribute.attname IN (\
                            'lifecycle_state', 'revision', 'updated_at', 'suspended_at')) \
@@ -1596,7 +1601,7 @@ async fn verify_acl_contract(
                   OR (class.relname='project_setup_label_coordination' AND attribute.attname IN ('effect_id','disposition','observed_id','observed_at')) \
                   OR (class.relname='plane_ingested_deliveries' AND attribute.attname IN ('accepted_at','processing_status')) \
                   OR (class.relname='plane_ingestion_queue' AND attribute.attname IN ('available_at','fence','finished_at','lease_until')) \
-                  OR (class.relname='task_jobs' AND attribute.attname IN ('available_at','attempts','fence','lease_owner','lease_started_at','lease_until','last_error','disposition','finished_at','result_revision')) \
+                  OR (class.relname='task_jobs' AND attribute.attname IN ('available_at','attempts','fence','lease_owner','lease_started_at','lease_until','last_error','disposition','finished_at','result_revision','publication_send_fence')) \
                   OR (class.relname='provider_effects' AND attribute.attname IN ('available_at','disposition','fence','attempts','lease_owner','lease_until','send_pending','reconciled','last_code','comment_id','action_id')) \
                   OR (class.relname='task_sync_health' AND attribute.attname IN ('disposition','last_code')) \
                   OR (class.relname='project_task_git_bindings' AND attribute.attname='invalidated') \
@@ -1715,7 +1720,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 815 AND bool_and(attribute.atthasdef = ((class.relname='provider_effects' AND attribute.attname IN ('fence','attempts','send_pending','reconciled')) OR (class.relname='provider_reconciliation' AND attribute.attname='fence') OR (class.relname='task_jobs' AND attribute.attname IN ('attempts','fence')) OR ((class.relname='plane_ingested_deliveries' AND attribute.attname IN ('provider','processing_status')) OR (class.relname='plane_ingestion_queue' AND attribute.attname='fence')) OR (class.relname='provider_delivery_identities' AND attribute.attname='connection_id') OR (class.relname='task_deliveries' AND attribute.attname IN ('provider_api_identity','source_version_identity')) OR (class.relname='execution_corrections' AND attribute.attname='target_id') OR (class.relname='task_commands' AND attribute.attname='identity_delivery_id') OR (class.relname='tasks' AND attribute.attname='work_item_priority_band') OR (class.relname='projects' AND attribute.attname='ordinary_access') OR (class.relname='projects' AND attribute.attname='enabled_mapping_id') OR (class.relname='project_role_assignments' AND attribute.attname='project_available') OR (class.relname='execution_runtime' AND attribute.attname='terminal_execution_id') OR (class.relname='project_settings_revisions' AND attribute.attname='retention_days') OR (class.relname='task_deliveries' AND attribute.attname='connection_id') OR (class.relname='execution_stage_results' AND attribute.attname='event_kind') OR (class.relname='execution_results' AND attribute.attname='event_kind'))) \
+         AND (SELECT count(*) = 816 AND bool_and(attribute.atthasdef = ((class.relname='provider_effects' AND attribute.attname IN ('fence','attempts','send_pending','reconciled')) OR (class.relname='provider_reconciliation' AND attribute.attname='fence') OR (class.relname='task_jobs' AND attribute.attname IN ('attempts','fence')) OR ((class.relname='plane_ingested_deliveries' AND attribute.attname IN ('provider','processing_status')) OR (class.relname='plane_ingestion_queue' AND attribute.attname='fence')) OR (class.relname='provider_delivery_identities' AND attribute.attname='connection_id') OR (class.relname='task_deliveries' AND attribute.attname IN ('provider_api_identity','source_version_identity')) OR (class.relname='execution_corrections' AND attribute.attname='target_id') OR (class.relname='task_commands' AND attribute.attname='identity_delivery_id') OR (class.relname='tasks' AND attribute.attname='work_item_priority_band') OR (class.relname='projects' AND attribute.attname='ordinary_access') OR (class.relname='projects' AND attribute.attname='enabled_mapping_id') OR (class.relname='project_role_assignments' AND attribute.attname='project_available') OR (class.relname='execution_runtime' AND attribute.attname='terminal_execution_id') OR (class.relname='project_settings_revisions' AND attribute.attname='retention_days') OR (class.relname='task_deliveries' AND attribute.attname='connection_id') OR (class.relname='execution_stage_results' AND attribute.attname='event_kind') OR (class.relname='execution_results' AND attribute.attname='event_kind'))) \
              FROM pg_catalog.pg_attribute attribute \
              JOIN pg_catalog.pg_class class ON class.oid = attribute.attrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -1821,11 +1826,11 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
              WHERE namespace.nspname = 'linex' AND class.relkind = 'r' \
                AND class.relname NOT IN ('_sqlx_migrations', 'credential_key_references') \
                AND (NOT class.relrowsecurity OR NOT class.relforcerowsecurity)) \
-         AND (SELECT count(*) = 211 FROM pg_catalog.pg_policy policy \
+         AND (SELECT count(*) = 212 FROM pg_catalog.pg_policy policy \
              JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 211 AND bool_and( \
+         AND (SELECT count(*) = 212 AND bool_and( \
                  policy.polpermissive = (expected.policy_name NOT IN (\
                      'sessions_expired_delete_policy', \
                      'platform_idempotency_expired_delete_policy', \
@@ -1944,6 +1949,7 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
                  ('plane_credential_versions','plane_credential_versions_browser_refresh','r'::\"char\",true), \
                  ('project_provider_mappings','project_provider_mappings_browser_refresh','r'::\"char\",true), \
                  ('project_settings_revisions','project_settings_revisions_browser_refresh','r'::\"char\",true), \
+                 ('project_settings_revisions','project_settings_revisions_merge_task_read','r'::\"char\",true), \
                  ('project_setup_observations','project_setup_observations_browser_refresh','r'::\"char\",true), \
                  ('project_setup_operations','project_setup_operations_browser_refresh','r'::\"char\",true), \
                  ('project_webhook_receipts','project_webhook_receipts_browser_refresh','r'::\"char\",true), \

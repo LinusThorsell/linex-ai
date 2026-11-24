@@ -4,10 +4,7 @@ use linex_application::{
     AuthenticatedUserContext, OrganizationMemberContext, PlatformAdminContext, PlatformScope,
     TenantContext,
 };
-#[cfg(test)]
-use linex_domain::OrganizationId;
-use linex_domain::{Actor, SystemActor, UserState};
-use linex_domain::{CorrelationId, UserId};
+use linex_domain::{Actor, CorrelationId, OrganizationId, SystemActor, UserId, UserState};
 use sqlx::{PgPool, Postgres, Transaction};
 
 #[cfg(test)]
@@ -35,6 +32,7 @@ const INSTALL_CONTEXT: &str = "SELECT \
     pg_catalog.set_config('linex.plane_callback_project', '', true), \
     pg_catalog.set_config('linex.plane_callback_secret', '', true), \
     pg_catalog.set_config('linex.workflow_project', '', true), \
+    pg_catalog.set_config('linex.merge_settings_task', '', true), \
     pg_catalog.set_config('linex.task_job_id', '', true), \
     pg_catalog.set_config('linex.task_job_enqueue', '', true), \
     pg_catalog.set_config('linex.provider_effect_enqueue', '', true), \
@@ -192,6 +190,29 @@ pub(crate) async fn restore_project_context<C: linex_application::Capability>(
         None => ContextValues::tenant(grant.tenant_context()),
     };
     install_context(transaction, context).await
+}
+
+/// Reads the pinned settings after the workflow has locked and authorized the
+/// tenant and project. The caller restores its authority before any writes.
+pub(crate) async fn enter_merge_settings_read(
+    transaction: &mut Transaction<'_, Postgres>,
+    organization: OrganizationId,
+    correlation: CorrelationId,
+) -> Result<(), PersistenceError> {
+    install_context(
+        transaction,
+        ContextValues {
+            mode: "tenant",
+            organization_id: organization.to_string(),
+            user_id: String::new(),
+            system_actor: "manager",
+            platform_admin_id: String::new(),
+            correlation_id: correlation.to_string(),
+            bootstrap_operation: "",
+            eligible_email: "",
+        },
+    )
+    .await
 }
 
 pub(crate) async fn begin_plane_setup_route<'a>(

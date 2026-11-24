@@ -14,14 +14,15 @@ use linex_application::{
 
 use super::{
     AdmissionMode, AttemptFact, DeliveryCode, DeliveryResult, DomainEventId, EFFECT_VERSION,
-    EffectKind, EffectLease, EffectRoute, PostgresPersistence, ProjectId, Revision, TaskId,
-    TaskRoute, WorkflowFailure, append_fact, begin_observation, begin_provider_effect, claim,
-    context_error, db, due_in_lane, enter_provider_effect_work, finish, internal, lock_effect,
+    EffectKind, EffectLease, EffectRoute, MAX_ATTEMPTS, PostgresPersistence, ProjectId, Revision,
+    TaskId, TaskRoute, WorkflowFailure, append_fact, begin_observation, begin_provider_effect,
+    claim, context_error, db, due_in_lane, enter_provider_effect_work, finish, internal,
+    lock_effect,
 };
 use crate::workflow::{
     begin,
     transitions::{
-        git::{authorize_effect_send, deny_effect_send, merge_effect_state},
+        git::{authorize_effect_send, deny_effect_send, invalidate_merge_head, merge_effect_state},
         observations::apply_observation_in_transaction,
     },
 };
@@ -115,6 +116,9 @@ impl MergeDeliveryRepository for PostgresPersistence {
                 return Ok(false);
             };
             let (mut tx, scope) = begin(self, grant, true).await?;
+            crate::context::enter_merge_settings_read(&mut tx, scope.org, scope.correlation)
+                .await
+                .map_err(context_error)?;
             let Some(input) = merge_effect_state(
                 &mut tx,
                 scope,
@@ -126,6 +130,9 @@ impl MergeDeliveryRepository for PostgresPersistence {
             else {
                 return Ok(false);
             };
+            crate::context::restore_project_context(&mut tx, grant)
+                .await
+                .map_err(context_error)?;
             if !authorize_effect_send(&mut tx, scope, input, &observation).await? {
                 return Ok(false);
             }
@@ -133,12 +140,13 @@ impl MergeDeliveryRepository for PostgresPersistence {
                 .await
                 .map_err(context_error)?;
             let marked = sqlx::query_scalar::<_, bool>(
-                "UPDATE linex.provider_effects SET send_pending=true
+                "UPDATE linex.provider_effects SET send_pending=true,attempts=attempts+1
                  WHERE organization_id=$1 AND id=$2 AND lease_owner=$3 AND fence=$4
                    AND kind='merge_pull_request' AND NOT send_pending AND lease_until>clock_timestamp()
+                   AND attempts<$5
                  RETURNING true",
             ).bind(lease.route.organization.as_uuid()).bind(lease.route.id.as_uuid())
-            .bind(lease.owner.as_uuid()).bind(lease.fence).fetch_optional(&mut *tx).await.map_err(db)?;
+            .bind(lease.owner.as_uuid()).bind(lease.fence).bind(MAX_ATTEMPTS).fetch_optional(&mut *tx).await.map_err(db)?;
             if marked != Some(true) {
                 return Ok(false);
             }
@@ -189,6 +197,53 @@ impl MergeDeliveryRepository for PostgresPersistence {
         })
     }
 
+    fn invalidate_merge_effect_head(
+        &self,
+        lease: EffectLease,
+        observation: MergeObservation,
+    ) -> BoxFuture<'_, Result<bool, WorkflowFailure>> {
+        Box::pin(async move {
+            let Some(issued) = issuer(self, lease).await? else {
+                return Ok(false);
+            };
+            let (mut tx, scope) =
+                begin_observation(self, lease.route.manager_context(), issued.task).await?;
+            let Some(input) = merge_effect_state(
+                &mut tx,
+                scope,
+                issued.task,
+                issued.revision,
+                issued.observation_revision,
+            )
+            .await?
+            else {
+                return Ok(false);
+            };
+            let outcome = invalidate_merge_head(&mut tx, scope, input, observation).await?;
+            if !matches!(outcome, ObservationOutcome::Applied(_)) {
+                return Ok(false);
+            }
+            enter_provider_effect_work(&mut tx, lease.route)
+                .await
+                .map_err(context_error)?;
+            let Some(effect) = lock_effect(&mut tx, lease).await? else {
+                return Ok(false);
+            };
+            if sqlx::Row::get::<bool, _>(&effect, "send_pending")
+                || !finish(
+                    &mut tx,
+                    lease,
+                    DeliveryResult::Blocked(DeliveryCode::Obsolete),
+                )
+                .await?
+            {
+                return Ok(false);
+            }
+            tx.commit().await.map_err(db)?;
+            Ok(true)
+        })
+    }
+
     fn confirm_merge_effect(
         &self,
         lease: EffectLease,
@@ -213,6 +268,7 @@ impl MergeDeliveryRepository for PostgresPersistence {
             };
             let pr = input.pull_request;
             if result.receipt.effect_id != lease.route.id
+                || result.target != input.target
                 || result.number != pr.number
                 || result.head != pr.head
                 || (

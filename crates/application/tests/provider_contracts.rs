@@ -2,6 +2,14 @@
 mod contracts;
 
 use contracts::{fake::FakeFactory, suites};
+use linex_application::{
+    BoxFuture,
+    workflow::{
+        WorkflowFailure, jobs::JobLease, outbox::AdmissionMode, publication::PublicationRepository,
+    },
+};
+use linex_domain::DomainEventId;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[test]
 fn all_five_ports_preserve_controlled_reset_time() {
@@ -129,41 +137,88 @@ impl contracts::FixtureFactory for NonIdempotentFactory {
     }
 }
 
+#[derive(Default)]
+struct PublicationGate(AtomicBool);
+impl PublicationRepository for PublicationGate {
+    fn admit_publication(
+        &self,
+        _: JobLease,
+        _: DomainEventId,
+    ) -> BoxFuture<'_, Result<Option<AdmissionMode>, WorkflowFailure>> {
+        Box::pin(async {
+            Ok(Some(if self.0.swap(true, Ordering::Relaxed) {
+                AdmissionMode::Observe
+            } else {
+                AdmissionMode::Send
+            }))
+        })
+    }
+    fn reject_publication(&self, _: JobLease) -> BoxFuture<'_, Result<(), WorkflowFailure>> {
+        Box::pin(async {
+            self.0.store(false, Ordering::Relaxed);
+            Ok(())
+        })
+    }
+}
+
 #[test]
 fn ready_publication_uses_independent_reads_and_recovers_the_same_effect() {
     use contracts::{Fault, FixtureControl, FixtureFactory};
     use linex_application::{
         ports::providers::{CommitId, FailureKind, Operation, ReadyPublicationRequest, RefName},
         workflow::{
+            jobs::JobRoute,
             publication::{PublicationError, publish_verified},
             transitions::{PublicationChecks, VerifiedExecutionFact},
         },
     };
-    use linex_domain::{DomainEventId, ProviderEffectId};
+    use linex_domain::ProviderEffectId;
 
     suites::block_on(async {
         let fixture = NonIdempotentFactory.fresh();
+        let job_id = DomainEventId::generate();
         let request = ReadyPublicationRequest {
             repository: fixture.data.resource(0, "a"),
             branch: RefName::new("linex/independent-observation").unwrap(),
             target: fixture.data.git_default_ref.clone(),
             head: CommitId::new("a".repeat(40)).unwrap(),
-            effect_id: ProviderEffectId::generate(),
+            effect_id: ProviderEffectId::from_uuid(job_id.as_uuid()).unwrap(),
         };
         let lineage = DomainEventId::generate();
-        let verify = |context, checks| {
-            publish_verified(&fixture.port, context, request.clone(), lineage, checks)
+        let gate = PublicationGate::default();
+        let verify = |scope, checks| {
+            let lease = JobLease {
+                route: JobRoute {
+                    organization: fixture.data.context(scope).organization_id(),
+                    id: job_id,
+                },
+                owner: DomainEventId::generate(),
+                fence: 1,
+            };
+            publish_verified(
+                &gate,
+                &fixture.port,
+                lease,
+                request.clone(),
+                lineage,
+                checks,
+            )
         };
-        let context = fixture.data.context(0);
         assert!(matches!(
-            verify(context, PublicationChecks::ValidationFailed).await,
+            verify(0, PublicationChecks::ValidationFailed).await,
             Err(PublicationError::Validation)
         ));
-        assert!(
-            matches!(verify(fixture.data.context(2), PublicationChecks::Passed).await,
-            Err(PublicationError::Provider(error)) if error.kind == FailureKind::Denied)
-        );
+        assert!(matches!(verify(2, PublicationChecks::Passed).await,
+            Err(PublicationError::Provider(error)) if error.kind == FailureKind::Denied));
         assert_eq!(fixture.control.calls(Operation::GitPublish), 0);
+
+        fixture
+            .control
+            .fail_next(Operation::GitPublish, Fault::Reject(FailureKind::Transient));
+        assert!(matches!(
+            verify(0, PublicationChecks::Passed).await,
+            Err(PublicationError::Provider(error)) if error.kind == FailureKind::Transient
+        ));
 
         fixture
             .control
@@ -172,18 +227,18 @@ fn ready_publication_uses_independent_reads_and_recovers_the_same_effect() {
             .control
             .substitute_next_git_head(fixture.data.expected_head.clone());
         assert!(matches!(
-            verify(context, PublicationChecks::Passed).await,
+            verify(0, PublicationChecks::Passed).await,
             Err(PublicationError::Mismatch)
         ));
         let Ok(VerifiedExecutionFact::ReadyPublication { verified, .. }) =
-            verify(context, PublicationChecks::Passed).await
+            verify(0, PublicationChecks::Passed).await
         else {
             panic!("separate exact observations must recover the ready publication");
         };
         assert_eq!(verified.head, request.head);
         assert_eq!(verified.lineage, lineage);
         assert_eq!(verified.number.get(), 1);
-        assert_eq!(fixture.control.calls(Operation::GitPublish), 1);
+        assert_eq!(fixture.control.calls(Operation::GitPublish), 2);
         assert_eq!(fixture.control.calls(Operation::GitHead), 2);
     });
 }

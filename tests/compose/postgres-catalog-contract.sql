@@ -36,9 +36,9 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE NOT success)
   INTO migration_count, dirty_count
   FROM linex._sqlx_migrations;
-  IF migration_count <> 22 OR dirty_count <> 0
-     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 22 THEN
-    RAISE EXCEPTION 'schema history is not clean at exact version 22';
+  IF migration_count <> 23 OR dirty_count <> 0
+     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 23 THEN
+    RAISE EXCEPTION 'schema history is not clean at exact version 23';
   END IF;
 
   IF (SELECT count(*) FROM pg_catalog.pg_attribute attribute

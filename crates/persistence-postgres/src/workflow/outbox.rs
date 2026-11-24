@@ -275,9 +275,11 @@ async fn claim(
     };
     lock_dispatch(tx, route).await?;
     let attempts: i16 = row.try_get("attempts").map_err(internal)?;
+    let send_pending: bool = row.try_get("send_pending").map_err(internal)?;
+    let merge = kind == EffectKind::MergePullRequest;
     let code = if row.try_get::<i32, _>("payload_version").map_err(internal)? != EFFECT_VERSION {
         Some(DeliveryCode::UnsupportedVersion)
-    } else if attempts >= MAX_ATTEMPTS {
+    } else if attempts >= MAX_ATTEMPTS && !(merge && send_pending) {
         Some(DeliveryCode::Exhausted)
     } else {
         None
@@ -296,13 +298,13 @@ async fn claim(
         publish_due(tx, route, None).await?;
         return Ok(None);
     }
-    let mode = if row.try_get::<bool, _>("send_pending").map_err(internal)? {
+    let mode = if send_pending {
         AdmissionMode::Observe
     } else {
         AdmissionMode::Send
     };
     let (fence, until): (i64, OffsetDateTime) = sqlx::query_as(
-        "UPDATE linex.provider_effects SET fence=fence+1,attempts=attempts+1,lease_owner=$3,
+        "UPDATE linex.provider_effects SET fence=fence+1,attempts=attempts+$5,lease_owner=$3,
          lease_until=clock_timestamp()+make_interval(secs=>$4)
          WHERE organization_id=$1 AND id=$2 AND COALESCE(lease_until,available_at)<=clock_timestamp()
          RETURNING fence,lease_until",
@@ -311,6 +313,7 @@ async fn claim(
     .bind(route.id.as_uuid())
     .bind(owner.as_uuid())
     .bind(LEASE_SECONDS)
+    .bind(i16::from(!merge))
     .fetch_one(&mut **tx)
     .await
     .map_err(db)?;
@@ -563,14 +566,18 @@ async fn finish(
     lock_dispatch(tx, lease.route).await?;
     let attempts = row.try_get("attempts").map_err(internal)?;
     let unresolved: bool = row.try_get("send_pending").map_err(internal)?;
-    if !unresolved && !matches!(result, DeliveryResult::Blocked(_)) {
+    let kind: &str = row.try_get("kind").map_err(internal)?;
+    let merge_wait = matches!(result, DeliveryResult::MergeWait { .. });
+    if merge_wait && kind != EffectKind::MergePullRequest.as_str() {
+        return Err(WorkflowFailure::Conflict);
+    }
+    if !unresolved && !merge_wait && !matches!(result, DeliveryResult::Blocked(_)) {
         return Ok(false);
     }
     let (result_id, action, rate, outcome) = match &result {
         DeliveryResult::Confirmed(id) => {
             let known: Option<&str> = row.try_get("comment_id").map_err(internal)?;
-            if row.try_get::<&str, _>("kind").map_err(internal)?
-                != EffectKind::PlaneCompleted.as_str()
+            if kind != EffectKind::PlaneCompleted.as_str()
                 || known.is_some_and(|known| known != id.as_str())
             {
                 return Err(WorkflowFailure::Conflict);
@@ -579,15 +586,16 @@ async fn finish(
         }
         DeliveryResult::MergeConfirmed(id) => {
             let known: Option<&str> = row.try_get("action_id").map_err(internal)?;
-            if row.try_get::<&str, _>("kind").map_err(internal)?
-                != EffectKind::MergePullRequest.as_str()
+            if kind != EffectKind::MergePullRequest.as_str()
                 || known.is_some_and(|known| known != id.as_str())
             {
                 return Err(WorkflowFailure::Conflict);
             }
             (None, Some(id), None, "confirmed")
         }
-        DeliveryResult::Rejected { code, rate } => (None, None, Some(rate), code.as_str()),
+        DeliveryResult::Rejected { code, rate } | DeliveryResult::MergeWait { code, rate } => {
+            (None, None, Some(rate), code.as_str())
+        }
         DeliveryResult::Uncertain { code, rate, action } => {
             (None, action.as_ref(), Some(rate), code.as_str())
         }
@@ -597,13 +605,12 @@ async fn finish(
     let keep_schedule = delivery.disposition.is_due()
         || rate.is_some_and(|rate| rate.reset_at.is_some() || rate.retry_after_seconds.is_some());
     let next = if keep_schedule {
-        let at = now(tx).await?;
         Some(
             retry_at(
-                at,
+                now(tx).await?,
                 lease.route.id,
                 attempts,
-                rate.unwrap_or(&RateObservation::default()),
+                &result.retry_rate(),
             )
             .ok_or_else(|| internal(()))?
             .as_offset_datetime(),

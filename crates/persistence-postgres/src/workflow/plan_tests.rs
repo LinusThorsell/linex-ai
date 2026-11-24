@@ -105,6 +105,7 @@ pub(super) async fn run(f: &Fixture) {
         );
     }
     tx.commit().await.unwrap();
+    verify_pinned_merge_settings_plan(f, project, task).await;
     verify_api_keyset(f, project).await;
     assert_eq!(
         WorkflowRepository::reconstruct_execution(f.second.as_ref(), f.source, task, execution)
@@ -113,6 +114,44 @@ pub(super) async fn run(f: &Fixture) {
             .phase,
         ExecutionPhase::Succeeded
     );
+}
+
+async fn verify_pinned_merge_settings_plan(f: &Fixture, project: ProjectId, task: TaskId) {
+    const EXPLAIN_MERGE_PIN: &str = concat!("EXPLAIN ", include_str!("transitions/merge_pin.sql"));
+    let org = f.owner.organization_id();
+    let mut tx = crate::context::begin_test_context(
+        &f.first.pool,
+        "tenant",
+        org.to_string(),
+        String::new(),
+        "manager",
+        String::new(),
+        CorrelationId::generate().to_string(),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "SELECT pg_catalog.set_config('linex.workflow_project',$1,true),
+                        pg_catalog.set_config('linex.merge_settings_task',$2,true)",
+    )
+    .bind(project.to_string())
+    .bind(task.to_string())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let plan: Vec<String> = sqlx::query_scalar(EXPLAIN_MERGE_PIN)
+        .bind(org.as_uuid())
+        .bind(project.as_uuid())
+        .bind(task.as_uuid())
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    let plan = plan.join("\n");
+    assert!(
+        plan.contains("Index") && !plan.contains("Seq Scan on tasks"),
+        "{plan}"
+    );
+    tx.commit().await.unwrap();
 }
 
 async fn verify_api_keyset(f: &Fixture, project: ProjectId) {

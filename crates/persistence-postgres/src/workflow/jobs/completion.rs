@@ -5,6 +5,7 @@ use linex_application::{
     TenancyFailure,
     workflow::{
         jobs::{JobCompletion, JobFailure, JobLease, TaskJobKind},
+        outbox::AdmissionMode,
         transitions::{ObservationOutcome, TaskObservation, VerifiedTaskSignal},
     },
 };
@@ -12,6 +13,7 @@ use linex_domain::{
     DomainEventId,
     workflow::{HistoryError, TaskLifecycle},
 };
+use sqlx::Row;
 
 use super::{
     BoundExecution, ClaimedTaskJob, CurrentTaskTicket, ExecutionJobInput, ExecutionSeed,
@@ -145,6 +147,58 @@ pub(super) async fn execution_input(
     };
     let input = read_execution_input(&mut tx, scope, job).await?;
     finish_scoped_read(tx, context, lease, input).await
+}
+
+pub(super) async fn admit_publication(
+    p: &PostgresPersistence,
+    lease: JobLease,
+    lineage: DomainEventId,
+) -> Result<Option<AdmissionMode>, WorkflowFailure> {
+    let context = lease.route.manager_context();
+    let Some(job) = read_current(p, context, lease, Some(TaskJobKind::VerifyAndPublish)).await?
+    else {
+        return Ok(None);
+    };
+    let (mut tx, scope) = begin_observation(p, context, job.task).await?;
+    let Some(input) = read_execution_input(&mut tx, scope, job).await? else {
+        return Ok(None);
+    };
+    if input.lineage != lineage || input.phase != linex_domain::workflow::ExecutionPhase::Validating
+    {
+        return Err(WorkflowFailure::Conflict);
+    }
+    crate::context::enter_task_job_completion(&mut tx, context, lease.route)
+        .await
+        .map_err(crate::connections::context_error)?;
+    scope_job(&mut tx, lease.route).await?;
+    let Some(row) = lock_lease(&mut tx, lease).await? else {
+        return Ok(None);
+    };
+    let marked = row
+        .try_get::<Option<i64>, _>("publication_send_fence")
+        .map_err(internal)?;
+    let live = sqlx::query_scalar::<_, bool>(
+        "UPDATE linex.task_jobs SET publication_send_fence=COALESCE(publication_send_fence,fence)
+         WHERE organization_id=$1 AND id=$2 AND lease_owner=$3 AND fence=$4
+           AND kind='verify_and_publish' AND disposition IS NULL AND lease_until>clock_timestamp()
+         RETURNING true",
+    )
+    .bind(lease.route.organization.as_uuid())
+    .bind(lease.route.id.as_uuid())
+    .bind(lease.owner.as_uuid())
+    .bind(lease.fence)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?;
+    if live != Some(true) {
+        return Ok(None);
+    }
+    tx.commit().await.map_err(db)?;
+    Ok(Some(if marked.is_some() {
+        AdmissionMode::Observe
+    } else {
+        AdmissionMode::Send
+    }))
 }
 
 pub(super) async fn cleanup_reservation(

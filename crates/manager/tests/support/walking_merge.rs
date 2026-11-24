@@ -1,8 +1,10 @@
 //! Browser admission and leased reauthorization for an independently observed PR.
 
 use linex_application::{
+    AuthenticatedUserContext, RequestMerge, authorize_project,
     ports::providers::{
-        CommitId, FailureKind, GitReviewProvider, Operation, PullRequestApproval, TicketProvider,
+        CommitId, FailureKind, GitMergeProvider, GitReviewProvider, MergePullRequestRequest,
+        Operation, PullRequestApproval, RefName, TicketProvider,
     },
     workflow::{
         jobs::{ClaimedTaskJob, TaskJobKind, TaskJobRepository},
@@ -18,7 +20,7 @@ use linex_application::{
     },
 };
 use linex_domain::{
-    AdministrativeReason, CorrelationId, DomainEventId, MergeMethod, TaskId,
+    AdministrativeReason, CorrelationId, DomainEventId, MergeMethod, ProjectId, Revision, TaskId,
     workflow::TaskLifecycle,
 };
 use linex_persistence_postgres::PostgresPersistence;
@@ -27,7 +29,8 @@ use sqlx::Connection as _;
 use super::{
     Fixture, MappedProject, ProviderFixture, StatusCode, ViewerRole, claim_job,
     contracts::{Fault, FixtureControl, external},
-    json, migration_connection, restart_before_job, runtime_replica, send,
+    enable_fixture_project, json, migration_connection, qualify_setup_revision, restart_before_job,
+    runtime_replica, send,
 };
 
 pub(super) async fn qualify(
@@ -83,6 +86,24 @@ pub(super) async fn qualify(
             .is_empty()
     );
     assert_merge_effects(task, &["pending"]).await;
+    change_project_method(
+        fixture,
+        provider,
+        mapped,
+        &review.body["settings_revision_id"],
+    )
+    .await;
+    invalidate_changed_head(&browser, provider, task).await;
+    deliver_and_confirm(&browser, provider, task).await;
+    sync_completion(&browser, provider).await;
+}
+
+async fn change_project_method(
+    fixture: &Fixture,
+    provider: &ProviderFixture,
+    mapped: &MappedProject,
+    pinned_settings: &serde_json::Value,
+) {
     let settings = send(
         &fixture.app,
         "GET",
@@ -93,15 +114,134 @@ pub(super) async fn qualify(
     )
     .await;
     assert_eq!(settings.status, StatusCode::OK);
-    assert_eq!(
-        settings.body["head"]["id"],
-        review.body["settings_revision_id"]
+    assert_eq!(settings.body["head"]["id"], *pinned_settings);
+    let mut requested = settings.body["head"]["requested"].clone();
+    requested["merge_method"] = json!({"mode":"override","value":"rebase"});
+    let disabled = send(
+        &fixture.app,
+        "POST",
+        &format!("{}/state", mapped.path),
+        &fixture.owner,
+        Some(json!({"action":"disable"})),
+        &[("If-Match", settings.headers["etag"].to_str().unwrap())],
+    )
+    .await;
+    assert_eq!(disabled.status, StatusCode::OK, "{:?}", disabled.body);
+    let changed = send(
+        &fixture.app,
+        "PATCH",
+        &format!("{}/settings", mapped.path),
+        &fixture.owner,
+        Some(json!({"expected_settings_number": settings.body["head"]["number"], "requested": requested})),
+        &[("If-Match", disabled.headers["etag"].to_str().unwrap())],
+    ).await;
+    assert_eq!(changed.status, StatusCode::OK, "{:?}", changed.body);
+    assert_eq!(changed.body["effective"]["merge_method"], "rebase");
+    assert_ne!(&changed.body["id"], pinned_settings);
+    let project = mapped.path.rsplit('/').next().unwrap().parse().unwrap();
+    let revision = Revision::new(changed.body["revision"].as_i64().unwrap()).unwrap();
+    qualify_setup_revision(fixture, project, &provider.data, revision, 0x35).await;
+    enable_fixture_project(project, "disabled").await;
+}
+
+async fn invalidate_changed_head(browser: &Browser<'_>, provider: &ProviderFixture, task: TaskId) {
+    let manager = runtime_replica();
+    let [route] = manager
+        .due_merge_effects()
+        .await
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let (old, mode) = take_merge(&manager, route).await;
+    let input = manager.merge_effect_input(old).await.unwrap().unwrap();
+    assert_merge_settings_scope(browser, input.route.project, task).await;
+    let repo = provider.data.resource(2, "c");
+    let new_head = CommitId::new("e".repeat(40)).unwrap();
+    provider.control.set_pull_request_refs(
+        &repo,
+        input.pull_request.number,
+        new_head.clone(),
+        input.target,
     );
-    let method: MergeMethod =
-        serde_json::from_value(settings.body["head"]["effective"]["merge_method"].clone()).unwrap();
-    assert_eq!(method, MergeMethod::Squash);
-    deliver_and_confirm(&browser, provider, task, method).await;
-    sync_completion(&browser, provider).await;
+    effect_due_now(route).await;
+    let (lease, _) = take_merge(&manager, route).await;
+    assert!(
+        !deliver_merge(&*manager, &provider.port, old, mode, &repo)
+            .await
+            .unwrap()
+    );
+    assert_merge_effects(task, &["pending"]).await;
+    assert!(
+        deliver_merge(&*manager, &provider.port, lease, mode, &repo)
+            .await
+            .unwrap()
+    );
+    let review = browser.detail().await;
+    assert_eq!(review.body["task"]["lifecycle_state"], "awaiting_review");
+    assert_eq!(review.body["merge_head"], new_head.as_str());
+    assert_merge_effects(task, &["obsolete"]).await;
+    assert!(manager.due_merge_effects().await.unwrap().is_empty());
+    assert_eq!(provider.control.calls(Operation::GitMerge), 0);
+    browser.accept(&browser.fixture.owner).await;
+    let job = claim_job(&manager, TaskJobKind::VerifyMerge, task).await;
+    let outcome = check(&manager, provider, job, Some(new_head)).await;
+    assert!(
+        matches!(outcome, ObservationOutcome::Applied(state) if state.lifecycle == TaskLifecycle::Merging)
+    );
+}
+
+async fn assert_merge_settings_scope(browser: &Browser<'_>, project: ProjectId, task: TaskId) {
+    let fixture = browser.fixture;
+    let url = std::env::var("LINEX_TEST_DATABASE_RUNTIME_URL").unwrap();
+    let mut connection = sqlx::PgConnection::connect(&url).await.unwrap();
+    let mut tx = connection.begin().await.unwrap();
+    let pinned = browser.detail().await.body["settings_revision_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for (actor, user, task_id, expected) in [
+        ("manager", String::new(), task.to_string(), vec![pinned]),
+        (
+            "manager",
+            String::new(),
+            TaskId::generate().to_string(),
+            vec![],
+        ),
+        ("", fixture.other_user.to_string(), task.to_string(), vec![]),
+    ] {
+        sqlx::query(
+            "SELECT pg_catalog.set_config('linex.context_mode','tenant',true),
+                    pg_catalog.set_config('linex.organization_id',$1,true),
+                    pg_catalog.set_config('linex.workflow_project',$2,true),
+                    pg_catalog.set_config('linex.correlation_id',$3,true),
+                    pg_catalog.set_config('linex.system_actor',$4,true),
+                    pg_catalog.set_config('linex.user_id',$5,true),
+                    pg_catalog.set_config('linex.merge_settings_task',$6,true),
+                    pg_catalog.set_config('linex.platform_admin_id','',true),
+                    pg_catalog.set_config('linex.bootstrap_operation','',true),
+                    pg_catalog.set_config('linex.eligible_email','',true)",
+        )
+        .bind(fixture.org.to_string())
+        .bind(project.to_string())
+        .bind(CorrelationId::generate().to_string())
+        .bind(actor)
+        .bind(user)
+        .bind(task_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        let visible: Vec<String> = sqlx::query_scalar(
+            "SELECT id::text FROM linex.project_settings_revisions
+             WHERE organization_id=$1 AND project_id=$2",
+        )
+        .bind(fixture.org.as_uuid())
+        .bind(project.as_uuid())
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(visible, expected);
+    }
+    tx.rollback().await.unwrap();
 }
 
 async fn revoke_after_acceptance(
@@ -129,12 +269,7 @@ async fn revoke_after_acceptance(
     assert_merge_effects(task, &[]).await;
 }
 
-async fn deliver_and_confirm(
-    browser: &Browser<'_>,
-    provider: &ProviderFixture,
-    task: TaskId,
-    method: MergeMethod,
-) {
+async fn deliver_and_confirm(browser: &Browser<'_>, provider: &ProviderFixture, task: TaskId) {
     let original = runtime_replica();
     let effects = original.due_merge_effects().await.unwrap();
     let [route] = effects.as_slice() else {
@@ -160,7 +295,8 @@ async fn deliver_and_confirm(
     assert_eq!(lease.fence, stopped.fence + 1);
     assert_eq!(mode, AdmissionMode::Send);
     assert!(sender.merge_effect_input(stopped).await.unwrap().is_none());
-    check_requirements_again_before_send(browser, provider, &sender, lease, method).await;
+    wait_for_merge_requirements(browser, provider, &sender, lease).await;
+    recover_unsent_marker(browser, provider, &sender, route, task).await;
     drop(sender);
     effect_due_now(route).await;
 
@@ -171,20 +307,19 @@ async fn deliver_and_confirm(
     provider
         .control
         .fail_next(Operation::GitMerge, Fault::LoseResponse);
-    provider
-        .control
-        .fail_next(Operation::GitMergeRead, Fault::Reject(FailureKind::Missing));
+    throttle_next_read(provider, Operation::GitMergeRead).await;
     assert!(
-        deliver_merge(&*sender, &provider.port, lease, mode, &resource, method)
+        deliver_merge(&*sender, &provider.port, lease, mode, &resource)
             .await
             .unwrap()
     );
-    assert_eq!(provider.control.calls(Operation::GitMerge), 1);
+    assert_eq!(provider.control.calls(Operation::GitMerge), 2);
     assert_eq!(
         browser.detail().await.body["task"]["lifecycle_state"],
         "merging"
     );
-    assert_merge_effects(task, &["uncertain"]).await;
+    assert_merge_effects(task, &["obsolete", "uncertain"]).await;
+    assert_rate_schedule(lease, true).await;
     assert!(sender.due_effects().await.unwrap().is_empty());
     drop(sender);
     effect_due_now(route).await;
@@ -200,7 +335,7 @@ async fn deliver_and_confirm(
     .execute(&mut inject)
     .await
     .unwrap();
-    let blocked = deliver_merge(&*observer, &provider.port, lease, mode, &resource, method).await;
+    let blocked = deliver_merge(&*observer, &provider.port, lease, mode, &resource).await;
     sqlx::raw_sql("ALTER TABLE linex.provider_effects DROP CONSTRAINT fixture_reject_completion")
         .execute(&mut inject)
         .await
@@ -210,49 +345,74 @@ async fn deliver_and_confirm(
         browser.detail().await.body["task"]["lifecycle_state"],
         "merging"
     );
-    assert_merge_effects(task, &["uncertain"]).await;
+    assert_merge_effects(task, &["obsolete", "uncertain"]).await;
     assert!(observer.due_effects().await.unwrap().is_empty());
     assert!(
-        deliver_merge(&*observer, &provider.port, lease, mode, &resource, method)
+        deliver_merge(&*observer, &provider.port, lease, mode, &resource)
             .await
             .unwrap()
     );
     assert_committed_completion(task, route).await;
-    assert_eq!(provider.control.calls(Operation::GitMerge), 1);
-    assert_eq!(provider.control.calls(Operation::GitMergeRead), 3);
+    assert_eq!(provider.control.calls(Operation::GitMerge), 2);
+    assert_eq!(provider.control.calls(Operation::GitMergeRead), 5);
+    let sent = provider.control.merge_request(&resource, route.id).unwrap();
+    assert_eq!(sent.method, MergeMethod::Squash);
+    assert_eq!(sent.expected_target, provider.data.git_default_ref);
     browser.assert_viewer_sync("sync_pending", "pending").await;
 }
 
-async fn check_requirements_again_before_send(
+async fn wait_for_merge_requirements(
     browser: &Browser<'_>,
     provider: &ProviderFixture,
     manager: &PostgresPersistence,
-    lease: EffectLease,
-    method: MergeMethod,
+    mut lease: EffectLease,
 ) {
     let input = manager.merge_effect_input(lease).await.unwrap().unwrap();
     let repo = provider.data.resource(2, "c");
     let approval = PullRequestApproval {
         reviewer: external("synthetic-repository-reviewer"),
-        head: input.pull_request.head,
+        head: input.pull_request.head.clone(),
         eligible_human: true,
     };
     let number = input.pull_request.number;
+    throttle_next_read(provider, Operation::GitMergeRequirements).await;
+    assert!(
+        deliver_merge(manager, &provider.port, lease, AdmissionMode::Send, &repo)
+            .await
+            .unwrap()
+    );
+    assert_rate_schedule(lease, false).await;
     provider
         .control
-        .set_merge_requirements(&repo, number, Some(approval.clone()), true, false);
-    assert!(
-        deliver_merge(
-            manager,
-            &provider.port,
-            lease,
-            AdmissionMode::Send,
-            &repo,
-            method
-        )
-        .await
-        .unwrap()
+        .set_merge_requirements(&repo, number, Some(approval.clone()), false, true);
+    for _ in 0..6 {
+        effect_due_now(lease.route).await;
+        (lease, _) = take_merge(manager, lease.route).await;
+        assert!(
+            deliver_merge(manager, &provider.port, lease, AdmissionMode::Send, &repo)
+                .await
+                .unwrap()
+        );
+        assert_eq!(effect_attempts(lease.route).await, 0);
+        assert!(manager.due_merge_effects().await.unwrap().is_empty());
+    }
+    provider
+        .control
+        .set_merge_requirements(&repo, number, Some(approval), true, true);
+    provider.control.set_pull_request_refs(
+        &repo,
+        number,
+        input.pull_request.head.clone(),
+        RefName::new("release").unwrap(),
     );
+    effect_due_now(lease.route).await;
+    (lease, _) = take_merge(manager, lease.route).await;
+    assert!(
+        deliver_merge(manager, &provider.port, lease, AdmissionMode::Send, &repo)
+            .await
+            .unwrap()
+    );
+    assert_eq!(effect_attempts(lease.route).await, 0);
     assert_eq!(provider.control.calls(Operation::GitMerge), 0);
     assert_eq!(
         browser.detail().await.body["task"]["lifecycle_state"],
@@ -260,7 +420,151 @@ async fn check_requirements_again_before_send(
     );
     provider
         .control
-        .set_merge_requirements(&repo, number, Some(approval), true, true);
+        .set_pull_request_refs(&repo, number, input.pull_request.head, input.target);
+}
+
+async fn recover_unsent_marker(
+    browser: &Browser<'_>,
+    provider: &ProviderFixture,
+    manager: &PostgresPersistence,
+    route: EffectRoute,
+    task: TaskId,
+) {
+    effect_due_now(route).await;
+    let (crashed, mode) = take_merge(manager, route).await;
+    assert_eq!(mode, AdmissionMode::Send);
+    let input = manager.merge_effect_input(crashed).await.unwrap().unwrap();
+    let repo = provider.data.resource(2, "c");
+    let context = route.manager_context();
+    let observed = provider
+        .port
+        .observe_merge_requirements(context, &repo, input.pull_request.number)
+        .await
+        .unwrap()
+        .value;
+    let actor = AuthenticatedUserContext::from_authenticated_session(
+        browser.fixture.owner_user,
+        CorrelationId::generate(),
+    );
+    let grant = authorize_project::<RequestMerge>(manager, actor, input.route.project)
+        .await
+        .unwrap();
+    let request = MergePullRequestRequest {
+        repository: repo.clone(),
+        number: input.pull_request.number,
+        expected_head: input.pull_request.head.clone(),
+        expected_target: input.target.clone(),
+        method: input.method,
+        effect_id: route.id,
+        fence: crashed.fence,
+    };
+    let qualified = qualify_merge_check(input, &repo, observed).unwrap();
+    assert!(
+        manager
+            .admit_merge_send(grant, crashed, qualified)
+            .await
+            .unwrap()
+    );
+    assert_eq!(provider.control.calls(Operation::GitMerge), 0);
+
+    effect_due_now(route).await;
+    let replacement = runtime_replica();
+    let (lease, mode) = take_merge(&replacement, route).await;
+    assert_eq!(mode, AdmissionMode::Observe);
+    provider
+        .control
+        .fail_next(Operation::GitMergeRead, Fault::Reject(FailureKind::Missing));
+    assert!(
+        deliver_merge(&*replacement, &provider.port, lease, mode, &repo)
+            .await
+            .unwrap()
+    );
+    assert_merge_effects(task, &["obsolete", "uncertain"]).await;
+    assert_eq!(provider.control.calls(Operation::GitMerge), 0);
+
+    effect_due_now(route).await;
+    let (lease, mode) = take_merge(&replacement, route).await;
+    assert_eq!(mode, AdmissionMode::Observe);
+    assert!(
+        deliver_merge(&*replacement, &provider.port, lease, mode, &repo)
+            .await
+            .unwrap()
+    );
+    let late = provider
+        .port
+        .merge_pull_request(context, request)
+        .await
+        .unwrap_err();
+    assert_eq!(late.kind, FailureKind::Conflict);
+    assert_eq!(effect_attempts(route).await, 1);
+}
+
+async fn throttle_next_read(provider: &ProviderFixture, operation: Operation) {
+    let mut connection = migration_connection().await;
+    let reset: time::OffsetDateTime =
+        sqlx::query_scalar("SELECT clock_timestamp()+make_interval(secs=>$1)")
+            .bind(if operation == Operation::GitMergeRead {
+                600
+            } else {
+                -60
+            })
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+    provider
+        .control
+        .set_time(linex_domain::UtcTimestamp::from_offset_datetime(reset).unwrap());
+    provider
+        .control
+        .fail_next(operation, Fault::Reject(FailureKind::Throttled));
+}
+
+async fn assert_rate_schedule(lease: EffectLease, reset_is_future: bool) {
+    let mut connection = migration_connection().await;
+    let mut tx = connection.begin().await.unwrap();
+    sqlx::raw_sql(
+        "ALTER TABLE linex.provider_effects DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE linex.provider_effect_attempts DISABLE ROW LEVEL SECURITY",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let respected: bool = sqlx::query_scalar(
+        "SELECT a.outcome='rate_limited' AND a.retry_after=17
+        AND (a.reset_at>clock_timestamp())=$4 AND e.available_at>=a.reset_at
+        AND e.available_at>=a.recorded_at+interval '16 seconds'
+        FROM linex.provider_effects e JOIN linex.provider_effect_attempts a
+          ON (a.organization_id,a.effect_id)=(e.organization_id,e.id)
+        WHERE e.organization_id=$1 AND e.id=$2 AND a.fence=$3 AND a.fact='finish'",
+    )
+    .bind(lease.route.organization.as_uuid())
+    .bind(lease.route.id.as_uuid())
+    .bind(lease.fence)
+    .bind(reset_is_future)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    assert!(respected);
+}
+
+async fn effect_attempts(route: EffectRoute) -> i16 {
+    let mut connection = migration_connection().await;
+    let mut tx = connection.begin().await.unwrap();
+    sqlx::raw_sql("ALTER TABLE linex.provider_effects DISABLE ROW LEVEL SECURITY")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let attempts = sqlx::query_scalar(
+        "SELECT attempts FROM linex.provider_effects WHERE organization_id=$1 AND id=$2",
+    )
+    .bind(route.organization.as_uuid())
+    .bind(route.id.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    attempts
 }
 
 async fn take_merge(
@@ -578,6 +882,8 @@ impl Browser<'_> {
         review: &super::super::Reply,
         head: &str,
     ) -> super::super::Reply {
+        let revision = review.body["task"]["revision"].as_i64().unwrap();
+        let key = format!("walking-skeleton-merge-{revision}");
         send(
             &self.fixture.app,
             "POST",
@@ -586,7 +892,7 @@ impl Browser<'_> {
             Some(json!({"expected_state":"awaiting_review", "expected_head":head})),
             &[
                 ("If-Match", review.headers["etag"].to_str().unwrap()),
-                ("Idempotency-Key", "walking-skeleton-merge"),
+                ("Idempotency-Key", &key),
             ],
         )
         .await
@@ -597,7 +903,7 @@ impl Browser<'_> {
         let accepted = self
             .command(actor, &review, review.body["merge_head"].as_str().unwrap())
             .await;
-        assert_eq!(accepted.status, StatusCode::ACCEPTED);
+        assert_eq!(accepted.status, StatusCode::ACCEPTED, "{:?}", accepted.body);
         assert_eq!(
             accepted.body["accepted_revision"],
             review.body["task"]["revision"].as_i64().unwrap() + 1

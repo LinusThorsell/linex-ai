@@ -72,8 +72,11 @@ struct State {
     repositories: BTreeMap<Resource, Repository>,
     branches: BTreeMap<(Resource, RefName), CommitId>,
     publications: HashMap<(Resource, ProviderEffectId), PublishedPullRequest>,
+    delay_publication: bool,
+    pending_publication: Option<ReadyPublicationRequest>,
     merge_requirements: HashMap<(Resource, NonZeroU64), MergeRequirements>,
     merges: HashMap<(Resource, NonZeroU64, ProviderEffectId), ObservedMerge>,
+    merge_fences: HashMap<(Resource, NonZeroU64, ProviderEffectId), i64>,
     next_head_observation: Option<CommitId>,
     next_pr_head_observation: Option<CommitId>,
     collaboration: BTreeMap<Resource, Vec<Collaboration>>,
@@ -231,6 +234,9 @@ impl State {
             branches: BTreeMap::new(),
             publications: HashMap::new(),
             merge_requirements: HashMap::new(),
+            delay_publication: false,
+            pending_publication: None,
+            merge_fences: HashMap::new(),
             merges: HashMap::new(),
             next_head_observation: None,
             next_pr_head_observation: None,
@@ -415,6 +421,49 @@ impl State {
     }
 }
 impl Control {
+    pub fn delay_next_publication(&self) {
+        self.0.lock().unwrap().delay_publication = true;
+    }
+
+    pub fn complete_delayed_publication(&self) {
+        let mut state = self.0.lock().unwrap();
+        let request = state.pending_publication.take().unwrap();
+        state.apply_publication(request).unwrap();
+    }
+
+    pub fn set_pull_request_refs(
+        &self,
+        repository: &Resource,
+        number: NonZeroU64,
+        head: CommitId,
+        target: RefName,
+    ) {
+        let mut state = self.0.lock().unwrap();
+        let pr = state
+            .publications
+            .values_mut()
+            .find(|pr| &pr.repository == repository && pr.number == number)
+            .unwrap();
+        pr.head = head;
+        pr.target = target;
+    }
+
+    pub fn merge_request(
+        &self,
+        repository: &Resource,
+        effect: ProviderEffectId,
+    ) -> Option<MergePullRequestRequest> {
+        let state = self.0.lock().unwrap();
+        match state.effects.get(&(
+            Operation::GitMerge,
+            Binding::Tenant(repository.scope.clone()),
+            effect,
+        )) {
+            Some((EffectInput::Merge(request), _)) => Some(request.clone()),
+            _ => None,
+        }
+    }
+
     pub fn ticket_comment_body(
         &self,
         resource: &Resource,
@@ -760,6 +809,43 @@ impl GitProvider for BehavioralProvider {
         })
     }
 }
+impl State {
+    fn apply_publication(
+        &mut self,
+        request: ReadyPublicationRequest,
+    ) -> Result<EffectReceipt, ProviderFailure> {
+        let receipt = self.receipt(
+            Operation::GitPublish,
+            Binding::Tenant(request.repository.scope.clone()),
+            request.effect_id,
+            EffectInput::Publish(request.clone()),
+        )?;
+        let id = receipt
+            .provider_id
+            .as_str()
+            .strip_prefix("effect-")
+            .unwrap()
+            .parse()
+            .unwrap();
+        self.branches.insert(
+            (request.repository.clone(), request.branch.clone()),
+            request.head.clone(),
+        );
+        self.publications.insert(
+            (request.repository.clone(), request.effect_id),
+            PublishedPullRequest {
+                repository: request.repository,
+                branch: request.branch,
+                target: request.target,
+                number: NonZeroU64::new(id).unwrap(),
+                head: request.head,
+                ready: true,
+            },
+        );
+        Ok(receipt)
+    }
+}
+
 impl GitPublicationProvider for BehavioralProvider {
     fn publish_ready(
         &self,
@@ -778,35 +864,14 @@ impl GitPublicationProvider for BehavioralProvider {
                 return Err(failure(operation, FailureKind::InvalidInput));
             }
             let lost = state.start(operation)?;
-            let receipt = state.receipt(
-                operation,
-                Binding::Tenant(request.repository.scope.clone()),
-                request.effect_id,
-                EffectInput::Publish(request.clone()),
-            )?;
-            let id = receipt
-                .provider_id
-                .as_str()
-                .strip_prefix("effect-")
-                .unwrap()
-                .parse()
-                .unwrap();
-            let number = std::num::NonZeroU64::new(id).unwrap();
-            state.branches.insert(
-                (request.repository.clone(), request.branch.clone()),
-                request.head.clone(),
-            );
-            state.publications.insert(
-                (request.repository.clone(), request.effect_id),
-                PublishedPullRequest {
-                    repository: request.repository,
-                    branch: request.branch,
-                    target: request.target,
-                    number,
-                    head: request.head,
-                    ready: true,
-                },
-            );
+            if state.delay_publication {
+                state.delay_publication = false;
+                assert!(state.pending_publication.replace(request).is_none());
+                let mut error = failure(operation, FailureKind::Transient);
+                error.certainty = EffectCertainty::Unknown;
+                return Err(error);
+            }
+            let receipt = state.apply_publication(request)?;
             finish(operation, receipt.clone(), lost, &receipt)
         })
     }
@@ -881,6 +946,18 @@ impl GitMergeProvider for BehavioralProvider {
             let mut state = self.state();
             state.tenant(context, &request.repository.scope, operation)?;
             let lost = state.start(operation)?;
+            let key = (
+                request.repository.clone(),
+                request.number,
+                request.effect_id,
+            );
+            if state
+                .merge_fences
+                .get(&key)
+                .is_some_and(|fence| request.fence < *fence)
+            {
+                return Err(failure(operation, FailureKind::Conflict));
+            }
             let pr = state
                 .publications
                 .values()
@@ -892,6 +969,7 @@ impl GitMergeProvider for BehavioralProvider {
                 .ok_or_else(|| failure(operation, FailureKind::Conflict))?;
             if !pr.ready
                 || pr.head != request.expected_head
+                || pr.target != request.expected_target
                 || !requirements.checks_satisfied
                 || !requirements.protections_satisfied
                 || !requirements
@@ -908,15 +986,12 @@ impl GitMergeProvider for BehavioralProvider {
                 EffectInput::Merge(request.clone()),
             )?;
             state.merges.insert(
-                (
-                    request.repository.clone(),
-                    request.number,
-                    request.effect_id,
-                ),
+                key,
                 ObservedMerge {
                     repository: request.repository,
                     number: request.number,
                     head: request.expected_head,
+                    target: request.expected_target,
                     receipt: receipt.clone(),
                 },
             );
@@ -927,21 +1002,34 @@ impl GitMergeProvider for BehavioralProvider {
     fn observe_merge<'a>(
         &'a self,
         context: TenantContext,
-        repository: &'a Resource,
-        number: NonZeroU64,
-        effect: ProviderEffectId,
-    ) -> BoxFuture<'a, ProviderResult<ObservedMerge>> {
+        request: &'a MergePullRequestRequest,
+    ) -> BoxFuture<'a, ProviderResult<MergeEffectObservation>> {
         Box::pin(async move {
             let operation = Operation::GitMergeRead;
             let mut state = self.state();
-            state.tenant(context, &repository.scope, operation)?;
+            state.tenant(context, &request.repository.scope, operation)?;
             state.start(operation)?;
-            let result = state
-                .merges
-                .get(&(repository.clone(), number, effect))
-                .cloned()
-                .ok_or_else(|| failure(operation, FailureKind::Missing))?;
-            observed(operation, result)
+            let key = (
+                request.repository.clone(),
+                request.number,
+                request.effect_id,
+            );
+            if let Some(result) = state.merges.get(&key) {
+                return observed(operation, MergeEffectObservation::Applied(result.clone()));
+            }
+            if !state
+                .publications
+                .values()
+                .any(|pr| pr.repository == request.repository && pr.number == request.number)
+            {
+                return Err(failure(operation, FailureKind::Missing));
+            }
+            let fence = state.merge_fences.entry(key).or_default();
+            *fence = (*fence).max(request.fence);
+            observed(
+                operation,
+                MergeEffectObservation::Unapplied(request.clone()),
+            )
         })
     }
 }

@@ -6,7 +6,8 @@ use linex_application::{
     ports::providers::{Operation, ReadyPublicationRequest, RefName},
     workflow::{
         jobs::{ClaimedTaskJob, JobCompletion, TaskJobKind, TaskJobRepository},
-        publication::{PublicationError, publish_verified},
+        outbox::AdmissionMode,
+        publication::{PublicationError, PublicationRepository, publish_verified},
         transitions::{
             ObservationOutcome, PublicationChecks, TaskObservation, VerifiedExecutionFact,
             VerifiedTaskSignal, observe_verified_task,
@@ -20,7 +21,6 @@ use linex_persistence_postgres::PostgresPersistence;
 
 use super::{
     Checkout, Fixture, MappedProject, ProviderFixture, StatusCode, VALIDATION_SCRIPT, claim_job,
-    contracts::{Fault, FixtureControl},
     expire_job, restart_before_job, runtime_replica, send,
 };
 
@@ -41,12 +41,12 @@ pub(super) async fn verify(
         .unwrap();
     assert_eq!(input.phase, ExecutionPhase::Validating);
     let request = publication_request(provider, job, input.lineage, checkout);
-    let context = job.lease.route.manager_context();
     let failed_check = run_validation(checkout, &script, "unexpected contents");
     assert_eq!(failed_check, PublicationChecks::ValidationFailed);
     let blocked = publish_verified(
+        &*manager,
         &provider.port,
-        context,
+        job.lease,
         request.clone(),
         input.lineage,
         failed_check,
@@ -57,22 +57,24 @@ pub(super) async fn verify(
     assert_eq!(provider.control.calls(Operation::GitPullRequestRead), 0);
     let checks = validate_candidate(checkout, &script, provider);
     assert_eq!(checks, PublicationChecks::Passed);
+    assert!(
+        manager
+            .admit_publication(job.lease, DomainEventId::generate())
+            .await
+            .is_err()
+    );
 
-    provider
-        .control
-        .fail_next(Operation::GitPublish, Fault::LoseResponse);
-    provider
-        .control
-        .substitute_next_git_head(provider.data.expected_head.clone());
-    let head_mismatch = publish_verified(
+    provider.control.delay_next_publication();
+    let pending = publish_verified(
+        &*manager,
         &provider.port,
-        context,
+        job.lease,
         request.clone(),
         input.lineage,
         checks,
     )
     .await;
-    assert!(matches!(head_mismatch, Err(PublicationError::Mismatch)));
+    assert!(matches!(pending, Err(PublicationError::Unconfirmed)));
     assert_eq!(provider.control.calls(Operation::GitPublish), 1);
     assert_validating(f, task_url).await;
     drop(manager);
@@ -82,6 +84,33 @@ pub(super) async fn verify(
     let recovered = claim_job(&restarted, TaskJobKind::VerifyAndPublish, task).await;
     assert_eq!(job.lease.route, recovered.lease.route);
     assert_eq!(job.lease.fence + 1, recovered.lease.fence);
+    assert_eq!(
+        restarted
+            .admit_publication(job.lease, input.lineage)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        restarted
+            .admit_publication(recovered.lease, input.lineage)
+            .await
+            .unwrap(),
+        Some(AdmissionMode::Observe)
+    );
+    let pending = publish_verified(
+        &*restarted,
+        &provider.port,
+        recovered.lease,
+        request,
+        input.lineage,
+        checks,
+    )
+    .await;
+    assert!(matches!(pending, Err(PublicationError::Unconfirmed)));
+    assert_eq!(provider.control.calls(Operation::GitPublish), 1);
+    assert_validating(f, task_url).await;
+    provider.control.complete_delayed_publication();
     confirm_ready(&restarted, provider, recovered, checkout, &script).await;
     let next = send(
         &f.peer,
@@ -97,7 +126,7 @@ pub(super) async fn verify(
     assert_eq!(next.body["executions"][0]["phase"], "succeeded");
     assert_eq!(next.body["merge_head"], checkout.head().as_str());
     assert_eq!(provider.control.calls(Operation::GitPublish), 1);
-    assert_eq!(provider.control.calls(Operation::GitHead), 3);
+    assert_eq!(provider.control.calls(Operation::GitHead), 2);
 }
 
 async fn confirm_ready(
@@ -119,17 +148,25 @@ async fn confirm_ready(
         .control
         .substitute_next_pr_head(provider.data.expected_head.clone());
     let mismatched = publish_verified(
+        manager,
         &provider.port,
-        context,
+        job.lease,
         request.clone(),
         current.lineage,
         checks,
     )
     .await;
     assert!(matches!(mismatched, Err(PublicationError::Mismatch)));
-    let fact = publish_verified(&provider.port, context, request, current.lineage, checks)
-        .await
-        .unwrap();
+    let fact = publish_verified(
+        manager,
+        &provider.port,
+        job.lease,
+        request,
+        current.lineage,
+        checks,
+    )
+    .await
+    .unwrap();
     let outcome = manager
         .complete_execution(context, job.lease, current.binding, fact)
         .await

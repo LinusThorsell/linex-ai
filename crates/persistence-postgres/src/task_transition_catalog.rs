@@ -1,4 +1,4 @@
-//! Independently captured schema-19 task transition and job constraints, indexes and column shapes.
+//! Independently captured task transition and job constraints, indexes and column shapes.
 use crate::{PersistenceError, PersistenceErrorKind, workflow_catalog::check};
 use sqlx::postgres::PgConnection;
 
@@ -8,8 +8,8 @@ const TABLES: &[&str] = &[
     "task_jobs",
     "task_transition_intents",
 ];
-const COLUMNS: &str = "7b14a1446fa9d7e3843709609d84f6a165e3a815455ccd78c4fc8e2d6a75bb8815c59b8bbb5428fbcbeea170a81ef3a4";
-const CONSTRAINTS: &str = "8d91bbb3759e3d8a6fafa4517dd20f14cbe86d0be1effe1c7c122691cb3510598aca3275cec753dd7183219cd42847c5";
+const COLUMNS: &str = "928b51405741aa4c64b409a856eabf12a8f1bcd4a149143c62fe5e5782bee05377846d7b7bfd4f1bee3b9e46bdf42d7c";
+const CONSTRAINTS: &str = "37c04351122957cc2f5bf5afbb58a12b6fa9a6026749b7127dd275d6684a63d0561c05a83753271cf44a5df2eebc110e";
 const INDEXES: &str = "347c75d301bcd85f54eaad81673e45644b4032fe5a1308348197f6e103b4a401bf6dc188be52625cfbc70d9e2f714f24";
 
 fn unavailable(_: sqlx::Error) -> PersistenceError {

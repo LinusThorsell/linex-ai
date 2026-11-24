@@ -908,6 +908,7 @@ async fn merge_reauthorization_and_completion(f: &Fixture) {
         task: review.id,
     };
     let check = |command_id, revision| MergeObservation {
+        target: linex_application::ports::providers::RefName::new("main").unwrap(),
         route,
         command_id,
         revision,

@@ -165,7 +165,7 @@ pub(super) async fn run(f: &Fixture, github_connection: &str) {
     let provider = provider_fixture(f, &mapped, github_connection, checkout.head());
 
     let project_revision = qualify_setup(f, &mapped, project, &provider.data).await;
-    enable_fixture_project(project).await;
+    enable_fixture_project(project, "draft").await;
     let collection = format!("/api/v1/organizations/{}/tasks?project_id={project}", f.org);
     let before = send(&f.peer, "GET", &collection, &f.owner, None, &[]).await;
     assert_eq!(before.status, StatusCode::OK);
@@ -384,6 +384,9 @@ async fn assert_viewer_replay(f: &Fixture, task_url: &str, stream_path: &str, po
         denied,
         accepted_again,
         merging,
+        head_changed,
+        refreshed,
+        refreshed_merge,
         completed,
     ] = history.body["items"].as_array().unwrap().as_slice()
     else {
@@ -400,6 +403,9 @@ async fn assert_viewer_replay(f: &Fixture, task_url: &str, stream_path: &str, po
     assert_eq!(denied["reason_code"], "forbidden");
     assert_eq!(accepted_again["lifecycle_state"], "merge_queued");
     assert_eq!(merging["lifecycle_state"], "merging");
+    assert_eq!(head_changed["reason_code"], "merge_head_changed");
+    assert_eq!(refreshed["lifecycle_state"], "merge_queued");
+    assert_eq!(refreshed_merge["lifecycle_state"], "merging");
     assert_eq!(completed["lifecycle_state"], "completed");
     let mut replay = stream(&f.peer, stream_path, &f.other, Some(position)).await;
     let mut last = position.to_owned();
@@ -414,7 +420,10 @@ async fn assert_viewer_replay(f: &Fixture, task_url: &str, stream_path: &str, po
         (9, denied),
         (10, accepted_again),
         (11, merging),
-        (12, completed),
+        (12, head_changed),
+        (13, refreshed),
+        (14, refreshed_merge),
+        (15, completed),
     ] {
         let update = frame(&mut replay).await;
         assert!(update.contains("event: task_event"));
@@ -490,6 +499,18 @@ async fn qualify_setup(
     )
     .await;
     assert_eq!(saved.status, StatusCode::OK);
+    let expected = Revision::new(saved.body["revision"].as_i64().unwrap()).unwrap();
+    qualify_setup_revision(f, project, data, expected, 0x32).await;
+    expected
+}
+
+async fn qualify_setup_revision(
+    f: &Fixture,
+    project: ProjectId,
+    data: &FixtureData,
+    expected: Revision,
+    idempotency_slot: u8,
+) {
     let actor = AuthenticatedUserContext::from_authenticated_session(
         f.owner_user,
         CorrelationId::generate(),
@@ -497,14 +518,13 @@ async fn qualify_setup(
     let grant = authorize_project::<ConfigureProjectSettings>(f.p.as_ref(), actor, project)
         .await
         .unwrap();
-    let expected = Revision::new(saved.body["revision"].as_i64().unwrap()).unwrap();
     let operation =
         f.p.start(
             grant,
             StartProjectSetup {
                 expected,
                 idempotency: IdempotencyInput {
-                    key_hash: [0x32; 32],
+                    key_hash: [idempotency_slot; 32],
                     request_fingerprint: [0x33; 32],
                 },
                 initial_locator: CallbackLocator::new([0x34; 32]),
@@ -535,7 +555,6 @@ async fn qualify_setup(
     )
     .await
     .unwrap();
-    expected
 }
 
 fn setup_catalog(data: &FixtureData, lease: &SetupLease) -> PlaneSetupResult {
@@ -844,19 +863,20 @@ async fn migration_connection() -> PgConnection {
         .expect("disposable migration connection")
 }
 
-async fn enable_fixture_project(project: ProjectId) {
+async fn enable_fixture_project(project: ProjectId, previous: &str) {
     // Establish only the readiness prerequisite owned by the later credential,
-    // machine and secret packages. No task or workflow data exists at this point.
+    // machine and secret packages. This only changes project readiness.
     let mut connection = migration_connection().await;
     let mut tx = connection.begin().await.unwrap();
     sqlx::raw_sql("ALTER TABLE linex.projects DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.project_provider_mappings DISABLE ROW LEVEL SECURITY").execute(&mut *tx).await.unwrap();
     for sql in [
-        "UPDATE linex.projects SET lifecycle_state='enabled' WHERE id=$1 AND lifecycle_state='draft'",
-        "UPDATE linex.project_provider_mappings SET lifecycle_state='enabled' WHERE project_id=$1 AND lifecycle_state='draft'",
+        "UPDATE linex.projects SET lifecycle_state='enabled' WHERE id=$1 AND lifecycle_state=$2",
+        "UPDATE linex.project_provider_mappings SET lifecycle_state='enabled' WHERE project_id=$1 AND lifecycle_state=$2",
     ] {
         assert_eq!(
             sqlx::query(sql)
                 .bind(project.as_uuid())
+                .bind(previous)
                 .execute(&mut *tx)
                 .await
                 .unwrap()

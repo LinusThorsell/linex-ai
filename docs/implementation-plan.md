@@ -1622,6 +1622,13 @@ Manager HTTP integration suite, Compose startup and bounded failure, formatting,
 lint, unit and repository checks, and the applicable pin, license and secret
 scans.
 
+The review correction adds forward migration 23 for the publication send marker
+and the exact-task Manager read of pinned merge settings. The freeze covers
+versions 1–23 and their executable bindings. The correction
+adds regression scenarios for changed heads and targets, pending checks,
+throttled reads, a crash after merge send admission, and a late publication
+commit after job takeover. [Review evidence](requirements-traceability.md#m47-merge-and-publication-review-fixes)
+
 Later packages retain live worker/agent execution, Git publication, the live
 merge consumer and direct merge reconciliation (M8.6), Plane lifecycle writeback
 (M8.7), and the task UI. M10.1 expands the skeleton to the full §25.5 matrix.

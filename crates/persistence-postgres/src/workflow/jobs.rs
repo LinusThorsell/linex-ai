@@ -12,6 +12,8 @@ use linex_application::{
             JobFailure, JobLease, JobRoute, LEASE_SECONDS, PAYLOAD_VERSION, TaskJobKind,
             TaskJobRepository, can_claim, delivery_failure, renewed_deadline,
         },
+        outbox::AdmissionMode,
+        publication::PublicationRepository,
         transitions::{BoundExecution, CurrentTaskTicket, TaskRoute, VerifiedExecutionFact},
     },
 };
@@ -193,7 +195,7 @@ async fn claim(
 /// time, including when this statement or a workflow aggregate lock had to wait.
 async fn lock_lease(tx: &mut Tx<'_>, lease: JobLease) -> Result<Option<PgRow>, WorkflowFailure> {
     sqlx::query(
-        "SELECT attempts,lease_started_at,lease_until
+        "SELECT attempts,lease_started_at,lease_until,publication_send_fence
          FROM linex.task_jobs WHERE organization_id=$1 AND id=$2 AND lease_owner=$3
            AND fence=$4 AND disposition IS NULL FOR UPDATE",
     )
@@ -204,6 +206,37 @@ async fn lock_lease(tx: &mut Tx<'_>, lease: JobLease) -> Result<Option<PgRow>, W
     .fetch_optional(&mut **tx)
     .await
     .map_err(db)
+}
+
+impl PublicationRepository for PostgresPersistence {
+    fn admit_publication(
+        &self,
+        lease: JobLease,
+        lineage: DomainEventId,
+    ) -> BoxFuture<'_, Result<Option<AdmissionMode>, WorkflowFailure>> {
+        Box::pin(completion::admit_publication(self, lease, lineage))
+    }
+
+    fn reject_publication(&self, lease: JobLease) -> BoxFuture<'_, Result<(), WorkflowFailure>> {
+        Box::pin(async move {
+            let mut tx = begin_job(self, lease.route.manager_context(), lease.route).await?;
+            sqlx::query(
+                "UPDATE linex.task_jobs SET publication_send_fence=NULL
+                 WHERE organization_id=$1 AND id=$2 AND lease_owner=$3 AND fence=$4
+                   AND kind='verify_and_publish' AND disposition IS NULL AND lease_until>clock_timestamp()
+                   AND publication_send_fence=fence",
+            )
+            .bind(lease.route.organization.as_uuid())
+            .bind(lease.route.id.as_uuid())
+            .bind(lease.owner.as_uuid())
+            .bind(lease.fence)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+            tx.commit().await.map_err(db)?;
+            Ok(())
+        })
+    }
 }
 
 impl TaskJobRepository for PostgresPersistence {

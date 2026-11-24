@@ -972,6 +972,12 @@ mod tests {
             ),
             (
                 State::Merging,
+                Input::MergeRechecked(MergeCheck::HeadChanged),
+                State::AwaitingReview,
+                Keep,
+            ),
+            (
+                State::Merging,
                 Input::MergeRechecked(MergeCheck::Conflict),
                 State::RevisionQueued,
                 Keep,

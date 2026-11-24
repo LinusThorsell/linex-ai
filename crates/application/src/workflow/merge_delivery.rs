@@ -1,13 +1,13 @@
 //! Authorization, mutation and independent confirmation of one merge effect.
 
-use linex_domain::{DomainEventId, MergeMethod};
+use linex_domain::DomainEventId;
 
 use crate::{
     AuthenticatedUserContext, AuthorizationGrant, BoxFuture, RequestMerge, TenancyFailure,
     authorize_project,
     ports::providers::{
-        EffectCertainty, GitMergeProvider, MergePullRequestRequest, ObservedMerge, RateObservation,
-        Resource,
+        EffectCertainty, FailureKind, GitMergeProvider, MergeEffectObservation,
+        MergePullRequestRequest, ObservedMerge, Operation, ProviderKind, RateObservation, Resource,
     },
 };
 
@@ -15,7 +15,7 @@ use super::{
     WorkflowFailure,
     outbox::{
         AdmissionMode, DeliveryCode, DeliveryResult, EffectLease, EffectRoute, OutboxRepository,
-        classify_failure,
+        classify_failure, retryable,
     },
     transitions::{
         MergeJobInput, MergeObservation, MergeRequirements, TaskMergeRepository,
@@ -45,6 +45,11 @@ pub trait MergeDeliveryRepository: TaskMergeRepository + OutboxRepository {
         lease: EffectLease,
         observation: MergeObservation,
     ) -> BoxFuture<'_, Result<bool, WorkflowFailure>>;
+    fn invalidate_merge_effect_head(
+        &self,
+        lease: EffectLease,
+        observation: MergeObservation,
+    ) -> BoxFuture<'_, Result<bool, WorkflowFailure>>;
     fn confirm_merge_effect(
         &self,
         lease: EffectLease,
@@ -52,8 +57,8 @@ pub trait MergeDeliveryRepository: TaskMergeRepository + OutboxRepository {
     ) -> BoxFuture<'_, Result<bool, WorkflowFailure>>;
 }
 
-/// Observes a previously marked send without issuing another merge. A fresh
-/// send checks current requirements and actor authority before admission.
+/// Observes a previously marked send and reopens sending only on definitive
+/// non-application. Fresh sends recheck requirements and actor authority.
 ///
 /// # Errors
 /// Returns a safe workflow error for substituted inputs or storage failures.
@@ -63,7 +68,6 @@ pub async fn deliver_merge(
     lease: EffectLease,
     mode: AdmissionMode,
     resource: &Resource,
-    method: MergeMethod,
 ) -> Result<bool, WorkflowFailure> {
     let Some(input) = repository.merge_effect_input(lease).await? else {
         return Ok(false);
@@ -83,72 +87,140 @@ pub async fn deliver_merge(
         repository: resource.clone(),
         number: pr.number,
         expected_head: pr.head.clone(),
-        method,
+        expected_target: input.target.clone(),
+        method: input.method,
         effect_id: lease.route.id,
+        fence: lease.fence,
     };
     if mode == AdmissionMode::Send {
-        let requirements = match provider
+        let (requirements, rate) = match provider
             .observe_merge_requirements(context, resource, pr.number)
             .await
         {
-            Ok(read) => read.value,
-            Err(failure) => {
-                return repository
-                    .finish_effect(
-                        lease,
-                        DeliveryResult::Blocked(classify_failure(failure.kind)),
-                    )
-                    .await;
+            Ok(read)
+                if read.metadata.provider == ProviderKind::Git
+                    && read.metadata.operation == Operation::GitMergeRequirements =>
+            {
+                (read.value, read.metadata.rate)
             }
+            Err(failure)
+                if failure.metadata.provider == ProviderKind::Git
+                    && failure.metadata.operation == Operation::GitMergeRequirements =>
+            {
+                let code = classify_failure(failure.kind);
+                let result = if retryable(code) {
+                    DeliveryResult::MergeWait {
+                        code,
+                        rate: failure.metadata.rate,
+                    }
+                } else {
+                    DeliveryResult::Blocked(code)
+                };
+                return repository.finish_effect(lease, result).await;
+            }
+            _ => return Err(WorkflowFailure::Conflict),
         };
         let observation = qualify_merge_check(input, resource, requirements)?;
-        if observation.pull_request.head != request.expected_head
-            || observation.requirements != MergeRequirements::Satisfied
-        {
+        if observation.pull_request.head != request.expected_head {
             return repository
-                .finish_effect(lease, DeliveryResult::Blocked(DeliveryCode::Released))
+                .invalidate_merge_effect_head(lease, observation)
+                .await;
+        }
+        if observation.requirements != MergeRequirements::Satisfied {
+            return repository
+                .finish_effect(
+                    lease,
+                    DeliveryResult::MergeWait {
+                        code: DeliveryCode::Released,
+                        rate,
+                    },
+                )
                 .await;
         }
         if !authorize_send(repository, lease, observation).await? {
             return Ok(false);
         }
-        let result = provider.merge_pull_request(context, request.clone()).await;
-        if let Err(failure) = result
+        if let Err(failure) = provider.merge_pull_request(context, request.clone()).await
             && failure.certainty == EffectCertainty::Rejected
+            && failure.metadata.provider == ProviderKind::Git
+            && failure.metadata.operation == Operation::GitMerge
         {
+            let code = if failure.kind == FailureKind::Conflict {
+                // Recheck the provider's head, target and requirements on retry.
+                DeliveryCode::Released
+            } else {
+                classify_failure(failure.kind)
+            };
             return repository
                 .finish_effect(
                     lease,
                     DeliveryResult::Rejected {
-                        code: classify_failure(failure.kind),
+                        code,
                         rate: failure.metadata.rate,
                     },
                 )
                 .await;
         }
     }
-    let result = provider
-        .observe_merge(context, resource, request.number, request.effect_id)
-        .await;
-    if let Ok(observation) = result
-        && observation.value.repository == request.repository
-        && observation.value.number == request.number
-        && observation.value.head == request.expected_head
-        && observation.value.receipt.effect_id == request.effect_id
+    reconcile_merge(repository, provider, lease, mode, request).await
+}
+
+async fn reconcile_merge(
+    repository: &impl MergeDeliveryRepository,
+    provider: &impl GitMergeProvider,
+    lease: EffectLease,
+    mode: AdmissionMode,
+    request: MergePullRequestRequest,
+) -> Result<bool, WorkflowFailure> {
+    let (code, rate) = match provider
+        .observe_merge(lease.route.manager_context(), &request)
+        .await
     {
-        return repository
-            .confirm_merge_effect(lease, observation.value)
-            .await;
-    }
+        Ok(read)
+            if read.metadata.provider == ProviderKind::Git
+                && read.metadata.operation == Operation::GitMergeRead =>
+        {
+            match read.value {
+                MergeEffectObservation::Applied(observation)
+                    if observation.repository == request.repository
+                        && observation.number == request.number
+                        && observation.head == request.expected_head
+                        && observation.target == request.expected_target
+                        && observation.receipt.effect_id == request.effect_id =>
+                {
+                    return repository.confirm_merge_effect(lease, observation).await;
+                }
+                MergeEffectObservation::Unapplied(verified)
+                    if mode == AdmissionMode::Observe && verified == request =>
+                {
+                    return repository
+                        .finish_effect(
+                            lease,
+                            DeliveryResult::Rejected {
+                                code: DeliveryCode::Released,
+                                rate: read.metadata.rate,
+                            },
+                        )
+                        .await;
+                }
+                _ => (DeliveryCode::Uncertain, read.metadata.rate),
+            }
+        }
+        Err(failure)
+            if failure.metadata.provider == ProviderKind::Git
+                && failure.metadata.operation == Operation::GitMergeRead =>
+        {
+            let code = if failure.kind == FailureKind::Throttled {
+                DeliveryCode::RateLimited
+            } else {
+                DeliveryCode::Uncertain
+            };
+            (code, failure.metadata.rate)
+        }
+        _ => (DeliveryCode::Uncertain, RateObservation::default()),
+    };
     repository
-        .finish_effect(
-            lease,
-            DeliveryResult::Uncertain {
-                code: DeliveryCode::Uncertain,
-                rate: RateObservation::default(),
-                action: None,
-            },
-        )
+        .finish_effect(lease, DeliveryResult::MergeWait { code, rate })
         .await
 }
 

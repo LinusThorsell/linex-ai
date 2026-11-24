@@ -21,9 +21,9 @@ function canonicalEntries() {
   }));
 }
 
-const actionable = /frozen.*add a new forward migration numbered 23 or later/is;
+const actionable = /frozen.*add a new forward migration numbered 24 or later/is;
 
-test('repository migrations 1-22 match the frozen raw-byte manifest', () => {
+test('repository migrations 1-23 match the frozen raw-byte manifest', () => {
   assert.doesNotThrow(checkRepositoryMigrations);
 });
 
@@ -92,7 +92,7 @@ test('freeze binds each version to its exact embedded migration source', () => {
 
   const alternate = source.replace(
     '../../../migrations/00000000000003_github_oauth_identity.sql',
-    '../../../migrations/00000000000023_forward_only.sql',
+    '../../../migrations/00000000000024_forward_only.sql',
   );
   assert.throws(() => validateExecutableMigrator(alternate), actionable);
 
@@ -100,11 +100,11 @@ test('freeze binds each version to its exact embedded migration source', () => {
   assert.throws(() => validateExecutableMigrator(inline), actionable);
 });
 
-test('freeze permits a new forward migration numbered 23 or later', () => {
+test('freeze permits a new forward migration numbered 24 or later', () => {
   assert.doesNotThrow(() =>
     validateFrozenMigrations([
       ...canonicalEntries(),
-      { bytes: Buffer.from('SELECT 1;\n'), name: '00000000000023_forward_only.sql' },
+      { bytes: Buffer.from('SELECT 1;\n'), name: '00000000000024_forward_only.sql' },
     ]),
   );
 });
