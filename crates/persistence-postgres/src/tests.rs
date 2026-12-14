@@ -719,6 +719,16 @@ async fn postgres_m3_2_admission_contract() {
     )
     .await
     .unwrap();
+    // Establish the TLS connections before issuing the lease. The requests
+    // below contend for the database budget using two already connected pools.
+    let warm_pool = async |persistence: &PostgresPersistence| {
+        let mut connections = Vec::new();
+        for _ in 0..CONTENDERS_PER_POOL {
+            connections.push(persistence.test_pool().acquire().await.unwrap());
+        }
+    };
+    tokio::join!(warm_pool(&first), warm_pool(&second));
+    eprintln!("Plane admission pools are connected.");
     let operation = first
         .request_operation(
             authority.clone(),
@@ -735,6 +745,9 @@ async fn postgres_m3_2_admission_contract() {
         .unwrap()
         .unwrap();
     let policy = RatePolicy::new(8, 2, 60).unwrap();
+    let ready = Arc::new(tokio::sync::Barrier::new(
+        usize::try_from(CONTENDERS_PER_POOL * 2 + 1).unwrap(),
+    ));
     let mut callers = Vec::new();
     for index in 0..CONTENDERS_PER_POOL * 2 {
         let pool = if index % 2 == 0 {
@@ -744,17 +757,21 @@ async fn postgres_m3_2_admission_contract() {
         };
         let auth = authority.clone();
         let lease = lease.clone();
+        let ready = ready.clone();
         callers.push(tokio::spawn(async move {
+            ready.wait().await;
             pool.reserve(auth, lease, policy, RequestPriority::Routine)
                 .await
                 .unwrap()
         }));
     }
+    ready.wait().await;
     let mut admitted = 0;
     for caller in callers {
         admitted += usize::from(matches!(caller.await.unwrap(), Admission::Reserved(_)));
     }
     assert_eq!(admitted, 6, "separate pools must reserve each token once");
+    eprintln!("Plane concurrent admission reserved the expected six tokens.");
     for _ in 0..2 {
         assert!(matches!(
             second
