@@ -1,6 +1,6 @@
 use crate::{
     BoxFuture, ProtocolSecret,
-    codex_credentials::{ApiKey, ChatGptAccount, DeviceCode},
+    codex_credentials::{ApiKey, ChatGptAccount, CredentialCheck, DeviceCode},
     connections::ConnectionHealth,
 };
 use linex_domain::ConnectionOperationId;
@@ -9,11 +9,17 @@ use linex_domain::ConnectionOperationId;
 /// only on the replica holding its attempt lease and is canceled on drop.
 pub trait CodexAuthProvider: Send + Sync {
     fn check_api_key<'a>(&'a self, key: &'a ApiKey) -> BoxFuture<'a, ConnectionHealth>;
-    fn check_chatgpt<'a>(&'a self, bundle: &'a ProtocolSecret) -> BoxFuture<'a, ConnectionHealth>;
+    fn check_chatgpt<'a>(&'a self, bundle: &'a ProtocolSecret) -> BoxFuture<'a, CredentialCheck>;
     fn begin_device_login(
         &self,
         attempt: ConnectionOperationId,
     ) -> BoxFuture<'_, Result<StartedDeviceLogin, ConnectionHealth>>;
+}
+
+/// Checks the deployment-pinned managed cache locally. Implementations
+/// must neither make network calls nor expose either credential.
+pub trait CodexRefreshValidator: Send + Sync {
+    fn same_account(&self, current: &ProtocolSecret, candidate: &ProtocolSecret) -> bool;
 }
 
 pub struct StartedDeviceLogin {

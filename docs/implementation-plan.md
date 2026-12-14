@@ -1639,7 +1639,7 @@ merge consumer and direct merge reconciliation (M8.6), Plane lifecycle writeback
 | -------------------------------------------------------------- | ------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | **M5.1 Application encryption and key lifecycle**              | §§15.1, 21.1, 23–24 | M1.3–M1.4, M2R.3 | Approved AEAD abstraction; tenant/record/type/version AAD; immutable ciphertext versions; keyring startup validation; resumable CAS rotation and retirement verification | Round-trip/tamper/wrong-AAD; missing-key readiness; concurrent rotation; metadata-only audit/leak scan          | Recoverable secrets use versioned authenticated encryption and no referenced key can disappear unnoticed         | Master keys remain deployment-only, mounted where possible and backed up separately from ciphertext           |
 | **M5.2 Codex API-key and device-login connection flows**       | §§8.1, 13.1, 15.1   | M5.1, M4.4       | One active credential invariant; one-time API-key test; leased device-flow attempts; durable reconnect/poll state; encrypted activation CAS; health metadata UI/API      | Owner-only/no-readback; attempt owner loss/expiry; concurrent activation; plaintext-temp cleanup                | Owners can activate exactly one type and failed replica ownership requires a safe restart                        | Temporary auth material is isolated and destroyed; Operators see metadata only; no credential in prompts/logs |
-| **M5.3 Credential use, refresh generations, and rate state**   | §§13.1–13.3, 17     | M5.2, M4.4       | Pinned credential-version checkout; generation/CAS refresh; one retry on stale auth; DB-coordinated usage/reset observations; unhealthy/rate pause/resume                | Concurrent refresh winner; failed save; auth retry; reset/resume; cross-org denial                              | Concurrent executions converge on one current generation and work pauses deterministically on health/rate limits | Decrypt only after authorized assignment; losing refresh/plaintext is discarded and never logged              |
+| **M5.3 Credential use, refresh generations, and rate state**   | §§13.1–13.3, 17     | M5.2, M4.4       | Pinned credential-version checkout; generation/CAS refresh; one retry on stale auth; DB-coordinated usage/reset observations; unhealthy/rate pause/resume                | [M5.3 execution credential evidence](requirements-traceability.md#m53-execution-credential-evidence)            | Concurrent executions converge on one current generation and work pauses deterministically on health/rate limits | Decrypt only after authorized assignment; losing refresh/plaintext is discarded and never logged              |
 | **M5.4 Secret registry, immutable values, and project grants** | §§4.4, 6.7, 8.4, 15 | M5.1, M3.5       | Logical secret/value schemas; Owner value operations; Operator attachment; exact scopes/stages/version pinning; revoke semantics; audit metadata                         | Permission matrix; optimistic update; queued vs active revocation; invalid names/scopes; no plaintext DTO/audit | Every execution resolves explicit immutable grants; missing/revoked values pause before exposure                 | Secret existence/value cannot leak across tenants; grant/use is reauthorized at delayed effect time           |
 | **M5.5 OCI credential broker**                                 | §§5.1, 15.2, 24     | M5.4             | Exact hostname/namespace grants; create/update tests; narrow Supervisor pull request/result contract; root-only temporary Docker auth cleanup                            | Wildcard/private/redirect/DNS rejection; prefix matching; auth deletion; agent read attempts                    | Approved images can be pulled without delivering registry passwords to Codex                                     | SSRF/rebinding and overbroad registry scopes are blocked; agent receives image outcome, not credentials       |
 | **M5.6 Agent environment delivery and redaction policy**       | §§5.1, 15.3, 16, 19 | M5.4, M4.6       | Conservative env mapping per stage; direct-process injection contract; known-value/encoding redactor; warnings and metadata-only UI; exposure audits                     | Stage matrix; env-name validation; log/artifact/error redaction; revocation boundary; UI warning/a11y           | Values appear only in selected process environments and are absent from files/prompts/APIs/audits                | Explicitly documents residual exfiltration risk; redaction is defense in depth, never a secrecy guarantee     |
@@ -1680,6 +1680,25 @@ and whitespace checks passed in the root Nix shell. The Svelte autofixer
 reported no diagnostics for the changed components. Device login was
 qualified against the Codex CLI 0.174.0 app-server schema and exercised with
 synthetic credentials and fake-backed provider contracts in CI.
+
+### M5.3 implementation record — complete
+
+Migration 26 keeps migrations 1–25 frozen. Credential versions are pinned at
+execution creation. Manager's database port admits checkout only for the
+current assignment and keeps refresh writes separate from verified task
+outcomes. PostgreSQL records observations and reconciles affected queued
+tasks in bounded tenant transactions. Current refresh encryption participates
+in writer admission, readiness, rotation and the independent retirement
+probe. Owner, Operator and audited Platform Administrator responses expose
+credential health, utilization, reset and last successful use.
+
+The [M5.3 traceability record](requirements-traceability.md#m53-execution-credential-evidence)
+names the database, provider, API and startup verification targets. The
+two-pool credential contract, populated schema-25 upgrade, full PostgreSQL
+suite, walking skeleton, Compose smoke, formatting, lint, unit tests and
+generated-client checks passed in the root Nix shell. Worker transport and
+execution-only materialization are scheduled in M7.4. Queue
+fairness and additional scheduling gates are scheduled in M6.2.
 
 ## Milestone 6 — Hetzner workers
 

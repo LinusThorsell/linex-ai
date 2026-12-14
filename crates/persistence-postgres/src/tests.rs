@@ -7133,7 +7133,7 @@ async fn postgres_m2_5_contract() {
     .fetch_one(&mut upgraded)
     .await
     .unwrap();
-    assert_eq!(upgrade_state, (1, 1, 82));
+    assert_eq!(upgrade_state, (1, 1, 86));
     drop(upgraded);
 
     reset_schema(&migration_url).await;

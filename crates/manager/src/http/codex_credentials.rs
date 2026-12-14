@@ -154,6 +154,11 @@ pub struct CodexHealthResponse {
     health: &'static str,
     #[schema(value_type = String, format = "date-time")]
     checked_at: UtcTimestamp,
+    #[schema(value_type = Option<String>, format = "date-time")]
+    last_success_at: Option<UtcTimestamp>,
+    used_percent: Option<u8>,
+    #[schema(value_type = Option<String>, format = "date-time")]
+    resets_at: Option<UtcTimestamp>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -284,6 +289,9 @@ fn health_metadata(active: ActiveCredential) -> CodexHealthResponse {
         plan,
         health: active.health.as_str(),
         checked_at: active.checked_at,
+        last_success_at: active.last_success_at,
+        used_percent: active.rate.used_percent,
+        resets_at: active.rate.resets_at,
     }
 }
 

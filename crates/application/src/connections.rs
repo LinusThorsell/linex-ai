@@ -32,6 +32,7 @@ pub enum CredentialType {
     CodexApiKey,
     CodexChatGpt,
     CodexDeviceChallenge,
+    CodexChatGptRefresh,
 }
 impl CredentialType {
     #[must_use]
@@ -43,6 +44,7 @@ impl CredentialType {
             Self::CodexApiKey => "codex_api_key",
             Self::CodexChatGpt => "codex_chatgpt",
             Self::CodexDeviceChallenge => "codex_device_challenge",
+            Self::CodexChatGptRefresh => "codex_chatgpt_refresh",
         }
     }
 }

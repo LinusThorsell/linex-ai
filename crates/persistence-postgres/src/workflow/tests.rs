@@ -11,6 +11,8 @@ use sha2::{Digest, Sha256};
 use sqlx::Row;
 #[path = "adversarial_tests.rs"]
 mod adversarial;
+#[path = "credential_use_tests.rs"]
+mod credential_use;
 #[path = "delivery_tests.rs"]
 mod deliveries;
 #[path = "plan_tests.rs"]

@@ -98,6 +98,30 @@ fn log_error(error: WorkflowFailure) {
     tracing::debug!(target: "linex_manager", category = ?error, "task_job_poll_failed");
 }
 
+pub(super) async fn reconcile_codex(
+    repository: Arc<PostgresPersistence>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut interval = time::interval(POLL_INTERVAL);
+    interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    while !stopping(&stop) {
+        tokio::select! {
+            biased;
+            _ = stop.changed() => return,
+            _ = interval.tick() => {}
+        }
+        tokio::select! {
+            biased;
+            _ = stop.changed() => return,
+            result = time::timeout(DRAIN_LIMIT, repository.reconcile_codex_queue()) => match result {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => log_error(error),
+                Err(_) => tracing::debug!(target: "linex_manager", "codex_queue_reconciliation_timeout"),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

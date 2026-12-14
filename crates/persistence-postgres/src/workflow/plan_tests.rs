@@ -107,6 +107,7 @@ pub(super) async fn run(f: &Fixture) {
     tx.commit().await.unwrap();
     verify_pinned_merge_settings_plan(f, project, task).await;
     verify_api_keyset(f, project).await;
+    verify_codex_queue_plan(f, task).await;
     assert_eq!(
         WorkflowRepository::reconstruct_execution(f.second.as_ref(), f.source, task, execution)
             .await
@@ -114,6 +115,24 @@ pub(super) async fn run(f: &Fixture) {
             .phase,
         ExecutionPhase::Succeeded
     );
+}
+
+async fn verify_codex_queue_plan(f: &Fixture, after: TaskId) {
+    const EXPLAIN_QUEUE_PAGE: &str = concat!("EXPLAIN ", include_str!("codex_queue_page.sql"));
+    let org = f.owner.organization_id();
+    let mut tx =
+        crate::context::begin_codex_queue_tenant(&f.first.pool, org, CorrelationId::generate())
+            .await
+            .unwrap();
+    let plan = sqlx::query_scalar::<_, String>(EXPLAIN_QUEUE_PAGE)
+        .bind(org.as_uuid())
+        .bind(after.as_uuid())
+        .bind(16_i64)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap()
+        .join("\n");
+    assert!(plan.contains("tasks_codex_queue"), "{plan}");
 }
 
 async fn verify_pinned_merge_settings_plan(f: &Fixture, project: ProjectId, task: TaskId) {

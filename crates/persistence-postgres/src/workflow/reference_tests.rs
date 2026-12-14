@@ -92,7 +92,7 @@ pub(super) async fn run(f: &Fixture) {
     let error=sqlx::query("INSERT INTO linex.executions(id,organization_id,project_id,task_id,attempt_number,attempt_type,origin,snapshot_id,settings_revision_id,settings_number,retention_days,requested_cli,credential_version_id,created_at) SELECT $1,organization_id,project_id,task_id,attempt_number+200,'retry','manager',snapshot_id,settings_revision_id,settings_number,retention_days,requested_cli,$2,clock_timestamp() FROM linex.executions WHERE id=$3").bind(ExecutionId::generate().as_uuid()).bind(DomainEventId::generate().as_uuid()).bind(id.as_uuid()).execute(&mut *tx).await.unwrap_err();
     assert_eq!(
         error.as_database_error().unwrap().code().as_deref(),
-        Some("23514")
+        Some("23503")
     );
     tx.rollback().await.unwrap();
     let mut tx = crate::context::begin_active_tenant(&f.first.pool, f.grant.tenant_context())

@@ -228,12 +228,16 @@ fn start_background_tasks(
     persistence: Option<Arc<PostgresPersistence>>,
     ingestion: Option<linex_application::plane_ingestion::PlaneDeliveryProcessor>,
     stop: tokio::sync::watch::Receiver<bool>,
-) -> [Option<tokio::task::JoinHandle<()>>; 3] {
+) -> [Option<tokio::task::JoinHandle<()>>; 4] {
     [
         persistence
             .clone()
             .map(|repository| tokio::spawn(task_jobs::run(repository, stop.clone()))),
-        persistence.map(|repository| tokio::spawn(provider_outbox::run(repository, stop.clone()))),
+        persistence
+            .clone()
+            .map(|repository| tokio::spawn(provider_outbox::run(repository, stop.clone()))),
+        persistence
+            .map(|repository| tokio::spawn(task_jobs::reconcile_codex(repository, stop.clone()))),
         ingestion.map(|processor| tokio::spawn(run_plane_ingestion(processor, stop))),
     ]
 }

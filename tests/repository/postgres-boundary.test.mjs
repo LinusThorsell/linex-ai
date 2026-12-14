@@ -98,8 +98,21 @@ test('fixed M2R.1 policy remains immutable while generated evidence includes lat
   assert.equal(observations.routine_definitions.length, 15);
   assert.equal(observations.trigger_definitions.length, 0);
   assert.equal(observations.rust_call_sites.length, 0);
-  assert.equal(observations.rls_policy_references.length, 251);
-  assert.equal(observations.final_rls_policies.length, 244);
+  assert.equal(observations.rls_policy_references.length, 264);
+  assert.equal(observations.final_rls_policies.length, 257);
+  assert.deepEqual(
+    observations.final_rls_policies
+      .filter(({ table }) => table === 'linex.codex_refresh_current')
+      .map(({ name }) => name)
+      .sort(),
+    [
+      'codex_refresh_execution_read',
+      'codex_refresh_insert',
+      'codex_refresh_owner_read',
+      'codex_refresh_rotation',
+      'codex_refresh_update',
+    ],
+  );
   assert.deepEqual(
     observations.final_rls_policies
       .filter(({ table }) => table === 'linex.codex_device_attempts')

@@ -305,6 +305,13 @@
               "null"
             ]
           },
+          "last_success_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "masked_identity": {
             "type": [
               "string",
@@ -314,6 +321,21 @@
           "plan": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "resets_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "used_percent": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }

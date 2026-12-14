@@ -1,5 +1,6 @@
 //! Codex connection policy, safe projections and storage boundary.
 
+pub mod execution;
 pub mod service;
 
 use linex_domain::{
@@ -180,6 +181,33 @@ pub struct ActiveCredential {
     pub metadata: CredentialMetadata,
     pub health: ConnectionHealth,
     pub checked_at: UtcTimestamp,
+    pub last_success_at: Option<UtcTimestamp>,
+    pub rate: execution::RateObservation,
+}
+
+pub struct CredentialTestCheckout {
+    pub version: CredentialVersionId,
+    pub kind: CodexCredentialKind,
+    pub binding: CredentialBinding,
+    pub envelope: EncryptedCredential,
+    pub generation: i64,
+    pub observed: i64,
+    pub issued: i64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CredentialCheck {
+    pub health: ConnectionHealth,
+    pub rate: execution::RateObservation,
+}
+
+impl From<ConnectionHealth> for CredentialCheck {
+    fn from(health: ConnectionHealth) -> Self {
+        Self {
+            health,
+            rate: execution::RateObservation::default(),
+        }
+    }
 }
 
 pub struct CredentialCandidate {
@@ -318,13 +346,13 @@ pub trait CodexCredentialRepository: Send + Sync {
         &self,
         authority: ConnectionAuthority,
         expected_revision: i64,
-    ) -> BoxFuture<'_, Result<(ActiveCredential, EncryptedCredential), TenancyFailure>>;
+    ) -> BoxFuture<'_, Result<CredentialTestCheckout, TenancyFailure>>;
     fn record_test(
         &self,
         authority: ConnectionAuthority,
         expected_revision: i64,
-        version: CredentialVersionId,
-        health: ConnectionHealth,
+        checkout: CredentialTestCheckout,
+        check: CredentialCheck,
     ) -> BoxFuture<'_, Result<CredentialStatus, TenancyFailure>>;
     fn remove_credential(
         &self,

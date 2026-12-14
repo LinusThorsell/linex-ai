@@ -91,8 +91,11 @@ export type CodexHealthResponse = {
   health: string;
   kind: string;
   last_four?: string | null;
+  last_success_at?: string | null;
   masked_identity?: string | null;
   plan?: string | null;
+  resets_at?: string | null;
+  used_percent?: number | null;
 };
 
 export type ConnectGitInstallationRequest = {

@@ -76,12 +76,15 @@ impl CodexAuthProvider for FakeCodex {
         })
     }
 
-    fn check_chatgpt<'a>(&'a self, bundle: &'a ProtocolSecret) -> BoxFuture<'a, ConnectionHealth> {
+    fn check_chatgpt<'a>(
+        &'a self,
+        bundle: &'a ProtocolSecret,
+    ) -> BoxFuture<'a, linex_application::codex_credentials::CredentialCheck> {
         Box::pin(async move {
             if bundle.expose() == BUNDLE {
-                ConnectionHealth::Healthy
+                ConnectionHealth::Healthy.into()
             } else {
-                ConnectionHealth::Denied
+                ConnectionHealth::Denied.into()
             }
         })
     }

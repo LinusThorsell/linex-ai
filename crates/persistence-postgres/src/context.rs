@@ -40,6 +40,8 @@ const INSTALL_CONTEXT: &str = "SELECT \
     pg_catalog.set_config('linex.provider_checkpoint_id', '', true), \
     pg_catalog.set_config('linex.credential_rotation', '', true), \
     pg_catalog.set_config('linex.codex_cleanup_attempt', '', true), \
+    pg_catalog.set_config('linex.codex_use_version', '', true), \
+    pg_catalog.set_config('linex.codex_use_execution', '', true), \
     pg_catalog.set_config('linex.codex_cleanup_owner', '', true)";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -609,6 +611,13 @@ pub(crate) async fn begin_tenant(
 
 /// Starts an ordinary user transaction by locking and rechecking the actor
 /// before any organization or project row can be locked.
+pub(crate) async fn begin_codex_use(
+    pool: &PgPool,
+    scope: linex_application::codex_credentials::execution::ExecutionCredentialScope,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    begin_with_context(pool, ContextValues::tenant(scope.tenant_context())).await
+}
+
 pub(crate) async fn begin_active_tenant(
     pool: &PgPool,
     context: TenantContext,
@@ -833,4 +842,35 @@ pub(crate) async fn begin_reconciliation(
         .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
     enter_reconciliation(&mut tx, route).await?;
     Ok(tx)
+}
+
+pub(crate) async fn begin_codex_queue_dispatch(
+    pool: &PgPool,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let mut values = ContextValues::identity(IdentityOperation::SessionProtocol);
+    values.mode = "codex_queue_dispatch";
+    values.bootstrap_operation = "";
+    values.system_actor = "manager";
+    begin_with_context(pool, values).await
+}
+
+pub(crate) async fn begin_codex_queue_tenant(
+    pool: &PgPool,
+    organization: OrganizationId,
+    correlation: CorrelationId,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    begin_with_context(
+        pool,
+        ContextValues {
+            mode: "tenant",
+            organization_id: organization.to_string(),
+            user_id: String::new(),
+            system_actor: "manager",
+            platform_admin_id: String::new(),
+            correlation_id: correlation.to_string(),
+            bootstrap_operation: "",
+            eligible_email: "",
+        },
+    )
+    .await
 }

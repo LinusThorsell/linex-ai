@@ -69,28 +69,25 @@ impl CodexCredentialService {
         authority: ConnectionAuthority,
         expected_revision: i64,
     ) -> Result<CredentialStatus, CredentialFailure> {
-        let (active, envelope) = self
+        let checkout = self
             .repository
             .checkout_for_test(authority.clone(), expected_revision)
             .await?;
-        let kind = active.metadata.kind();
-        let associated = binding(
-            authority.organization_id()?,
-            active.version,
-            kind.credential_type(),
-        )?;
-        let health = match self.encryption.decrypt(associated, &envelope) {
-            Ok(secret) => match active.metadata {
-                CredentialMetadata::ApiKey { .. } => match ApiKey::new(secret) {
-                    Ok(key) => self.provider.check_api_key(&key).await,
-                    Err(_) => ConnectionHealth::InvalidResponse,
+        let check = match self
+            .encryption
+            .decrypt(checkout.binding, &checkout.envelope)
+        {
+            Ok(secret) => match checkout.kind {
+                super::CodexCredentialKind::ApiKey => match ApiKey::new(secret) {
+                    Ok(key) => self.provider.check_api_key(&key).await.into(),
+                    Err(_) => ConnectionHealth::InvalidResponse.into(),
                 },
-                CredentialMetadata::ChatGpt { .. } => self.provider.check_chatgpt(&secret).await,
+                super::CodexCredentialKind::ChatGpt => self.provider.check_chatgpt(&secret).await,
             },
-            Err(_) => ConnectionHealth::Unavailable,
+            Err(_) => ConnectionHealth::Unavailable.into(),
         };
         self.repository
-            .record_test(authority, expected_revision, active.version, health)
+            .record_test(authority, expected_revision, checkout, check)
             .await
             .map_err(Into::into)
     }
