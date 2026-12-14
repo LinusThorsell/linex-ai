@@ -527,6 +527,14 @@ fn github_router() -> Router<AuthState> {
                         .fallback(method_not_allowed),
                 )
                 .route(
+                    &format!("{prefix}/discoveries"),
+                    post(g::authorization::discovery::start).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{prefix}/discoveries/{{discovery_id}}"),
+                    get(g::authorization::discovery::read).fallback(method_not_allowed),
+                )
+                .route(
                     &format!("{prefix}/{{connection_id}}"),
                     get(g::read).delete(g::remove).fallback(method_not_allowed),
                 )

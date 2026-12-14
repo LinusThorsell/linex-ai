@@ -13,8 +13,8 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 26;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 26;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 27;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 27;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
@@ -69,6 +69,8 @@ const MIGRATION_24: &str =
 const MIGRATION_25: &str = include_str!("../../../migrations/00000000000025_codex_credentials.sql");
 const MIGRATION_26: &str =
     include_str!("../../../migrations/00000000000026_codex_execution_credentials.sql");
+const MIGRATION_27: &str =
+    include_str!("../../../migrations/00000000000027_github_installation_discovery.sql");
 
 // Independently pinned from Git commit 83647b5. These are deliberately not
 // derived from Git, the current migration files, or SQLx's embedded migrator.
@@ -278,6 +280,13 @@ pub(crate) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("codex execution credentials"),
             MigrationType::Simple,
             MIGRATION_26.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            27,
+            Cow::Borrowed("github installation discovery"),
+            MigrationType::Simple,
+            MIGRATION_27.into_sql_str(),
             false,
         ),
     ]);

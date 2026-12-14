@@ -7,6 +7,10 @@ import {
   adminReadGitConnection,
   connectGitInstallation,
   adminConnectGitInstallation,
+  startGitInstallationDiscovery,
+  adminStartGitInstallationDiscovery,
+  readGitInstallationDiscovery,
+  adminReadGitInstallationDiscovery,
   refreshGitInstallation,
   adminRefreshGitInstallation,
   removeGitConnection,
@@ -21,6 +25,8 @@ import {
 import type {
   ConnectGitInstallationRequest,
   GitAuthorizationResponse,
+  StartGitDiscoveryResponse,
+  GitDiscoveryResponse,
   GitConnectionResponse,
   GitConnectionPageResponse,
   GitRepositoryPageResponse,
@@ -112,6 +118,42 @@ export function loadGitOperation(
     access.administrative
       ? adminReadGitOperation({ ...options, headers: { 'X-Linex-Admin-Reason': access.reason } })
       : readGitOperation(options),
+  );
+}
+export function beginGitDiscovery(org: string, key: string, access: GitAccess, current: Current) {
+  return mutate<StartGitDiscoveryResponse>(current, (csrf) => {
+    const options = {
+      client: managerClient,
+      path: { organization_id: org },
+      body: {},
+      headers: { 'X-CSRF-Token': csrf, 'Idempotency-Key': key },
+    };
+    return access.administrative
+      ? adminStartGitInstallationDiscovery({
+          ...options,
+          headers: { ...options.headers, 'X-Linex-Admin-Reason': access.reason },
+        })
+      : startGitInstallationDiscovery(options);
+  });
+}
+export function loadGitDiscovery(
+  org: string,
+  discoveryId: string,
+  access: GitAccess,
+  cursor?: string,
+) {
+  const options = {
+    client: managerClient,
+    path: { organization_id: org, discovery_id: discoveryId },
+    query: cursor ? { limit: 25, cursor } : { limit: 25 },
+  };
+  return read<GitDiscoveryResponse>(
+    access.administrative
+      ? adminReadGitInstallationDiscovery({
+          ...options,
+          headers: { 'X-Linex-Admin-Reason': access.reason },
+        })
+      : readGitInstallationDiscovery(options),
   );
 }
 export function beginGitInstallation(

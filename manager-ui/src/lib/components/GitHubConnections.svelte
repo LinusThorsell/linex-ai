@@ -12,6 +12,7 @@
     GitRepositoryResponse,
     GitOperationResponse,
     GitAuthorizationResponse,
+    GitDiscoveryResponse,
   } from '$lib/api/generated/types.gen';
   import {
     loadCurrentOrganizations,
@@ -20,6 +21,8 @@
   } from '$lib/api/organizations';
   import {
     beginGitInstallation,
+    beginGitDiscovery,
+    loadGitDiscovery,
     refreshGitInstallationSelection,
     loadGitConnections,
     loadGitConnection,
@@ -53,10 +56,12 @@
   let { administrative = false }: { administrative?: boolean } = $props();
   const breadcrumbs = getBreadcrumbLabelState();
   const organizationId = $derived(page.params.organization_id ?? '');
+  const discoveryId = $derived(page.url.searchParams.get('discovery') ?? '');
   type Scope = {
     organizationId: string;
     generation: number;
     pathname: string;
+    discoveryId: string;
     administrative: boolean;
     reason: string;
     connectionId?: string;
@@ -71,6 +76,9 @@
   let connections = $state.raw<GitConnectionResponse[]>([]);
   let nextCursor = $state<string>();
   let authorizationAvailable = $state<boolean>();
+  let discoveryAvailable = $state(false);
+  let discovery = $state.raw<GitDiscoveryResponse>();
+  let chosenInstallation = $state('');
   let authorityRevoked = $state(false);
   let selectedId = $state('');
   let detail = $state<GitConnectionResponse>();
@@ -98,6 +106,12 @@
   );
   const selected = $derived(detail?.id === selectedId ? detail : undefined);
   const selectedRepository = $derived(repositories.find((item) => item.id === repositoryId));
+  const projectSetupGuidance =
+    'Run project setup to verify the configured branch and automation readiness.';
+  const branchUnverified = $derived(
+    selectedRepository?.health === 'unchecked' && !!selectedRepository.checked_at,
+  );
+  const metadataOnlyResult = $derived(operation && isMetadataOnlyCheck(operation));
   const gitAccess: GitAccess = $derived(
     administrative ? { administrative: true, reason: authorizedReason } : { administrative: false },
   );
@@ -107,6 +121,7 @@
       organizationId,
       generation,
       pathname: page.url.pathname,
+      discoveryId,
       administrative,
       reason: authorizedReason,
       connectionId,
@@ -117,6 +132,7 @@
       scope.generation === generation &&
       scope.organizationId === organizationId &&
       scope.pathname === page.url.pathname &&
+      scope.discoveryId === discoveryId &&
       scope.administrative === administrative &&
       scope.reason === authorizedReason &&
       (scope.connectionId === undefined || selectedId === scope.connectionId)
@@ -144,6 +160,9 @@
     installationId = '';
     removeOpen = false;
     authorizationAvailable = undefined;
+    discoveryAvailable = false;
+    discovery = undefined;
+    chosenInstallation = '';
     authorityRevoked = false;
   }
   function merge<T extends { id: string }>(rows: T[], incoming: T[]): T[] {
@@ -168,6 +187,9 @@
       connections = [];
       nextCursor = undefined;
       authorizationAvailable = undefined;
+      discoveryAvailable = false;
+      discovery = undefined;
+      chosenInstallation = '';
       selectedId = '';
       detail = undefined;
       repositories = [];
@@ -233,6 +255,7 @@
       if (!current(scope)) return;
     }
     loading = false;
+    if (canManage && scope.discoveryId) void resumeDiscovery(scope, scope.discoveryId);
   }
   async function openAdministration(event: SubmitEvent) {
     event.preventDefault();
@@ -258,6 +281,7 @@
       if (!current(scope)) return;
     }
     pending = undefined;
+    if (canManage && scope.discoveryId) void resumeDiscovery(scope, scope.discoveryId);
   }
   async function reloadConnections(scope: Scope) {
     const result = await loadGitConnections(scope.organizationId, gitAccess);
@@ -270,6 +294,7 @@
     connections = result.value.items;
     nextCursor = result.value.next_cursor ?? undefined;
     authorizationAvailable = result.value.authorization_available;
+    discoveryAvailable = result.value.discovery_available === true;
     if (selectedId && !connections.some((item) => item.id === selectedId)) {
       selectedId = '';
       detail = undefined;
@@ -327,6 +352,84 @@
   }
   async function connect(event: SubmitEvent) {
     event.preventDefault();
+    await submitInstallation(installationId, displayName);
+  }
+
+  async function startDiscovery() {
+    if (!canManage || !discoveryAvailable || busy) return;
+    const scope = capture();
+    pending = 'discover';
+    failure = undefined;
+    discovery = undefined;
+    chosenInstallation = '';
+    const result = await beginGitDiscovery(
+      scope.organizationId,
+      newIdempotencyKey(),
+      gitAccess,
+      () => current(scope),
+    );
+    if (!current(scope)) return;
+    if (!result.ok) {
+      await rejected(result, scope);
+      if (!current(scope)) return;
+    } else if (result.value.authorization_url) {
+      const destination = validGitHubAuthorizationUrl(result.value.authorization_url);
+      if (destination) {
+        window.location.assign(destination);
+        return;
+      }
+      failure = {
+        code: 'invalid_response',
+        message: 'Linex could not verify the GitHub authorization address.',
+      };
+    } else {
+      discovery = result.value.discovery;
+      await resumeDiscovery(scope, discovery.discovery_id);
+      if (!current(scope)) return;
+    }
+    pending = undefined;
+  }
+
+  async function resumeDiscovery(scope: Scope, id: string, cursor?: string) {
+    if (!current(scope)) return;
+    pending = 'discovery-status';
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const result = await loadGitDiscovery(scope.organizationId, id, gitAccess, cursor);
+      if (!current(scope)) return;
+      if (!result.ok) {
+        await rejected(result, scope);
+        if (!current(scope)) return;
+        break;
+      }
+      const previous = discovery;
+      discovery = result.value;
+      if (cursor && previous?.discovery_id === discovery.discovery_id) {
+        const ids = new Set(previous.installations.map((choice) => choice.installation_id));
+        discovery = {
+          ...discovery,
+          installations: [
+            ...previous.installations,
+            ...discovery.installations.filter((choice) => !ids.has(choice.installation_id)),
+          ],
+        };
+      }
+      if (discovery.state !== 'running' && discovery.state !== 'pending') break;
+      await new Promise<void>((done) => setTimeout(done, 500));
+      if (!current(scope)) return;
+    }
+    pending = undefined;
+  }
+
+  async function chooseInstallation(event: SubmitEvent) {
+    event.preventDefault();
+    const choice = discovery?.installations.find(
+      (item) => item.installation_id === chosenInstallation,
+    );
+    if (!choice) return;
+    await submitInstallation(choice.installation_id, choice.account_name);
+  }
+
+  async function submitInstallation(installation: string, name: string) {
     if (!canManage || !authorizationAvailable || busy) return;
     const scope = capture();
     pending = 'connect';
@@ -334,7 +437,7 @@
     success = undefined;
     const result = await beginGitInstallation(
       scope.organizationId,
-      { installation_id: installationId, display_name: displayName },
+      { installation_id: installation, display_name: name },
       newIdempotencyKey(),
       gitAccess,
       () => current(scope),
@@ -416,6 +519,14 @@
     }
     pending = undefined;
   }
+  function isMetadataOnlyCheck(result: GitOperationResponse) {
+    return (
+      result.kind === 'repository_check' &&
+      result.health === 'unchecked' &&
+      (result.state === 'succeeded' || result.state === 'failed')
+    );
+  }
+
   async function poll(scope: Scope, connection: string, operationId: string) {
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const result = await loadGitOperation(
@@ -433,7 +544,9 @@
       operation = result.value;
       if (['succeeded', 'failed', 'canceled'].includes(operation.state)) {
         success =
-          operation.state === 'succeeded' ? 'Repository access check completed.' : undefined;
+          operation.state === 'succeeded' || isMetadataOnlyCheck(operation)
+            ? 'Repository access check completed.'
+            : undefined;
         await loadDetail(scope, connection);
         if (!current(scope)) return;
         return;
@@ -638,53 +751,147 @@
           discovery or checking access. Existing metadata and removal remain available.</Alert.Description
         ></Alert.Root
       >{/if}
-    <form onsubmit={connect}>
-      <Card.Root
-        ><Card.Header
-          ><Card.Title><h2>Connect a GitHub installation</h2></Card.Title><Card.Description
-            >Install the Linex GitHub App with selected repositories, then enter its installation
-            ID. GitHub will confirm your identity and repository administration access. Human
-            sign-in permissions remain separate.</Card.Description
-          ></Card.Header
-        ><Card.Content
-          ><Field.Group
-            ><Field.Field
-              ><Field.Label for="github-name">Connection name</Field.Label><Input
-                id="github-name"
-                bind:ref={nameInput}
-                required
-                maxlength={128}
-                bind:value={displayName}
-                disabled={busy || !authorizationAvailable}
-              /></Field.Field
-            ><Field.Field
-              ><Field.Label for="github-installation">Installation ID</Field.Label><Input
-                id="github-installation"
-                required
-                inputmode="numeric"
-                pattern={'[1-9][0-9]{0,18}'}
-                maxlength={19}
-                autocomplete="off"
-                spellcheck="false"
-                bind:value={installationId}
-                disabled={busy || !authorizationAvailable}
-                aria-describedby="github-installation-help"
-              /><Field.Description id="github-installation-help"
-                >The number in the GitHub installation settings URL. This number alone does not
-                grant access.</Field.Description
-              ></Field.Field
-            ></Field.Group
-          ></Card.Content
-        ><Card.Footer
-          ><Button type="submit" disabled={busy || !authorizationAvailable}
-            >{#if pending === 'connect'}<Spinner
-                data-icon="inline-start"
-                aria-hidden="true"
-              />{/if}Continue with GitHub</Button
-          ></Card.Footer
-        ></Card.Root
-      >
-    </form>
+    {#if discoveryAvailable}
+      <Card.Root>
+        <Card.Header>
+          <Card.Title><h2>Choose a GitHub installation</h2></Card.Title>
+          <Card.Description>
+            Authorize the Linex GitHub App to see the accounts and organizations you can connect.
+          </Card.Description>
+        </Card.Header>
+        <Card.Content aria-live="polite">
+          {#if discovery?.state === 'succeeded' && discovery.installations.length}
+            <form onsubmit={chooseInstallation} class="grid gap-3">
+              <Field.Field>
+                <Field.Label for="github-discovered-installation">GitHub installation</Field.Label>
+                <NativeSelect.Root
+                  id="github-discovered-installation"
+                  bind:value={chosenInstallation}
+                  required
+                  disabled={busy}
+                >
+                  <NativeSelect.Option value="" disabled
+                    >Choose an account or organization</NativeSelect.Option
+                  >
+                  {#each discovery.installations as candidate (candidate.installation_id)}
+                    <NativeSelect.Option value={candidate.installation_id}>
+                      {candidate.account_name} · {candidate.installation_id}
+                    </NativeSelect.Option>
+                  {/each}
+                </NativeSelect.Root>
+              </Field.Field>
+              <Button type="submit" disabled={busy || !chosenInstallation}
+                >Connect selected installation</Button
+              >
+              {#if discovery.next_cursor}
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onclick={() => {
+                    if (discovery?.next_cursor)
+                      void resumeDiscovery(
+                        capture(),
+                        discovery.discovery_id,
+                        discovery.next_cursor,
+                      );
+                  }}>Load more installations</Button
+                >
+              {/if}
+            </form>
+          {:else if discovery?.state === 'succeeded'}
+            <p>
+              No eligible installations found. Install the Linex GitHub App on selected repositories
+              you administer, then try again.
+            </p>
+          {:else if discovery?.state === 'failed' || discovery?.state === 'canceled'}
+            <p>
+              {gitHealthGuidance[discovery.health] ??
+                'Linex could not list your installations. Try again.'}
+            </p>
+          {:else if discovery || pending === 'discovery-status'}
+            <p>Checking your GitHub installations.</p>
+          {/if}
+        </Card.Content>
+        <Card.Footer>
+          {#if !discovery || discovery.state === 'failed' || discovery.state === 'canceled' || (discovery.state === 'succeeded' && !discovery.installations.length)}
+            <Button type="button" disabled={busy} onclick={startDiscovery}
+              >Find installations with GitHub</Button
+            >
+          {:else if discovery.state === 'pending' || discovery.state === 'running'}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onclick={() => {
+                if (discovery) void resumeDiscovery(capture(), discovery.discovery_id);
+              }}>Refresh installation list</Button
+            >
+          {/if}
+        </Card.Footer>
+      </Card.Root>
+    {:else}
+      <form onsubmit={connect}>
+        <Card.Root
+          ><Card.Header
+            ><Card.Title><h2>Connect a GitHub installation</h2></Card.Title><Card.Description
+              >Install the Linex GitHub App on the GitHub account or organization that owns your
+              repositories. Choose <strong>Only select repositories</strong> and select the repositories
+              Linex can access.</Card.Description
+            ></Card.Header
+          ><Card.Content
+            ><Field.Group
+              ><Field.Field
+                ><Field.Label for="github-name">Connection name</Field.Label><Input
+                  id="github-name"
+                  bind:ref={nameInput}
+                  required
+                  maxlength={128}
+                  bind:value={displayName}
+                  disabled={busy || !authorizationAvailable}
+                  aria-describedby="github-connection-name-help"
+                /><Field.Description id="github-connection-name-help"
+                  >Pick a name you will recognize in Linex.</Field.Description
+                ></Field.Field
+              ><Field.Field
+                ><Field.Label for="github-installation">Installation ID</Field.Label><Input
+                  id="github-installation"
+                  required
+                  inputmode="numeric"
+                  pattern={'[1-9][0-9]{0,18}'}
+                  maxlength={19}
+                  autocomplete="off"
+                  spellcheck="false"
+                  bind:value={installationId}
+                  disabled={busy || !authorizationAvailable}
+                  aria-describedby="github-installation-help"
+                /><Field.Description id="github-installation-help"
+                  >On GitHub, open <a
+                    href="https://github.com/settings/installations"
+                    target="_blank"
+                    rel="noreferrer"
+                    >Installed GitHub Apps<span class="sr-only"> (opens in a new tab)</span></a
+                  >
+                  and click <strong>Configure</strong> next to the Linex GitHub App. For a GitHub
+                  organization, open its <strong>Settings → GitHub Apps</strong> first. Copy the
+                  number after
+                  <code>/settings/installations/</code> in the address bar. In
+                  <code>…/settings/installations/123456</code>, enter
+                  <code>123456</code>.</Field.Description
+                ></Field.Field
+              ></Field.Group
+            ></Card.Content
+          ><Card.Footer
+            ><Button type="submit" disabled={busy || !authorizationAvailable}
+              >{#if pending === 'connect'}<Spinner
+                  data-icon="inline-start"
+                  aria-hidden="true"
+                />{/if}Continue with GitHub</Button
+            ></Card.Footer
+          ></Card.Root
+        >
+      </form>
+    {/if}
     <Card.Root
       ><Card.Header
         ><Card.Action><Badge variant="outline">{connections.length} loaded</Badge></Card.Action
@@ -775,11 +982,15 @@
               <Badge
                 class="self-start"
                 variant={selectedRepository.health === 'ready' ? 'default' : 'secondary'}
-                >{gitHealthLabels[selectedRepository.health] ?? 'Unknown status'}</Badge
+                >{branchUnverified
+                  ? 'Branch readiness unverified'
+                  : (gitHealthLabels[selectedRepository.health] ?? 'Unknown status')}</Badge
               >
               <p>
-                {gitHealthGuidance[selectedRepository.health] ??
-                  'Refresh this connection before using the repository.'}
+                {branchUnverified
+                  ? projectSetupGuidance
+                  : (gitHealthGuidance[selectedRepository.health] ??
+                    'Refresh this connection before using the repository.')}
               </p>
               <p class="text-muted-foreground text-sm">
                 Default branch: {selectedRepository.default_branch ?? 'No default branch'}
@@ -825,12 +1036,18 @@
               : 'Repository access check'} · {operation.id}</Card.Description
           ></Card.Header
         ><Card.Content class="flex flex-col gap-3"
-          ><p>
-            Status: {operation.state}. {gitHealthLabels[operation.health] ?? 'Unknown status'}.
-          </p>
-          <p>
-            {gitHealthGuidance[operation.health] ?? 'Refresh the operation to inspect its result.'}
-          </p>
+          >{#if metadataOnlyResult}
+            <p>Repository access and App permissions confirmed.</p>
+            <p>{projectSetupGuidance}</p>
+          {:else}
+            <p>
+              Status: {operation.state}. {gitHealthLabels[operation.health] ?? 'Unknown status'}.
+            </p>
+            <p>
+              {gitHealthGuidance[operation.health] ??
+                'Refresh the operation to inspect its result.'}
+            </p>
+          {/if}
           {#if operation.retry_at}<p>
               Retry after {new Date(operation.retry_at).toLocaleString()}.
             </p>{/if}</Card.Content

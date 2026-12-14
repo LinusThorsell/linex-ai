@@ -10,4 +10,4 @@ mod oauth;
 pub use app::{
     GITHUB_APP_API_VERSION, GitHubAppAdapter, GitHubAppFactory, GitHubAppWebhookVerifier,
 };
-pub use oauth::{GitHubOAuthAdapter, GitHubOAuthEndpoints};
+pub use oauth::{GITHUB_OAUTH_ISSUER, GitHubOAuthAdapter, GitHubOAuthEndpoints};

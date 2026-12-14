@@ -10,6 +10,9 @@ use zeroize::Zeroizing;
 
 use crate::dto::{EmailResponse, TokenExchangeResponse, UserResponse};
 
+/// Exact authorization-response issuer published by GitHub.com for both OAuth clients.
+pub const GITHUB_OAUTH_ISSUER: &str = "https://github.com/login/oauth";
+
 const REQUIRED_SCOPES: [&str; 2] = ["read:user", "user:email"];
 const TOKEN_BODY_LIMIT: usize = 64 * 1024;
 const PROFILE_BODY_LIMIT: usize = 256 * 1024;

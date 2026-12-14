@@ -77,6 +77,8 @@ async function common(page: Page, role = 'owner') {
       });
     }
     if (pathname === '/api/v1/auth/csrf-token') return json(route, { csrf_token: 'c'.repeat(43) });
+    if (route.request().method() === 'GET' && pathname.endsWith('/connections/github'))
+      return json(route, { items: [], next_cursor: null, authorization_available: true });
     return json(
       route,
       {

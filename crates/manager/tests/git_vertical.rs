@@ -12,14 +12,16 @@ use linex_application::{
     SessionIssuer, SessionVerifierHash, authorize_platform_administrator,
     git_connections::{
         APP_PERMISSIONS,
+        discovery::GitDiscoveryService,
         service::{GitConnectionService, GitInstallationFactory},
     },
     ports::providers::{
-        EffectCertainty, ExternalId, FailureKind, GitInstallationAccess, GitInstallationProvider,
-        InstallationAuthorization, InstallationRequestTarget, InstallationSnapshot,
-        InstalledRepository, Observation, Operation, ProviderFailure, ProviderKind,
-        ProviderMetadata, ProviderResult, RateObservation, RefName, RepositoryInspection,
-        RepositorySelection, Resource, ResourceScope, UntrustedText,
+        EffectCertainty, ExternalId, FailureKind, GitInstallationAccess,
+        GitInstallationDiscoveryAccess, GitInstallationProvider, InstallationAuthorization,
+        InstallationCandidate, InstallationDiscoveryScope, InstallationRequestTarget,
+        InstallationSnapshot, InstalledRepository, Observation, Operation, ProviderFailure,
+        ProviderKind, ProviderMetadata, ProviderResult, RateObservation, RefName,
+        RepositoryInspection, RepositorySelection, Resource, ResourceScope, UntrustedText,
     },
 };
 use linex_domain::{
@@ -123,6 +125,37 @@ fn repository(scope: &ResourceScope, id: &str) -> InstalledRepository {
     }
 }
 impl GitInstallationProvider for Provider {
+    fn discover_installations<'a>(
+        &'a self,
+        context: linex_application::TenantContext,
+        scope: InstallationDiscoveryScope,
+        auth: InstallationAuthorization,
+        access: &'a dyn GitInstallationDiscoveryAccess,
+    ) -> BoxFuture<'a, ProviderResult<Vec<InstallationCandidate>>> {
+        Box::pin(async move {
+            let linex_domain::Actor::User(actor) = context.actor() else {
+                return Err(failure());
+            };
+            if self.actors.get(&actor) != Some(&auth.expected_actor.get())
+                || auth.code.expose() != CODE.as_bytes()
+            {
+                return Err(failure());
+            }
+            let reservation = access.authorize(context, scope).await?;
+            access
+                .observe(scope, reservation, RateObservation::default(), false)
+                .await?;
+            access.recheck(context, scope).await?;
+            Ok(Observation {
+                value: vec![InstallationCandidate {
+                    installation_id: ExternalId::new("9007199254740993").unwrap(),
+                    account_name: UntrustedText::new("fixture-account").unwrap(),
+                }],
+                metadata: metadata(Operation::GitInstallationAuthorization),
+            })
+        })
+    }
+
     fn installation_authorization_url(
         &self,
         state: &ProtocolSecret,
@@ -208,7 +241,7 @@ impl GitInstallationProvider for Provider {
             self.access.recheck(context, &r.scope, &target).await?;
             Ok(Observation {
                 value: RepositoryInspection {
-                    initialized: Some(true),
+                    initialized: (r.id.as_str() != "9007199254740994").then_some(true),
                     repository: repository(&r.scope, r.id.as_str()),
                     permissions: APP_PERMISSIONS.to_vec(),
                 },
@@ -280,15 +313,18 @@ async fn send_body(
     }
 }
 async fn session(p: &PostgresPersistence, user: UserId, byte: u8) -> String {
+    let id = SessionId::generate();
+    let mut verifier = [byte; 32];
+    verifier[..16].copy_from_slice(id.as_uuid().as_bytes());
     p.issue(SessionIssue {
-        id: SessionId::generate(),
+        id,
         user_id: user,
-        verifier_hash: SessionVerifierHash::new(hash_secret(b"human-session", &[byte; 32])),
+        verifier_hash: SessionVerifierHash::new(hash_secret(b"human-session", &verifier)),
         csrf_token: CsrfToken::new([0x43; 32]),
     })
     .await
     .unwrap();
-    format!("linex_session={}", URL_SAFE_NO_PAD.encode([byte; 32]))
+    format!("linex_session={}", URL_SAFE_NO_PAD.encode(verifier))
 }
 struct Fixture {
     p: Arc<PostgresPersistence>,
@@ -385,8 +421,11 @@ impl Fixture {
                 first_membership_id: MembershipId::generate(),
                 first_owner_email: NormalizedEmail::new("git-api-owner@example.invalid").unwrap(),
                 idempotency: IdempotencyInput {
-                    key_hash: [71; 32],
-                    request_fingerprint: [72; 32],
+                    key_hash: hash_secret(b"git-vertical-org-key", org.as_uuid().as_bytes()),
+                    request_fingerprint: hash_secret(
+                        b"git-vertical-org-request",
+                        org.as_uuid().as_bytes(),
+                    ),
                 },
             },
         )
@@ -433,6 +472,10 @@ impl Fixture {
             &[44_001],
         )
         .unwrap();
+        auth.github_discovery = Some(Arc::new(GitDiscoveryService {
+            connections: service.clone(),
+            repository: p.clone(),
+        }));
         auth.github_connections = Some(service);
         auth.tasks = Some(linex_manager::http::tasks::TaskApi::new(
             p.clone(),
@@ -658,6 +701,149 @@ async fn git_connection_vertical_contract() {
         StatusCode::NOT_FOUND
     );
     f.p.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+async fn github_installation_discovery_http_contract() {
+    let f = Fixture::new().await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        installation_discovery_contract(&f),
+    )
+    .await
+    .expect("the GitHub discovery callback and read must complete");
+    f.p.close().await;
+}
+
+async fn installation_discovery_contract(f: &Fixture) {
+    let path = format!("{}/discoveries", f.path());
+    let started = send(
+        &f.app,
+        "POST",
+        &path,
+        &f.owner,
+        Some(json!({})),
+        &[("Idempotency-Key", "git-discovery-vertical")],
+    )
+    .await;
+    assert_eq!(started.status, StatusCode::ACCEPTED);
+    let id = started.body["discovery"]["discovery_id"].as_str().unwrap();
+    let status_path = format!("{path}/{id}");
+    let callback = callback_path(&started);
+    let protocol = app_cookie(&started);
+    let wrong = send(
+        &f.app,
+        "GET",
+        &callback,
+        &format!("{}; {protocol}", f.other),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(
+        wrong.headers["location"],
+        "http://localhost:3000/connections/github/complete"
+    );
+    assert_eq!(
+        send(&f.app, "GET", &status_path, &f.other, None, &[])
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let completed = send(
+        &f.app,
+        "GET",
+        &callback,
+        &format!("{}; {protocol}", f.owner),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(completed.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        completed.headers["location"].to_str().unwrap(),
+        format!(
+            "http://localhost:3000/organizations/{}/connections/github?discovery={id}",
+            f.org
+        )
+    );
+    let choice = f.poll(&status_path, &f.owner, &[]).await;
+    assert_eq!(choice["state"], "succeeded");
+    assert_eq!(
+        choice["installations"],
+        json!([{"account_name":"fixture-account","installation_id":"9007199254740993"}])
+    );
+    let connections = send(&f.app, "GET", &f.path(), &f.owner, None, &[]).await;
+    assert_eq!(connections.body["discovery_available"], true);
+    assert_eq!(connections.body["items"], json!([]));
+    metadata_only_repository_check(f).await;
+}
+
+async fn metadata_only_repository_check(f: &Fixture) {
+    let path = f.path();
+    let connected = send(
+        &f.app,
+        "POST",
+        &path,
+        &f.owner,
+        Some(json!({"installation_id":"123","display_name":"Metadata-only check"})),
+        &[("Idempotency-Key", "git-discovery-connect")],
+    )
+    .await;
+    assert_eq!(connected.status, StatusCode::ACCEPTED);
+    let id = connected.body["connection"]["id"].as_str().unwrap();
+    let item = format!("{path}/{id}");
+    let authorization = connected.body["operation"]["id"].as_str().unwrap();
+    let callback = callback_path(&connected);
+    let cookie = format!("{}; {}", f.owner, app_cookie(&connected));
+    assert_eq!(
+        send(&f.app, "GET", &callback, &cookie, None, &[])
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        f.poll(&format!("{item}/operations/{authorization}"), &f.owner, &[])
+            .await["state"],
+        "succeeded"
+    );
+    let checked = send(
+        &f.app,
+        "POST",
+        &format!("{item}/checks"),
+        &f.owner,
+        Some(json!({"repository_id":"9007199254740994"})),
+        &[
+            ("Idempotency-Key", "git-discovery-metadata-check"),
+            ("If-Match", "\"rev-2\""),
+        ],
+    )
+    .await;
+    assert_eq!(checked.status, StatusCode::ACCEPTED);
+    let operation = checked.body["id"].as_str().unwrap();
+    let result = f
+        .poll(&format!("{item}/operations/{operation}"), &f.owner, &[])
+        .await;
+    assert_eq!(result["state"], "succeeded");
+    assert_eq!(result["health"], "unchecked");
+    let catalog = send(
+        &f.app,
+        "GET",
+        &format!("{item}/repositories"),
+        &f.owner,
+        None,
+        &[],
+    )
+    .await;
+    let checked = catalog.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "9007199254740994")
+        .unwrap();
+    assert_eq!(checked["health"], "unchecked");
+    assert!(checked["checked_at"].is_string());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

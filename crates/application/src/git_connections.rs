@@ -1,6 +1,7 @@
 //! Git installation policy. Routing identity is never connection authority.
 //!
 //! Endpoint spellings, request/response payloads and credentials stay in adapters.
+pub mod discovery;
 pub mod lifecycle;
 pub mod service;
 pub mod state;

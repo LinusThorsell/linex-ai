@@ -218,7 +218,7 @@ impl GitConnectionService {
     }
 }
 
-struct UrlOnly;
+pub(super) struct UrlOnly;
 impl GitInstallationAccess for UrlOnly {
     fn authorize<'a>(
         &'a self,
@@ -246,7 +246,9 @@ impl GitInstallationAccess for UrlOnly {
     }
 }
 
-fn tenant_context(authority: &ConnectionAuthority) -> Result<TenantContext, TenancyFailure> {
+pub(super) fn tenant_context(
+    authority: &ConnectionAuthority,
+) -> Result<TenantContext, TenancyFailure> {
     Ok(TenantContext::new(
         authority.organization_id()?,
         Actor::User(authority.actor()),
@@ -478,7 +480,7 @@ impl GitInstallationAccess for Session {
         })
     }
 }
-fn map_failure(error: TenancyFailure) -> ProviderFailure {
+pub(super) fn map_failure(error: TenancyFailure) -> ProviderFailure {
     failure(match error {
         TenancyFailure::Forbidden
         | TenancyFailure::NotFound
@@ -487,7 +489,7 @@ fn map_failure(error: TenancyFailure) -> ProviderFailure {
         _ => FailureKind::Permanent,
     })
 }
-fn failure(kind: FailureKind) -> ProviderFailure {
+pub(super) fn failure(kind: FailureKind) -> ProviderFailure {
     ProviderFailure {
         kind,
         certainty: EffectCertainty::Rejected,

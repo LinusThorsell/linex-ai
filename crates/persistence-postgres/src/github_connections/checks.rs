@@ -493,14 +493,8 @@ pub(super) async fn finish(
     else {
         return Err(TenancyFailure::InvalidInput);
     };
+    let state = outcome.operation_state().as_str();
     let outcome = outcome.into_parts();
-    let state = if outcome.retry_seconds.is_some() {
-        "pending"
-    } else if outcome.health == GitHealthCode::Ready {
-        "succeeded"
-    } else {
-        "failed"
-    };
     let limits = super::budget::retry_deadline(&mut tx, &l).await?;
     sqlx::query("UPDATE linex.github_connection_operations SET state=$4,health=$5,lease_until=NULL,retry_at=CASE WHEN $6::bigint IS NOT NULL THEN GREATEST(clock_timestamp()+$6*interval '1 second',$7::timestamptz) WHEN $5='rate_limited' THEN $7::timestamptz ELSE NULL END,finished_at=CASE WHEN $4='pending' THEN NULL ELSE clock_timestamp() END WHERE organization_id=$1 AND connection_id=$2 AND id=$3")
         .bind(org.as_uuid()).bind(l.connection_id.as_uuid()).bind(l.operation_id.as_uuid()).bind(state).bind(outcome.health.as_str()).bind(outcome.retry_seconds.map(i64::from)).bind(limits.as_offset_datetime()).execute(&mut *tx).await.map_err(unavailable)?;

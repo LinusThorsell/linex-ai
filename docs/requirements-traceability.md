@@ -306,6 +306,34 @@ the implementation/regression/verification mapping for every self-review finding
 M3.3 is complete with no unresolved acceptance gap. Live-provider tests were not
 run; they are explicitly optional and no live-provider qualification is claimed.
 
+### GitHub installation discovery follow-up
+
+[ADR-0039](adr/0039-github-installation-discovery-before-selection.md) adds
+listing eligible installations after GitHub consent. The selected installation
+continues through the M3.3 verification path before Linex creates a connection.
+
+| Requirement         | Implementation and verification                                                                                                                                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GH-01 / AUTH-01     | GitHub App adapter tests verify the exact actor, configured App, selected-repository grant and repository administration. Run `make test-unit`.                                                                 |
+| AUTH-02–05 / SEC-01 | HTTP tests cover browser proof binding and callback issuer checks. PostgreSQL contracts cover actor and organization isolation, proof replay, replica claims and expiry. Run `make test-unit test-integration`. |
+| API / UI / TEST-01  | Generated API and browser tests cover exact installation IDs, choosing by account, and delayed results after an organization switch. Run `make generate-check test-e2e`.                                        |
+
+Forward migration **27** follows the Codex execution credential migration.
+`postgres_m3_3_1_upgrade_contract` preserves existing connections when upgrading
+from 26. The credential retirement inventory includes pending discovery material.
+`github_installation_discovery_http_contract` exercises consent completion,
+actor isolation, and the private catalog through the HTTP session and PostgreSQL
+boundaries.
+
+A repository metadata check can succeed while branch readiness remains
+unverified. Application, HTTP, and browser tests cover that result and keep
+project setup responsible for verifying branch readiness. The status correction
+uses the existing schema.
+
+The §8.1 organization checklist loads GitHub and Plane independently when Owner
+context is available. Browser regressions cover pagination, independent status
+and delayed results after switching organizations.
+
 ## M3.5 acceptance and review corrections
 
 M3.5 is implemented under [ADR-0020](adr/0020-immutable-project-settings.md),

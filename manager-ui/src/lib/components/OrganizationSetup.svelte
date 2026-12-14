@@ -1,17 +1,12 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-  import { afterNavigate, beforeNavigate } from '$app/navigation';
+  import { untrack } from 'svelte';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import type {
-    CurrentUserResponse,
-    OrganizationResponse,
-    GitConnectionResponse,
-    PlaneConnectionResponse,
-  } from '$lib/api/generated/types.gen';
+  import type { CurrentUserResponse, OrganizationResponse } from '$lib/api/generated/types.gen';
   import { loadGitConnections } from '$lib/api/github-connections';
   import { loadPlaneConnections } from '$lib/api/plane-connections';
-  import type { SafeApiFailure } from '$lib/api/client';
+  import { safeApiFailure, type SafeApiFailure } from '$lib/api/client';
+  import type { UiApiResult } from '$lib/api/organizations';
   import ApiFeedback from './ApiFeedback.svelte';
   import { Button } from './ui/button';
   import { Badge } from './ui/badge';
@@ -22,10 +17,19 @@
     user,
     owner,
   }: { organization: OrganizationResponse; user: CurrentUserResponse; owner: boolean } = $props();
-  let github = $state.raw<GitConnectionResponse[]>([]);
-  let plane = $state.raw<PlaneConnectionResponse[]>([]);
-  let failure = $state<SafeApiFailure>();
-  let loading = $state(true);
+  type ConnectionCheck =
+    | { status: 'checking' }
+    | { status: 'checked'; count: number }
+    | { status: 'unavailable'; failure: SafeApiFailure };
+  let github = $state<ConnectionCheck>({ status: 'checking' });
+  let plane = $state<ConnectionCheck>({ status: 'checking' });
+  const failure = $derived(
+    github.status === 'unavailable'
+      ? github.failure
+      : plane.status === 'unavailable'
+        ? plane.failure
+        : undefined,
+  );
   let generation = 0;
   type Scope = { organization: string; generation: number; path: string };
   function current(s: Scope) {
@@ -37,62 +41,75 @@
       owner
     );
   }
-  async function refresh() {
-    generation += 1;
-    github = [];
-    plane = [];
-    failure = undefined;
-    loading = true;
-    if (!owner) {
-      loading = false;
-      return;
-    }
-    const s = { organization: organization.id, generation, path: page.url.pathname };
+  async function countConnections<T extends { id: string }>(
+    scope: Scope,
+    read: (cursor?: string) => Promise<UiApiResult<{ items: T[]; next_cursor?: string | null }>>,
+    connected: (connection: T) => boolean,
+    publish: (result: ConnectionCheck) => void,
+  ) {
+    const observed: Record<string, boolean> = Object.create(null);
     let cursor: string | undefined;
     do {
-      const result = await loadGitConnections(s.organization, { administrative: false }, cursor);
-      if (!current(s)) return;
+      const result = await read(cursor);
+      if (!current(scope)) return;
       if (!result.ok) {
-        failure = result.failure;
-        loading = false;
+        publish({ status: 'unavailable', failure: result.failure });
         return;
       }
-      github = [
-        ...github,
-        ...result.value.items.filter((item) => !github.some((old) => old.id === item.id)),
-      ];
-      cursor = result.value.next_cursor ?? undefined;
-    } while (cursor);
-    do {
-      const result = await loadPlaneConnections(s.organization, cursor);
-      if (!current(s)) return;
-      if (!result.ok) {
-        failure = result.failure;
-        loading = false;
+      if (!Array.isArray(result.value?.items)) {
+        publish({ status: 'unavailable', failure: safeApiFailure(undefined) });
         return;
       }
-      plane = [
-        ...plane,
-        ...result.value.items.filter((item) => !plane.some((old) => old.id === item.id)),
-      ];
+      for (const item of result.value.items) observed[item.id] = connected(item);
       cursor = result.value.next_cursor ?? undefined;
     } while (cursor);
-    loading = false;
+    publish({ status: 'checked', count: Object.values(observed).filter(Boolean).length });
   }
-  const activeGit = $derived(github.filter((item) => item.state === 'active'));
-  const healthyPlane = $derived(
-    plane.filter((item) => !item.removed_at && item.health === 'healthy'),
-  );
-  beforeNavigate(() => {
-    generation += 1;
-    github = [];
-    plane = [];
-  });
-  afterNavigate(() => {
-    void refresh();
-  });
-  onDestroy(() => {
-    generation += 1;
+
+  function refresh() {
+    refreshFor(organization.id, page.url.pathname);
+  }
+
+  function refreshFor(organizationId: string, path: string) {
+    const scope = { organization: organizationId, generation: ++generation, path };
+    github = { status: 'checking' };
+    plane = { status: 'checking' };
+    if (!current(scope)) return;
+    void countConnections(
+      scope,
+      (cursor) => loadGitConnections(scope.organization, { administrative: false }, cursor),
+      (connection) => connection.state === 'active',
+      (result) => {
+        github = result;
+      },
+    );
+    void countConnections(
+      scope,
+      (cursor) => loadPlaneConnections(scope.organization, cursor),
+      (connection) => !connection.removed_at && connection.health === 'healthy',
+      (result) => {
+        plane = result;
+      },
+    );
+  }
+
+  function connectionLabel(check: ConnectionCheck) {
+    if (!owner) return 'Owner required';
+    if (check.status === 'checking') return 'Checking';
+    if (check.status === 'unavailable') return 'Unavailable';
+    return check.count ? 'Connected' : 'Action needed';
+  }
+
+  $effect(() => {
+    const organizationId = organization.id;
+    const path = page.url.pathname;
+    if (owner && page.params.organization_id === organizationId) {
+      // Start network reads on Owner/route changes. Result state is never a dependency.
+      untrack(() => refreshFor(organizationId, path));
+    }
+    return () => {
+      generation += 1;
+    };
   });
 </script>
 
@@ -130,41 +147,47 @@
       <Item.Root role="listitem" variant="outline"
         ><Item.Content
           ><Item.Title>3. Connect GitHub App installations</Item.Title><Item.Description
-            >{!owner
-              ? 'Organization Owners manage installations.'
-              : loading
-                ? 'Checking saved connections…'
-                : `${activeGit.length} active installation(s) observed. Repository, branch and permissions are verified per project.`}</Item.Description
-          ></Item.Content
+            aria-live="polite"
+          >
+            {#if !owner}Organization Owners manage installations.
+            {:else if github.status === 'checking'}Checking saved GitHub connections…
+            {:else if github.status === 'unavailable'}Linex could not load saved GitHub connections.
+            {:else if github.count}
+              {github.count} GitHub App {github.count === 1 ? 'installation' : 'installations'} connected.
+              Choose a repository when you set up a project.
+            {:else}Connect a GitHub App installation to choose a repository during project setup.
+            {/if}
+          </Item.Description></Item.Content
         ><Item.Actions
           >{#if owner}<Button
               href={resolve('/organizations/[organization_id]/connections/github', {
                 organization_id: organization.id,
               })}
               variant="outline">Manage GitHub connections</Button
-            >{/if}<Badge variant="outline"
-            >{owner && !loading && activeGit.length ? 'Connected' : 'Action needed'}</Badge
-          ></Item.Actions
+            >{/if}<Badge variant="outline">{connectionLabel(github)}</Badge></Item.Actions
         ></Item.Root
       >
       <Item.Root role="listitem" variant="outline"
         ><Item.Content
           ><Item.Title>4. Add Plane Cloud connections</Item.Title><Item.Description
-            >{!owner
-              ? 'Organization Owners manage API keys. Project Operators never receive those keys.'
-              : loading
-                ? 'Checking saved connections…'
-                : `${healthyPlane.length} healthy connection(s) observed. Select a project and verify its labels, states and webhook separately.`}</Item.Description
-          ></Item.Content
+            aria-live="polite"
+          >
+            {#if !owner}Organization Owners manage API keys.
+            {:else if plane.status === 'checking'}Checking saved Plane connections…
+            {:else if plane.status === 'unavailable'}Linex could not load saved Plane connections.
+            {:else if plane.count}
+              {plane.count} healthy Plane {plane.count === 1 ? 'connection' : 'connections'}.
+              Project setup verifies labels, states, and the webhook.
+            {:else}Add or test a Plane connection before choosing a Plane project.
+            {/if}
+          </Item.Description></Item.Content
         ><Item.Actions
           >{#if owner}<Button
               href={resolve('/organizations/[organization_id]/connections/plane', {
                 organization_id: organization.id,
               })}
               variant="outline">Manage Plane connections</Button
-            >{/if}<Badge variant="outline"
-            >{owner && !loading && healthyPlane.length ? 'Connected' : 'Action needed'}</Badge
-          ></Item.Actions
+            >{/if}<Badge variant="outline">{connectionLabel(plane)}</Badge></Item.Actions
         ></Item.Root
       >
       <Item.Root role="listitem" variant="outline"
@@ -202,8 +225,10 @@
     </Item.Group>
   </Card.Content>
   <Card.Footer
-    >{#if owner}<Button onclick={refresh} disabled={loading} variant="outline"
-        >Refresh organization setup</Button
+    >{#if owner}<Button
+        onclick={refresh}
+        disabled={github.status === 'checking' || plane.status === 'checking'}
+        variant="outline">Refresh organization setup</Button
       >{/if}</Card.Footer
   >
 </Card.Root>

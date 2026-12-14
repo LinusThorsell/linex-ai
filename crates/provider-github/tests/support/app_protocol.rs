@@ -9,8 +9,8 @@ use linex_application::{
     connections::limiter::Reservation,
 };
 use linex_domain::{
-    CorrelationId, GitHubUserId, MembershipId, OrganizationId, OrganizationRole, OrganizationState,
-    ProviderConnectionId, UserId,
+    ConnectionOperationId, CorrelationId, GitHubUserId, MembershipId, OrganizationId,
+    OrganizationRole, OrganizationState, ProviderConnectionId, UserId,
 };
 use std::fmt::Write as _;
 use std::{
@@ -96,6 +96,49 @@ impl GitInstallationAccess for Access {
         })
     }
 }
+impl GitInstallationDiscoveryAccess for Access {
+    fn authorize(
+        &self,
+        context: TenantContext,
+        scope: InstallationDiscoveryScope,
+    ) -> BoxFuture<'_, Result<Reservation, ProviderFailure>> {
+        Box::pin(async move {
+            GitInstallationDiscoveryAccess::recheck(self, context, scope).await?;
+            *self.calls.lock().unwrap() += 1;
+            Ok(Reservation { generation: 1 })
+        })
+    }
+
+    fn recheck(
+        &self,
+        context: TenantContext,
+        scope: InstallationDiscoveryScope,
+    ) -> BoxFuture<'_, Result<(), ProviderFailure>> {
+        Box::pin(async move {
+            if self.denied.load(Ordering::SeqCst)
+                || scope.organization_id != context.organization_id()
+                || scope.actor.get() != 42
+            {
+                return Err(failure(
+                    Operation::GitInstallationAuthorization,
+                    FailureKind::Denied,
+                ));
+            }
+            Ok(())
+        })
+    }
+
+    fn observe(
+        &self,
+        _: InstallationDiscoveryScope,
+        reservation: Reservation,
+        rate: RateObservation,
+        throttled: bool,
+    ) -> BoxFuture<'_, Result<(), ProviderFailure>> {
+        GitInstallationAccess::observe(self, reservation, rate, throttled)
+    }
+}
+
 #[derive(Clone)]
 struct Reply {
     status: u16,
@@ -407,6 +450,111 @@ fn inspection_replies() -> Vec<Reply> {
         ),
         reply(serde_json::json!({"total_count":1,"repositories":[repo(456)]})),
     ]
+}
+
+fn discovery_scope(ctx: TenantContext) -> InstallationDiscoveryScope {
+    InstallationDiscoveryScope {
+        organization_id: ctx.organization_id(),
+        attempt_id: ConnectionOperationId::generate(),
+        app_id: 7,
+        actor: GitHubUserId::new(42).unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn consent_first_discovery_requires_a_selected_installation_with_an_administered_repository()
+{
+    let mut read_only = installation();
+    read_only["id"] = 124.into();
+    read_only["account"]["login"] = "read-only-org".into();
+
+    let mut wrong_app = installation();
+    wrong_app["id"] = 125.into();
+    wrong_app["app_id"] = 8.into();
+
+    let mut suspended = installation();
+    suspended["id"] = 126.into();
+    suspended["suspended_at"] = "2026-10-12T00:00:00Z".into();
+
+    let mut all = installation();
+    all["id"] = 127.into();
+    all["repository_selection"] = "all".into();
+
+    let mut read_only_repo = repo(457);
+    read_only_repo["permissions"]["admin"] = false.into();
+
+    let fixture = fixture(vec![
+        token_reply(),
+        reply(serde_json::json!({"id":42})),
+        reply(serde_json::json!({"total_count":5,"installations":[installation(),read_only,wrong_app,suspended,all]})),
+        reply(serde_json::json!({"total_count":1,"repositories":[repo(456)]})),
+        reply(serde_json::json!({"total_count":1,"repositories":[read_only_repo]})),
+    ]).await;
+    let context = context();
+    let result = fixture
+        .adapter
+        .discover_installations(
+            context,
+            discovery_scope(context),
+            authorization(),
+            fixture.access.as_ref(),
+        )
+        .await
+        .unwrap();
+
+    let [candidate] = result.value.as_slice() else {
+        panic!("Expected one administered installation")
+    };
+    assert_eq!(candidate.installation_id.as_str(), "123");
+    assert_eq!(*fixture.access.calls.lock().unwrap(), 5);
+    let requests = fixture.requests.lock().unwrap();
+    assert_eq!(requests.len(), 5);
+    assert!(
+        requests[3]
+            .line
+            .starts_with("GET /user/installations/123/repositories?")
+    );
+    assert!(
+        requests[4]
+            .line
+            .starts_with("GET /user/installations/124/repositories?")
+    );
+    assert!(
+        requests[1..]
+            .iter()
+            .all(|request| request.authorization == "user")
+    );
+    assert!(!format!("{result:?}").contains(USER_TOKEN));
+}
+
+#[tokio::test]
+async fn consent_first_discovery_rejects_cross_tenant_callbacks_and_wrong_github_users() {
+    let wrong_user = fixture(vec![token_reply(), reply(serde_json::json!({"id":43}))]).await;
+    let context = context();
+    let scope = discovery_scope(context);
+    let mut foreign_scope = scope;
+    foreign_scope.organization_id = OrganizationId::generate();
+
+    let failed = wrong_user
+        .adapter
+        .discover_installations(
+            context,
+            foreign_scope,
+            authorization(),
+            wrong_user.access.as_ref(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(failed.kind, FailureKind::Denied);
+    assert!(wrong_user.requests.lock().unwrap().is_empty());
+
+    let failed = wrong_user
+        .adapter
+        .discover_installations(context, scope, authorization(), wrong_user.access.as_ref())
+        .await
+        .unwrap_err();
+    assert_eq!(failed.kind, FailureKind::Denied);
+    assert_eq!(wrong_user.requests.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

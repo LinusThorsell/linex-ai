@@ -6,7 +6,7 @@ use crate::{
     BoxFuture, ProtocolSecret, TenantContext, connections::limiter::Reservation,
     git_connections::PermissionRequirement,
 };
-use linex_domain::GitHubUserId;
+use linex_domain::{ConnectionOperationId, GitHubUserId, OrganizationId};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstalledRepository {
@@ -83,6 +83,43 @@ pub trait GitInstallationAccess: Send + Sync {
     ) -> BoxFuture<'_, Result<(), super::ProviderFailure>>;
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InstallationDiscoveryScope {
+    pub organization_id: OrganizationId,
+    pub attempt_id: ConnectionOperationId,
+    pub app_id: u64,
+    pub actor: GitHubUserId,
+}
+
+/// A candidate carries display metadata and a routing ID, never a repository grant.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InstallationCandidate {
+    pub installation_id: ExternalId,
+    pub account_name: UntrustedText,
+}
+
+/// The gate for a single discovery attempt where no installation is selected.
+/// It uses the same App-user rate budget as a targeted authorization.
+pub trait GitInstallationDiscoveryAccess: Send + Sync {
+    fn authorize(
+        &self,
+        context: TenantContext,
+        scope: InstallationDiscoveryScope,
+    ) -> BoxFuture<'_, Result<Reservation, super::ProviderFailure>>;
+    fn recheck(
+        &self,
+        context: TenantContext,
+        scope: InstallationDiscoveryScope,
+    ) -> BoxFuture<'_, Result<(), super::ProviderFailure>>;
+    fn observe(
+        &self,
+        scope: InstallationDiscoveryScope,
+        reservation: Reservation,
+        rate: RateObservation,
+        throttled: bool,
+    ) -> BoxFuture<'_, Result<(), super::ProviderFailure>>;
+}
+
 pub trait GitInstallationProvider: Send + Sync {
     /// # Errors
     /// Rejects malformed state/challenge/callback without reflecting them.
@@ -92,6 +129,32 @@ pub trait GitInstallationProvider: Send + Sync {
         pkce_challenge: &str,
         callback_url: &str,
     ) -> Result<String, super::ProviderFailure>;
+
+    /// Discover eligible choices through the exact current actor's App user consent.
+    fn discover_installations<'a>(
+        &'a self,
+        _context: TenantContext,
+        _scope: InstallationDiscoveryScope,
+        _authorization: InstallationAuthorization,
+        _access: &'a dyn GitInstallationDiscoveryAccess,
+    ) -> BoxFuture<'a, ProviderResult<Vec<InstallationCandidate>>> {
+        Box::pin(async {
+            Err(super::ProviderFailure {
+                kind: super::FailureKind::Unsupported,
+                certainty: super::EffectCertainty::Rejected,
+                metadata: Box::new(super::ProviderMetadata {
+                    provider: super::ProviderKind::Git,
+                    operation: super::Operation::GitInstallationAuthorization,
+                    request_id: None,
+                    delivery_id: None,
+                    action_id: None,
+                    requested_version: None,
+                    observed_version: None,
+                    rate: RateObservation::default(),
+                }),
+            })
+        })
+    }
 
     fn verify_installation<'a>(
         &'a self,

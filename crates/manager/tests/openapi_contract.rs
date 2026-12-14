@@ -167,12 +167,16 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "/api/v1/webhooks/github".to_owned(),
             "/api/v1/connections/github/callback".to_owned(),
             "/api/v1/organizations/{organization_id}/connections/github".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/github/discoveries".to_owned(),
+            "/api/v1/organizations/{organization_id}/connections/github/discoveries/{discovery_id}".to_owned(),
             "/api/v1/organizations/{organization_id}/connections/github/{connection_id}".to_owned(),
             "/api/v1/organizations/{organization_id}/connections/github/{connection_id}/repositories".to_owned(),
             "/api/v1/organizations/{organization_id}/connections/github/{connection_id}/authorizations".to_owned(),
             "/api/v1/organizations/{organization_id}/connections/github/{connection_id}/checks".to_owned(),
             "/api/v1/organizations/{organization_id}/connections/github/{connection_id}/operations/{operation_id}".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/connections/github".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/github/discoveries".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/connections/github/discoveries/{discovery_id}".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/repositories".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/connections/github/{connection_id}/authorizations".to_owned(),
@@ -454,6 +458,7 @@ fn github_contract_separates_signed_ingress_and_browser_authority_and_keeps_nume
     );
     for path in [
         prefix.to_owned(),
+        format!("{prefix}/discoveries"),
         format!("{prefix}/{{connection_id}}/authorizations"),
         format!("{prefix}/{{connection_id}}/checks"),
     ] {
@@ -483,6 +488,7 @@ fn github_contract_separates_signed_ingress_and_browser_authority_and_keeps_nume
     }
     for (schema, field) in [
         ("GitConnectionResponse", "installation_id"),
+        ("GitInstallationChoice", "installation_id"),
         ("GitRepositoryResponse", "id"),
         ("GitCheckRequest", "repository_id"),
     ] {
@@ -493,6 +499,8 @@ fn github_contract_separates_signed_ingress_and_browser_authority_and_keeps_nume
     }
     for schema in [
         "GitConnectionResponse",
+        "GitInstallationChoice",
+        "GitDiscoveryResponse",
         "GitRepositoryResponse",
         "GitOperationResponse",
     ] {

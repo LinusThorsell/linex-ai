@@ -36,9 +36,9 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE NOT success)
   INTO migration_count, dirty_count
   FROM linex._sqlx_migrations;
-  IF migration_count <> 26 OR dirty_count <> 0
-     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 26 THEN
-    RAISE EXCEPTION 'schema history is not clean at exact version 25';
+  IF migration_count <> 27 OR dirty_count <> 0
+     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 27 THEN
+    RAISE EXCEPTION 'schema history is not clean at exact version 27';
   END IF;
 
   IF (SELECT count(*) FROM pg_catalog.pg_attribute attribute
@@ -88,6 +88,7 @@ BEGIN
         'codex_credential_heads', 'codex_credential_versions', 'codex_device_attempts',
         'codex_refresh_current', 'codex_use_state', 'codex_execution_uses', 'codex_queue_reconciliation',
         'github_connections', 'github_connection_operations', 'github_repositories',
+        'github_installation_candidates', 'github_installation_discoveries',
         'github_repository_selections', 'github_connection_observations',
         'github_permission_observations', 'github_connection_idempotency',
         'github_installation_budgets', 'github_app_user_budgets',
@@ -107,7 +108,7 @@ BEGIN
         'provider_reconciliation','provider_reconciliation_dispatch','task_sync_health','project_task_git_bindings'
       )
       AND relation.relrowsecurity AND relation.relforcerowsecurity
-  ) <> 86 THEN
+  ) <> 88 THEN
     RAISE EXCEPTION 'Linex tenant-table RLS is not enabled and forced';
   END IF;
 END

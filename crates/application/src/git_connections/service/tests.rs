@@ -144,5 +144,13 @@ fn configured_default_branch_does_not_establish_repository_initialization() {
         )
         .unwrap();
         assert_eq!(result.health, health);
+        assert_eq!(
+            result.operation_state(),
+            if initialized == Some(false) {
+                crate::connections::ConnectionOperationState::Failed
+            } else {
+                crate::connections::ConnectionOperationState::Succeeded
+            }
+        );
     }
 }

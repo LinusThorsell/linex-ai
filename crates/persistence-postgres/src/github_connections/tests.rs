@@ -26,6 +26,9 @@ use linex_application::{
 };
 use linex_domain::{ConnectionOperationId, CredentialVersionId, ProviderConnectionId};
 
+#[path = "discovery_tests.rs"]
+mod discovery;
+
 struct FixtureRandom;
 impl SecureRandom for FixtureRandom {
     fn bytes(&self, n: usize) -> Result<ProtocolSecret, AuthFailure> {
@@ -241,21 +244,37 @@ struct GitFixture {
 }
 impl GitFixture {
     async fn new() -> Self {
-        use linex_application::connections::{ConnectionAuthority, limiter::RatePolicy};
+        Self::through(None).await
+    }
+
+    async fn through(version: Option<i64>) -> Self {
         let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
         let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
         reset_schema(&migration_url).await;
-        migrate(&runtime_url, &migration_url).await;
+        if let Some(version) = version {
+            let mut connection = migration_connection(&migration_url).await;
+            embedded_migrator()
+                .run_to(version, &mut connection)
+                .await
+                .unwrap();
+        } else {
+            migrate(&runtime_url, &migration_url).await;
+        }
+        Self::from_schema(&runtime_url, migration_url).await
+    }
+
+    async fn from_schema(runtime_url: &str, migration_url: String) -> Self {
+        use linex_application::connections::{ConnectionAuthority, limiter::RatePolicy};
         let first = Arc::new(
             PostgresPersistence::connect_lazy(
-                runtime_options(&runtime_url),
+                runtime_options(runtime_url),
                 RuntimePoolConfig::new(4).unwrap(),
             )
             .unwrap(),
         );
         let second = Arc::new(
             PostgresPersistence::connect_lazy(
-                runtime_options(&runtime_url),
+                runtime_options(runtime_url),
                 RuntimePoolConfig::new(4).unwrap(),
             )
             .unwrap(),

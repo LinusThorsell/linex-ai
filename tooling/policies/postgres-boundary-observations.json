@@ -4,7 +4,7 @@
   "authority": "tooling/policies/postgres-boundary-policy.json",
   "catalog_references": [
     {
-      "line": 1313,
+      "line": 1353,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.can_access_organization(uuid)/function": 1
@@ -12,7 +12,7 @@
       "text_sha256": "5783f5add9dfecab0fcd9d2e206655564ac7a248a54e830d36b25741db89eb4c"
     },
     {
-      "line": 1317,
+      "line": 1357,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -20,7 +20,7 @@
       "text_sha256": "024aa42cde93148df257ec3eb4f4e1534d401be5fcaa2f8d22976bdbce14421e"
     },
     {
-      "line": 1321,
+      "line": 1361,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_can_access_user(uuid)/function": 1
@@ -28,7 +28,7 @@
       "text_sha256": "f4bf15b466ab7696c0e3be1c09df4f88c5a7509f12bff1d9bf72aa5a03a8afef"
     },
     {
-      "line": 1325,
+      "line": 1365,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_is_valid()/function": 1
@@ -36,7 +36,7 @@
       "text_sha256": "2654b870a920a8968590446ff891d5c8df2313b2262016a5fc5b683ea80ad36e"
     },
     {
-      "line": 1329,
+      "line": 1369,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_organization_id()/function": 1
@@ -44,7 +44,7 @@
       "text_sha256": "237023c279d1a6c317418fe4120c0ce297cbd4a828fbd6f53cb12264e90e324c"
     },
     {
-      "line": 1333,
+      "line": 1373,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_id()/function": 1
@@ -52,7 +52,7 @@
       "text_sha256": "c84df542b82d501a194d558b4e495dd4fa883cedad1b8d517a19b2bee1acaf9a"
     },
     {
-      "line": 1337,
+      "line": 1377,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 1
@@ -60,7 +60,7 @@
       "text_sha256": "3b942ab494740989eddb71cb99f856fd74b61425e6e68c888ef0cc0bfb3df25f"
     },
     {
-      "line": 1341,
+      "line": 1381,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_has_project_access(uuid,uuid)/function": 1
@@ -68,7 +68,7 @@
       "text_sha256": "86c13e278b21ba71649a89d5365f2b19da6efe5ee0e2af71e4f3bfb8e38c43b4"
     },
     {
-      "line": 1345,
+      "line": 1385,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_member(uuid)/function": 1
@@ -76,7 +76,7 @@
       "text_sha256": "4934ce26256dfadf412b2aa455b2794fb4bb2e5b8d75d6dbce0fc61587860296"
     },
     {
-      "line": 1349,
+      "line": 1389,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_owner(uuid)/function": 1
@@ -84,7 +84,7 @@
       "text_sha256": "78143e6f53284fbe8b7c8faf1f9b332c555a4e8b44ca90067ca3551fee8a7315"
     },
     {
-      "line": 1353,
+      "line": 1393,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1
@@ -92,7 +92,7 @@
       "text_sha256": "a862fe2d2a0e468ea07d3399708036a094aa97292676a8c09eee737057e48c4c"
     },
     {
-      "line": 1640,
+      "line": 1680,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -120,12 +120,12 @@
       "text_sha256": "4719d8425ea5a207fa23f406e6b68bb19a2ed9f78681aa43960be178457d7cdd"
     },
     {
-      "line": 1917,
+      "line": 1960,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 2
       },
-      "text_sha256": "183b49645b7b43ef168808012ea392ac84dd419fe48cc013add80181be296a09"
+      "text_sha256": "a391c5d59e5a4523d582a7b3ed59467b58886839351ceddf47bcf01d3847c3d5"
     },
     {
       "line": 199,
@@ -2861,6 +2861,76 @@
       "name": "audit_codex_execution_use",
       "table": "linex.audit_events",
       "version": 26
+    },
+    {
+      "definition_sha256": "e78a06bea1b9e9cdd57232c6f3c273cf4537c9c0a3161108aef6c227f7008d5e",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_actor",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
+    },
+    {
+      "definition_sha256": "7093eb3d1a5ca1d1461f606001d5a02986a1ba27f3cd4b0f5da5ee594e5b2ed6",
+      "helpers": [],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_expired",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
+    },
+    {
+      "definition_sha256": "29d54c7a5e8875c7d9cdd206c26eb43e9b4b808ab27153f039eda70889064d17",
+      "helpers": [],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_candidates_discovery_actor",
+      "table": "linex.github_installation_candidates",
+      "version": 27
+    },
+    {
+      "definition_sha256": "5daa2ef8fd1dadc4eb4e16b0e3b3a0142b49f63d3d3d9ce44384e3f7aab6c8b2",
+      "helpers": [],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_app_user_budgets_discovery_actor",
+      "table": "linex.github_app_user_budgets",
+      "version": 27
+    },
+    {
+      "definition_sha256": "df0738c20e9b7cd5f45fd644d40177576b4a89c6b7b4ff82d142e84e5fb3a367",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_rotation_read",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
+    },
+    {
+      "definition_sha256": "2afa344f20316db74d5eefcb0699420ca6306cfcf02f372dc64729ab78389e4e",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_rotation_update",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
+    },
+    {
+      "definition_sha256": "43d0db5534786fe64c90161fa8202424ccd736a8a33465e47570b43ca36b0c31",
+      "helpers": [],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_writer",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
+    },
+    {
+      "definition_sha256": "638ecbc25ec2a53392c3f99f5248fc5d9332b19a101e9390dd9bafcd211e7608",
+      "helpers": [],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_writer_update",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
     }
   ],
   "routine_definitions": [
@@ -6994,6 +7064,76 @@
       "name": "audit_codex_execution_use",
       "table": "linex.audit_events",
       "version": 26
+    },
+    {
+      "definition_sha256": "e78a06bea1b9e9cdd57232c6f3c273cf4537c9c0a3161108aef6c227f7008d5e",
+      "helpers": [
+        "linex.can_access_organization",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner",
+        "linex.try_uuid_v7"
+      ],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_actor",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
+    },
+    {
+      "definition_sha256": "7093eb3d1a5ca1d1461f606001d5a02986a1ba27f3cd4b0f5da5ee594e5b2ed6",
+      "helpers": [],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_expired",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
+    },
+    {
+      "definition_sha256": "29d54c7a5e8875c7d9cdd206c26eb43e9b4b808ab27153f039eda70889064d17",
+      "helpers": [],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_candidates_discovery_actor",
+      "table": "linex.github_installation_candidates",
+      "version": 27
+    },
+    {
+      "definition_sha256": "5daa2ef8fd1dadc4eb4e16b0e3b3a0142b49f63d3d3d9ce44384e3f7aab6c8b2",
+      "helpers": [],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_app_user_budgets_discovery_actor",
+      "table": "linex.github_app_user_budgets",
+      "version": 27
+    },
+    {
+      "definition_sha256": "df0738c20e9b7cd5f45fd644d40177576b4a89c6b7b4ff82d142e84e5fb3a367",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_rotation_read",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
+    },
+    {
+      "definition_sha256": "2afa344f20316db74d5eefcb0699420ca6306cfcf02f372dc64729ab78389e4e",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_rotation_update",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
+    },
+    {
+      "definition_sha256": "43d0db5534786fe64c90161fa8202424ccd736a8a33465e47570b43ca36b0c31",
+      "helpers": [],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_writer",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
+    },
+    {
+      "definition_sha256": "638ecbc25ec2a53392c3f99f5248fc5d9332b19a101e9390dd9bafcd211e7608",
+      "helpers": [],
+      "migration": "migrations/00000000000027_github_installation_discovery.sql",
+      "name": "github_installation_discoveries_writer_update",
+      "table": "linex.github_installation_discoveries",
+      "version": 27
     }
   ],
   "rust_call_sites": [],

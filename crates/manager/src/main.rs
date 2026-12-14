@@ -446,7 +446,7 @@ fn connection_services(
                         .ok_or(StartupError::Authentication)?
                         .github_factory = Some(factory.clone());
                 }
-                auth.github_connections = Some(Arc::new(
+                let connections = Arc::new(
                     linex_application::git_connections::service::GitConnectionService {
                         app_id: i64::try_from(github.app_id)
                             .map_err(|_| StartupError::Authentication)?,
@@ -462,7 +462,14 @@ fn connection_services(
                             .map_err(|_| StartupError::Authentication)?
                             .to_string(),
                     },
+                );
+                auth.github_discovery = Some(Arc::new(
+                    linex_application::git_connections::discovery::GitDiscoveryService {
+                        connections: connections.clone(),
+                        repository: persistence.clone(),
+                    },
                 ));
+                auth.github_connections = Some(connections);
             }
             Some(linex_manager::http::github_lifecycle::GitLifecycleState {
                 rate_limiter: persistence.clone(),
