@@ -729,24 +729,25 @@ async fn remove_live_catalog_reference(
         "LOCK TABLE linex.credential_key_references, linex.plane_credential_versions,
              linex.project_webhook_versions, linex.github_connection_operations,
              linex.codex_credential_versions, linex.codex_device_attempts,
-             linex.codex_refresh_current IN ACCESS SHARE MODE",
+             linex.codex_refresh_current, linex.github_installation_discoveries IN ACCESS SHARE MODE",
     )
     .execute(&mut **tx)
     .await
     .map_err(db)?;
     let inventory_intact: bool = sqlx::query_scalar(
-        "SELECT count(*) = 6 AND count(DISTINCT fk.conrelid) = 6 AND count(*) FILTER (WHERE
+        "SELECT count(*) = 7 AND count(DISTINCT fk.conrelid) = 7 AND count(*) FILTER (WHERE
             fk.convalidated AND fk.conenforced AND NOT fk.condeferrable AND fk.confdeltype = 'a'
             AND source.attname = 'key_version' AND target.attname = 'key_version'
             AND (SELECT count(*) = 4 AND bool_and(t.tgisinternal AND t.tgenabled IN ('O', 'A'))
                  FROM pg_catalog.pg_trigger t WHERE t.tgconstraint = fk.oid)
-         ) = 6 FROM pg_catalog.pg_constraint fk
+         ) = 7 FROM pg_catalog.pg_constraint fk
          LEFT JOIN pg_catalog.pg_attribute source ON (source.attrelid, ARRAY[source.attnum]) = (fk.conrelid, fk.conkey)
          LEFT JOIN pg_catalog.pg_attribute target ON (target.attrelid, ARRAY[target.attnum]) = (fk.confrelid, fk.confkey)
          WHERE fk.contype = 'f' AND fk.confrelid = 'linex.credential_key_references'::regclass
            AND fk.conrelid IN ('linex.plane_credential_versions'::regclass,
                'linex.project_webhook_versions'::regclass, 'linex.github_connection_operations'::regclass,
-               'linex.codex_credential_versions'::regclass, 'linex.codex_device_attempts'::regclass, 'linex.codex_refresh_current'::regclass)",
+               'linex.codex_credential_versions'::regclass, 'linex.codex_device_attempts'::regclass,
+               'linex.codex_refresh_current'::regclass, 'linex.github_installation_discoveries'::regclass)",
     )
     .fetch_one(&mut **tx)
     .await
@@ -772,6 +773,7 @@ enum Family {
     Plane,
     Webhook,
     GitHub,
+    GitHubDiscovery,
     Codex,
     CodexDevice,
     CodexRefresh,
@@ -784,10 +786,11 @@ struct StoredEnvelope {
 }
 
 impl Family {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Plane,
         Self::Webhook,
         Self::GitHub,
+        Self::GitHubDiscovery,
         Self::Codex,
         Self::CodexDevice,
         Self::CodexRefresh,
@@ -798,6 +801,7 @@ impl Family {
             Self::Plane => "plane_credential_versions",
             Self::Webhook => "project_webhook_versions",
             Self::GitHub => "github_connection_operations",
+            Self::GitHubDiscovery => "github_installation_discoveries",
             Self::Codex => "codex_credential_versions",
             Self::CodexDevice => "codex_device_attempts",
             Self::CodexRefresh => "codex_refresh_current",
@@ -809,6 +813,7 @@ impl Family {
             Self::Plane => CredentialType::TicketApiKey,
             Self::Webhook => CredentialType::TicketWebhookSecret,
             Self::GitHub => CredentialType::GitAppAuthorizationMaterial,
+            Self::GitHubDiscovery => CredentialType::GitAppDiscoveryMaterial,
             Self::Codex => linex_application::codex_credentials::CodexCredentialKind::from_storage(
                 kind.ok_or(Failure::Unavailable)?,
             )
@@ -833,6 +838,8 @@ impl Family {
                 FROM linex.project_webhook_versions WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
             Self::GitHub => sqlx::query_as("SELECT id, connection_id, material_id, algorithm, nonce, ciphertext, NULL::text
                 FROM linex.github_connection_operations WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
+            Self::GitHubDiscovery => sqlx::query_as("SELECT id, id, material_version, algorithm, nonce, ciphertext, NULL::text
+                FROM linex.github_installation_discoveries WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
             Self::Codex => sqlx::query_as("SELECT id, organization_id, id, algorithm, nonce, ciphertext, kind
                 FROM linex.codex_credential_versions WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
             Self::CodexRefresh => sqlx::query_as("SELECT version_id, version_id, material_id, algorithm, nonce, ciphertext, NULL::text
@@ -891,6 +898,9 @@ impl Family {
             Self::GitHub => sqlx::query("UPDATE linex.github_connection_operations SET key_version = $8, nonce = $9, ciphertext = $10
                 WHERE organization_id = $1 AND connection_id = $2 AND id = $3 AND algorithm = $4
                   AND key_version = $5 AND nonce = $6 AND ciphertext = $7 AND material_id = $11"),
+            Self::GitHubDiscovery => sqlx::query("UPDATE linex.github_installation_discoveries SET key_version = $8, nonce = $9, ciphertext = $10
+                WHERE organization_id = $1 AND id = $2 AND id = $3 AND algorithm = $4
+                  AND key_version = $5 AND nonce = $6 AND ciphertext = $7 AND material_version = $11"),
             Self::Codex => sqlx::query("UPDATE linex.codex_credential_versions SET key_version = $8, nonce = $9, ciphertext = $10
                 WHERE organization_id = $1 AND organization_id = $2 AND id = $3 AND algorithm = $4
                   AND key_version = $5 AND nonce = $6 AND ciphertext = $7 AND id = $11"),

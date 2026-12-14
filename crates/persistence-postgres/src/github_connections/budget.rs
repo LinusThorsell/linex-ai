@@ -30,6 +30,24 @@ impl From<&GitLease> for BudgetScope {
     }
 }
 
+pub(super) async fn initialize_app_user(
+    tx: &mut Tx<'_>,
+    app: i64,
+    user: i64,
+) -> Result<(), TenancyFailure> {
+    sqlx::query(
+        "INSERT INTO linex.github_app_user_budgets
+        (app_id,github_user_id,remaining,resets_at,blocked_until,generation)
+        VALUES ($1,$2,0,clock_timestamp(),clock_timestamp(),0) ON CONFLICT DO NOTHING",
+    )
+    .bind(app)
+    .bind(user)
+    .execute(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(())
+}
+
 pub(super) async fn load(
     tx: &mut Tx<'_>,
     scope: BudgetScope,

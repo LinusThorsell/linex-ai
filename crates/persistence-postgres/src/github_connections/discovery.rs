@@ -41,7 +41,7 @@ async fn audit_discovery(
         },
         Some(authority.organization_id()?),
         activity,
-        "github_installation_discovery",
+        "connection_operation",
         Some(id.as_uuid()),
         None,
         None,
@@ -208,30 +208,35 @@ async fn start(
     let organization = authority.organization_id()?;
     let mut tx = begin(persistence, &authority).await?;
     let input = command.idempotency;
-    let lock = i64::from_be_bytes(input.key_hash[..8].try_into().map_err(internal)?);
-    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock($1)")
-        .bind(lock)
+    // Admission and exact-key replacement serialize for this actor across retries and replicas.
+    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))")
+        .bind(format!(
+            "github.discovery/{organization}/{}",
+            authority.actor()
+        ))
         .execute(&mut *tx)
         .await
         .map_err(unavailable)?;
     // Replace the exact expired key under the lock, irrespective of backlog cleanup.
     sqlx::query(
         "DELETE FROM linex.github_installation_discoveries WHERE organization_id=$1
-        AND actor_user_id=$2 AND key_hash=$3 AND expires_at<=clock_timestamp()",
+        AND actor_user_id=$2 AND key_hash=$3 AND administrative=$4 AND expires_at<=clock_timestamp()",
     )
     .bind(organization.as_uuid())
     .bind(authority.actor().as_uuid())
     .bind(input.key_hash.as_slice())
+    .bind(admin(&authority))
     .execute(&mut *tx)
     .await
     .map_err(unavailable)?;
     if let Some((id, fingerprint)) = sqlx::query_as::<_, (uuid::Uuid, Vec<u8>)>(
         "SELECT id,fingerprint FROM linex.github_installation_discoveries
-         WHERE organization_id=$1 AND actor_user_id=$2 AND key_hash=$3",
+         WHERE organization_id=$1 AND actor_user_id=$2 AND key_hash=$3 AND administrative=$4",
     )
     .bind(organization.as_uuid())
     .bind(authority.actor().as_uuid())
     .bind(input.key_hash.as_slice())
+    .bind(admin(&authority))
     .fetch_optional(&mut *tx)
     .await
     .map_err(unavailable)?
@@ -272,16 +277,7 @@ async fn start(
         .bind(command.envelope.nonce).bind(command.envelope.ciphertext)
         .bind(input.key_hash.as_slice()).bind(input.request_fingerprint.as_slice())
         .execute(&mut *tx).await.map_err(unavailable)?;
-    sqlx::query(
-        "INSERT INTO linex.github_app_user_budgets
-        (app_id,github_user_id,remaining,resets_at,blocked_until,generation)
-        VALUES ($1,$2,0,clock_timestamp(),clock_timestamp(),0) ON CONFLICT DO NOTHING",
-    )
-    .bind(app)
-    .bind(actor)
-    .execute(&mut *tx)
-    .await
-    .map_err(unavailable)?;
+    budget::initialize_app_user(&mut tx, app, actor).await?;
     audit_discovery(
         &mut tx,
         &authority,

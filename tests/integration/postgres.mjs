@@ -790,13 +790,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 26 ||
+    currentHistoryRows.length !== 27 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain twenty-five SHA-384 checksums');
+    fail('current migration history did not contain twenty-seven SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(
@@ -1441,8 +1441,8 @@ ANALYZE linex.project_role_assignments;
     .flatMap(
       (line) => /^(\S+::postgres_m\d[\d_]*(?:_upgrade)?_contract): test$/u.exec(line)?.[1] ?? [],
     );
-  if (cases.length !== 17)
-    fail(`expected exactly seventeen PostgreSQL contract entry points, found ${cases.length}`);
+  if (cases.length !== 19)
+    fail(`expected exactly nineteen PostgreSQL contract entry points, found ${cases.length}`);
 
   const managerArtifacts = run('cargo', [
     'test',

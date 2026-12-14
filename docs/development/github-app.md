@@ -12,9 +12,11 @@ Use the public App described by
 human OAuth App. Replace the example HTTPS origin with the actual deployment
 origin when registering. `callback_urls` configures user authorization;
 `setup_url` opens the existing organization chooser and confers no ownership.
-Choose an organization, open GitHub installations, and enter the numeric ID
-from the GitHub installation's settings URL. Setup parameters are untrusted;
-Linex verifies the ID through separate App consent before storing any mapping.
+Choose a Linex organization, open its GitHub connections, and select **Find
+installations with GitHub**. Authorize the App on GitHub and choose the account's
+installation in Linex. Linex verifies access again before storing the connection.
+The installation must grant selected-repository access, and your GitHub account
+must be able to administer at least one of those repositories.
 The webhook URL is the Manager's `/api/v1/webhooks/github` route. The JSON
 contains no registration-handshake `redirect_url`: this package does not host
 App registration or consume a manifest-conversion credential response.
@@ -143,9 +145,16 @@ Owner routes live under
 `/api/v1/admin/organizations/{organization_id}/connections/github` routes require
 fresh platform administration and `X-Linex-Admin-Reason` on every request. List,
 read and logical removal remain available when App authorization is unconfigured.
-The list reports `authorization_available` so clients can explain that state.
+The list reports `authorization_available` and `discovery_available` so clients
+can show the relevant actions.
 
-POST an installation ID (an exact decimal string) and display name with CSRF
+POST to `/discoveries` with CSRF and an idempotency key before asking users to
+choose an installation. The existing App callback returns to Linex with a
+discovery ID. GET `/discoveries/{discovery_id}` for the initiating actor's
+short-lived catalog. Forward migration 27 stores the attempt and catalog in
+PostgreSQL and includes pending browser proofs in credential-key rotation.
+
+POST the selected installation ID (an exact decimal string) and display name with CSRF
 and an idempotency key to start App consent. The returned authorization URL and
 HttpOnly protocol cookie resume the same pending attempt on an exact retry.
 The callback at `/api/v1/connections/github/callback` consumes the browser proof,

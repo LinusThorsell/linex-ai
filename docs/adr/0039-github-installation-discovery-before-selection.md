@@ -1,6 +1,6 @@
 # ADR-0039: Discover GitHub installations before selection
 
-- Status: Proposed implementation
+- Status: Implementation decision within the approved v1 specification
 - Date: 2026-12-14
 - Spec references: §§4.1–4.2, 4.4, 8.1, 10.1, 15.1, 17–18, 24–25
 - Extends: ADR-0018 and ADR-0036
@@ -77,10 +77,8 @@ ephemeral. The setup URL and browser-provided identifiers confer no authority.
 
 ## Rollout
 
-Sequence the forward migration after the in-progress Codex execution
-credential package. Run an explicit migrator before deploying the new
-Manager. The current live-provider setup and published direct-ID connection
-route can continue until discovery has passed its contract and isolation
-checks.
+Apply forward migration 27 after the M5.3 Codex execution credential
+migration. Run the explicit migrator before deploying Manager. Use the same
+registered GitHub App callback and existing deployment credentials.
 
 [GitHub App installation and repository catalogs](https://docs.github.com/en/rest/apps/installations#list-app-installations-accessible-to-the-user-access-token)

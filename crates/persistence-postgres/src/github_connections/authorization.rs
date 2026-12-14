@@ -116,8 +116,7 @@ pub(super) async fn start(
     sqlx::query("INSERT INTO linex.github_connection_operations (id,organization_id,connection_id,kind,connection_revision,connection_generation,sequence,actor_user_id,github_user_id,administrative,state,health,fence,attempts,created_at,expires_at,material_id,state_hash,browser_binding_hash,algorithm,key_version,nonce,ciphertext) VALUES ($1,$2,$3,'authorize',$4,$5,$6,$7,$8,$9,'pending','unchecked',0,0,$10,$11,$12,$13,$14,$15,$16,$17,$18)")
         .bind(command.id.as_uuid()).bind(org.as_uuid()).bind(c.as_uuid()).bind(revision).bind(generation).bind(sequence).bind(a.actor().as_uuid()).bind(github_user_id).bind(matches!(a,ConnectionAuthority::Administrator{..}))
         .bind(observed.as_offset_datetime()).bind(expires.as_offset_datetime()).bind(command.verifier_version.as_uuid()).bind(command.hashes.state.as_slice()).bind(command.hashes.browser_binding.as_slice()).bind(command.envelope.algorithm).bind(command.envelope.key_version).bind(command.envelope.nonce).bind(command.envelope.ciphertext).execute(&mut *tx).await.map_err(unavailable)?;
-    sqlx::query("INSERT INTO linex.github_app_user_budgets (app_id,github_user_id,remaining,resets_at,blocked_until,generation) VALUES ($1,$2,0,clock_timestamp(),clock_timestamp(),0) ON CONFLICT DO NOTHING")
-        .bind(command.app_id).bind(github_user_id).execute(&mut *tx).await.map_err(unavailable)?;
+    super::budget::initialize_app_user(&mut tx, command.app_id, github_user_id).await?;
     store_idempotency(
         &mut tx,
         &a,

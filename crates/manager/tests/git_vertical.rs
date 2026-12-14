@@ -12,14 +12,16 @@ use linex_application::{
     SessionIssuer, SessionVerifierHash, authorize_platform_administrator,
     git_connections::{
         APP_PERMISSIONS,
+        discovery::GitDiscoveryService,
         service::{GitConnectionService, GitInstallationFactory},
     },
     ports::providers::{
-        EffectCertainty, ExternalId, FailureKind, GitInstallationAccess, GitInstallationProvider,
-        InstallationAuthorization, InstallationRequestTarget, InstallationSnapshot,
-        InstalledRepository, Observation, Operation, ProviderFailure, ProviderKind,
-        ProviderMetadata, ProviderResult, RateObservation, RefName, RepositoryInspection,
-        RepositorySelection, Resource, ResourceScope, UntrustedText,
+        EffectCertainty, ExternalId, FailureKind, GitInstallationAccess,
+        GitInstallationDiscoveryAccess, GitInstallationProvider, InstallationAuthorization,
+        InstallationCandidate, InstallationDiscoveryScope, InstallationRequestTarget,
+        InstallationSnapshot, InstalledRepository, Observation, Operation, ProviderFailure,
+        ProviderKind, ProviderMetadata, ProviderResult, RateObservation, RefName,
+        RepositoryInspection, RepositorySelection, Resource, ResourceScope, UntrustedText,
     },
 };
 use linex_domain::{
@@ -123,6 +125,37 @@ fn repository(scope: &ResourceScope, id: &str) -> InstalledRepository {
     }
 }
 impl GitInstallationProvider for Provider {
+    fn discover_installations<'a>(
+        &'a self,
+        context: linex_application::TenantContext,
+        scope: InstallationDiscoveryScope,
+        auth: InstallationAuthorization,
+        access: &'a dyn GitInstallationDiscoveryAccess,
+    ) -> BoxFuture<'a, ProviderResult<Vec<InstallationCandidate>>> {
+        Box::pin(async move {
+            let linex_domain::Actor::User(actor) = context.actor() else {
+                return Err(failure());
+            };
+            if self.actors.get(&actor) != Some(&auth.expected_actor.get())
+                || auth.code.expose() != CODE.as_bytes()
+            {
+                return Err(failure());
+            }
+            let reservation = access.authorize(context, scope).await?;
+            access
+                .observe(scope, reservation, RateObservation::default(), false)
+                .await?;
+            access.recheck(context, scope).await?;
+            Ok(Observation {
+                value: vec![InstallationCandidate {
+                    installation_id: ExternalId::new("9007199254740993").unwrap(),
+                    account_name: UntrustedText::new("fixture-account").unwrap(),
+                }],
+                metadata: metadata(Operation::GitInstallationAuthorization),
+            })
+        })
+    }
+
     fn installation_authorization_url(
         &self,
         state: &ProtocolSecret,
@@ -433,6 +466,10 @@ impl Fixture {
             &[44_001],
         )
         .unwrap();
+        auth.github_discovery = Some(Arc::new(GitDiscoveryService {
+            connections: service.clone(),
+            repository: p.clone(),
+        }));
         auth.github_connections = Some(service);
         auth.tasks = Some(linex_manager::http::tasks::TaskApi::new(
             p.clone(),
@@ -561,6 +598,7 @@ fn callback_path(reply: &Reply) -> String {
 async fn git_connection_vertical_contract() {
     let f = Fixture::new().await;
     let path = f.path();
+    installation_discovery_contract(&f).await;
     let body = json!({"installation_id":"123","display_name":"  Selected repositories  "});
     let created = send(
         &f.app,
@@ -658,6 +696,69 @@ async fn git_connection_vertical_contract() {
         StatusCode::NOT_FOUND
     );
     f.p.close().await;
+}
+
+async fn installation_discovery_contract(f: &Fixture) {
+    let path = format!("{}/discoveries", f.path());
+    let started = send(
+        &f.app,
+        "POST",
+        &path,
+        &f.owner,
+        Some(json!({})),
+        &[("Idempotency-Key", "git-discovery-vertical")],
+    )
+    .await;
+    assert_eq!(started.status, StatusCode::ACCEPTED);
+    let id = started.body["discovery"]["discovery_id"].as_str().unwrap();
+    let status_path = format!("{path}/{id}");
+    let callback = callback_path(&started);
+    let protocol = app_cookie(&started);
+    let wrong = send(
+        &f.app,
+        "GET",
+        &callback,
+        &format!("{}; {protocol}", f.other),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(
+        wrong.headers["location"],
+        "http://localhost:3000/connections/github/complete"
+    );
+    assert_eq!(
+        send(&f.app, "GET", &status_path, &f.other, None, &[])
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let completed = send(
+        &f.app,
+        "GET",
+        &callback,
+        &format!("{}; {protocol}", f.owner),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(completed.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        completed.headers["location"].to_str().unwrap(),
+        format!(
+            "http://localhost:3000/organizations/{}/connections/github?discovery={id}",
+            f.org
+        )
+    );
+    let choice = f.poll(&status_path, &f.owner, &[]).await;
+    assert_eq!(choice["state"], "succeeded");
+    assert_eq!(
+        choice["installations"],
+        json!([{"account_name":"fixture-account","installation_id":"9007199254740993"}])
+    );
+    let connections = send(&f.app, "GET", &f.path(), &f.owner, None, &[]).await;
+    assert_eq!(connections.body["discovery_available"], true);
+    assert_eq!(connections.body["items"], json!([]));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
