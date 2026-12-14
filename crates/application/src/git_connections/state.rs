@@ -3,7 +3,7 @@ use super::PermissionRequirement;
 use crate::{
     BoxFuture, IdempotencyInput, Page, TenancyFailure,
     connections::{
-        ConnectionAuthority, CredentialBinding, EncryptedCredential,
+        ConnectionAuthority, ConnectionOperationState, CredentialBinding, EncryptedCredential,
         limiter::{Admission, RatePolicy, Reservation},
     },
     ports::providers::{
@@ -315,6 +315,19 @@ pub struct GitCheckResultParts {
     pub invalidate_repository: bool,
 }
 impl GitCheckOutcome {
+    #[must_use]
+    pub fn operation_state(&self) -> ConnectionOperationState {
+        if self.retry_seconds.is_some() {
+            ConnectionOperationState::Pending
+        } else if self.health == GitHealthCode::Ready
+            || (self.health == GitHealthCode::Unchecked && self.repository.is_some())
+        {
+            ConnectionOperationState::Succeeded
+        } else {
+            ConnectionOperationState::Failed
+        }
+    }
+
     #[must_use]
     pub fn into_parts(self) -> GitCheckResultParts {
         GitCheckResultParts {

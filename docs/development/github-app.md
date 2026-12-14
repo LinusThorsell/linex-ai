@@ -168,8 +168,9 @@ keyset pages with exact string IDs, including values above JavaScript's safe
 integer range. POST `/{connection_id}/checks` with `repository_id`, `If-Match`,
 CSRF and an idempotency key starts a durable metadata health check. Poll
 `/{connection_id}/operations/{operation_id}` for permission, denial, rate,
-archived, disabled or permission results. A metadata-only check leaves
-initialization unknown and reports `unchecked` when no other problem is found:
+archived, disabled or permission results. A successful metadata-only check
+completes the operation and leaves readiness `unchecked` in the repository
+catalog. Project setup verifies the configured branch separately.
 GitHub can return `default_branch: "main"` for a repository with no commits.
 Neither that name nor repository size proves a branch/commit exists. Only an
 explicit initialization observation can establish `ready` or `empty`; M3.3

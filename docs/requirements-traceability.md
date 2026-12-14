@@ -325,6 +325,11 @@ from 26. The credential retirement inventory includes pending discovery material
 actor isolation, and the private catalog through the HTTP session and PostgreSQL
 boundaries.
 
+A repository metadata check can succeed while branch readiness remains
+unverified. Application, HTTP, and browser tests cover that result and keep
+project setup responsible for verifying branch readiness. The status correction
+uses the existing schema.
+
 ## M3.5 acceptance and review corrections
 
 M3.5 is implemented under [ADR-0020](adr/0020-immutable-project-settings.md),

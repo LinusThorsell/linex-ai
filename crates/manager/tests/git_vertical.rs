@@ -241,7 +241,7 @@ impl GitInstallationProvider for Provider {
             self.access.recheck(context, &r.scope, &target).await?;
             Ok(Observation {
                 value: RepositoryInspection {
-                    initialized: Some(true),
+                    initialized: (r.id.as_str() != "9007199254740994").then_some(true),
                     repository: repository(&r.scope, r.id.as_str()),
                     permissions: APP_PERMISSIONS.to_vec(),
                 },
@@ -771,6 +771,73 @@ async fn installation_discovery_contract(f: &Fixture) {
     let connections = send(&f.app, "GET", &f.path(), &f.owner, None, &[]).await;
     assert_eq!(connections.body["discovery_available"], true);
     assert_eq!(connections.body["items"], json!([]));
+    metadata_only_repository_check(f).await;
+}
+
+async fn metadata_only_repository_check(f: &Fixture) {
+    let path = f.path();
+    let connected = send(
+        &f.app,
+        "POST",
+        &path,
+        &f.owner,
+        Some(json!({"installation_id":"123","display_name":"Metadata-only check"})),
+        &[("Idempotency-Key", "git-discovery-connect")],
+    )
+    .await;
+    assert_eq!(connected.status, StatusCode::ACCEPTED);
+    let id = connected.body["connection"]["id"].as_str().unwrap();
+    let item = format!("{path}/{id}");
+    let authorization = connected.body["operation"]["id"].as_str().unwrap();
+    let callback = callback_path(&connected);
+    let cookie = format!("{}; {}", f.owner, app_cookie(&connected));
+    assert_eq!(
+        send(&f.app, "GET", &callback, &cookie, None, &[])
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        f.poll(&format!("{item}/operations/{authorization}"), &f.owner, &[])
+            .await["state"],
+        "succeeded"
+    );
+    let checked = send(
+        &f.app,
+        "POST",
+        &format!("{item}/checks"),
+        &f.owner,
+        Some(json!({"repository_id":"9007199254740994"})),
+        &[
+            ("Idempotency-Key", "git-discovery-metadata-check"),
+            ("If-Match", "\"rev-2\""),
+        ],
+    )
+    .await;
+    assert_eq!(checked.status, StatusCode::ACCEPTED);
+    let operation = checked.body["id"].as_str().unwrap();
+    let result = f
+        .poll(&format!("{item}/operations/{operation}"), &f.owner, &[])
+        .await;
+    assert_eq!(result["state"], "succeeded");
+    assert_eq!(result["health"], "unchecked");
+    let catalog = send(
+        &f.app,
+        "GET",
+        &format!("{item}/repositories"),
+        &f.owner,
+        None,
+        &[],
+    )
+    .await;
+    let checked = catalog.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "9007199254740994")
+        .unwrap();
+    assert_eq!(checked["health"], "unchecked");
+    assert!(checked["checked_at"].is_string());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

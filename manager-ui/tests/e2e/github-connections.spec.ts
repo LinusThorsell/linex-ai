@@ -266,6 +266,43 @@ test('Connect sends exact string identifiers and only navigates to the fixed Git
   expect(messages.join('\n')).not.toContain(canary);
 });
 
+for (const state of ['succeeded', 'failed']) {
+  test(`A ${state} metadata-only check confirms access without claiming branch readiness`, async ({
+    page,
+  }) => {
+    await common(page);
+    let checked = false;
+    await page.route(`${api()}/**`, async (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (route.request().method() === 'OPTIONS') return json(route, undefined, 204);
+      if (pathname.endsWith('/checks')) return json(route, operation(), 202);
+      if (pathname.includes('/operations/')) {
+        checked = true;
+        return json(route, operation(state, 'unchecked'));
+      }
+      if (pathname.endsWith('/repositories')) {
+        return json(route, {
+          items: [{ ...repository(), checked_at: checked ? timestamp : null }],
+          next_cursor: null,
+          revision: 2,
+        });
+      }
+      return json(route, connection());
+    });
+    await page.route(`${api()}*`, (route) =>
+      json(route, { items: [connection()], next_cursor: null, authorization_available: true }),
+    );
+    await page.goto(path());
+    await page.getByLabel('Inspect connection').selectOption(connectionId);
+    await page.getByLabel('Selected repository').selectOption(repositoryId);
+    await page.getByRole('button', { name: 'Check repository access', exact: true }).click();
+    const repositoryPanel = page.getByRole('region', { name: `Repository ${repositoryId}` });
+    await expect(repositoryPanel.getByText('Branch readiness unverified')).toBeVisible();
+    await expect(page.getByText('Repository access and App permissions confirmed.')).toBeVisible();
+    await expect(page.getByText('Status: failed. Not checked.')).toHaveCount(0);
+  });
+}
+
 function discoveredInstallations(state = 'succeeded') {
   return {
     discovery_id: operationId,

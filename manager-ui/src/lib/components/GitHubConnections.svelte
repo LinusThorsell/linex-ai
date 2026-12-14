@@ -106,6 +106,12 @@
   );
   const selected = $derived(detail?.id === selectedId ? detail : undefined);
   const selectedRepository = $derived(repositories.find((item) => item.id === repositoryId));
+  const projectSetupGuidance =
+    'Run project setup to verify the configured branch and automation readiness.';
+  const branchUnverified = $derived(
+    selectedRepository?.health === 'unchecked' && !!selectedRepository.checked_at,
+  );
+  const metadataOnlyResult = $derived(operation && isMetadataOnlyCheck(operation));
   const gitAccess: GitAccess = $derived(
     administrative ? { administrative: true, reason: authorizedReason } : { administrative: false },
   );
@@ -513,6 +519,14 @@
     }
     pending = undefined;
   }
+  function isMetadataOnlyCheck(result: GitOperationResponse) {
+    return (
+      result.kind === 'repository_check' &&
+      result.health === 'unchecked' &&
+      (result.state === 'succeeded' || result.state === 'failed')
+    );
+  }
+
   async function poll(scope: Scope, connection: string, operationId: string) {
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const result = await loadGitOperation(
@@ -530,7 +544,9 @@
       operation = result.value;
       if (['succeeded', 'failed', 'canceled'].includes(operation.state)) {
         success =
-          operation.state === 'succeeded' ? 'Repository access check completed.' : undefined;
+          operation.state === 'succeeded' || isMetadataOnlyCheck(operation)
+            ? 'Repository access check completed.'
+            : undefined;
         await loadDetail(scope, connection);
         if (!current(scope)) return;
         return;
@@ -966,11 +982,15 @@
               <Badge
                 class="self-start"
                 variant={selectedRepository.health === 'ready' ? 'default' : 'secondary'}
-                >{gitHealthLabels[selectedRepository.health] ?? 'Unknown status'}</Badge
+                >{branchUnverified
+                  ? 'Branch readiness unverified'
+                  : (gitHealthLabels[selectedRepository.health] ?? 'Unknown status')}</Badge
               >
               <p>
-                {gitHealthGuidance[selectedRepository.health] ??
-                  'Refresh this connection before using the repository.'}
+                {branchUnverified
+                  ? projectSetupGuidance
+                  : (gitHealthGuidance[selectedRepository.health] ??
+                    'Refresh this connection before using the repository.')}
               </p>
               <p class="text-muted-foreground text-sm">
                 Default branch: {selectedRepository.default_branch ?? 'No default branch'}
@@ -1016,12 +1036,18 @@
               : 'Repository access check'} · {operation.id}</Card.Description
           ></Card.Header
         ><Card.Content class="flex flex-col gap-3"
-          ><p>
-            Status: {operation.state}. {gitHealthLabels[operation.health] ?? 'Unknown status'}.
-          </p>
-          <p>
-            {gitHealthGuidance[operation.health] ?? 'Refresh the operation to inspect its result.'}
-          </p>
+          >{#if metadataOnlyResult}
+            <p>Repository access and App permissions confirmed.</p>
+            <p>{projectSetupGuidance}</p>
+          {:else}
+            <p>
+              Status: {operation.state}. {gitHealthLabels[operation.health] ?? 'Unknown status'}.
+            </p>
+            <p>
+              {gitHealthGuidance[operation.health] ??
+                'Refresh the operation to inspect its result.'}
+            </p>
+          {/if}
           {#if operation.retry_at}<p>
               Retry after {new Date(operation.retry_at).toLocaleString()}.
             </p>{/if}</Card.Content
