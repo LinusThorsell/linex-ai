@@ -228,11 +228,13 @@ evidence below. The guide's verification map covers the full acceptance scope.
 
 CI-01 secret-scanning evidence: `.gitleaks.toml` limits the credential-summary prose exception to the exact content, specification path, and generic-key rule. `tests/security/gitleaks.test.mjs`, run by `make check-secrets`, verifies line-number independence, rejects the same prose outside that path, and detects synthetic credentials alone, on the same line, and on an adjacent line. The target also scans Git history and the working tree with the pinned image.
 
-CI-01 runtime evidence: the [CI workflow](../.github/workflows/ci.yml) gives the
-PostgreSQL job a bounded cold-build and test window. The
-[database harness](../tests/integration/postgres.mjs) logs each contract before
-execution, and the [browser harness](../tests/e2e/local-stack.mjs) reports
-Playwright deadline failures. Verification uses `make lint check-targets`,
+CI-01 runtime evidence: the [CI workflow](../.github/workflows/ci.yml) runs five
+independent PostgreSQL jobs. The
+[CI test inventory](development/ci-test-inventory.md) maps each required check
+to its job. The [database harness](../tests/integration/postgres.mjs) validates
+the compiled contract inventory against the shard assignments and logs each
+contract before execution. The [browser harness](../tests/e2e/local-stack.mjs)
+reports Playwright deadline failures. Verification uses `make lint check-targets`,
 `make test-integration`, `make test-walking-skeleton`, and `make test-e2e`.
 
 ## M2R.1 qualification evidence

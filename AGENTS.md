@@ -26,6 +26,7 @@
 
 ## Working rules
 
+- Make repository changes in a dedicated Git worktree for each task. Keep edits, staging, and commits in that worktree so concurrent agents can work in their own checkouts.
 - Keep changes reviewable and aligned with `docs/implementation-plan.md`; update `docs/requirements-traceability.md` when requirements, implementation areas, or verification change.
 - Do not commit real credentials, tokens, raw secret values, private keys, or production data. Logs, fixtures, errors, and audits must use safe synthetic data and avoid secret/source leakage.
 - Use UUIDv7 for internal IDs and timezone-aware UTC for persisted timestamps.

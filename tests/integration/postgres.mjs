@@ -9,6 +9,11 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const pins = JSON.parse(readFileSync(join(root, 'tooling/pins.json'), 'utf8'));
 const image = pins.containers.postgres;
+const contractShards = {
+  schema: ['2_2', '2_3', '2_4', '2_5'],
+  configuration: ['3_2', '3_3', '3_4', '3_5', '3_6', '5_1'],
+  workflow: ['4_1', '4_3', '4_4', '4_5', '4_6'],
+};
 const suffix = randomBytes(6).toString('hex');
 const container = `linex-m14-postgres-${suffix}`;
 const network = `linex-m14-network-${suffix}`;
@@ -542,6 +547,9 @@ function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
 }
 
 async function main() {
+  const shard = process.env.POSTGRES_TEST_SHARD ?? 'all';
+  if (!['all', 'verticals', ...Object.keys(contractShards)].includes(shard))
+    fail('invalid PostgreSQL integration shard');
   if (!image || !/@sha256:[0-9a-f]{64}$/.test(image)) {
     fail('the PostgreSQL integration image must be pinned by digest');
   }
@@ -636,6 +644,23 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
     LINEX_ENVIRONMENT: 'production',
     LINEX_DATABASE_URL: runtimeUrl,
     LINEX_DATABASE_MIGRATION_URL: migrationUrl,
+  };
+  const contractEnvironment = () => {
+    const fixturePort = String(publishedPostgresPort());
+    const fixtureUrl = (previous) => {
+      const url = new URL(previous);
+      url.port = fixturePort;
+      return url.href;
+    };
+    return {
+      ...process.env,
+      LINEX_TEST_DATABASE_RUNTIME_URL: fixtureUrl(runtimeUrl),
+      LINEX_TEST_DATABASE_MIGRATION_URL: fixtureUrl(migrationUrl),
+      LINEX_TEST_DATABASE_RUNTIME_BAD_CA_URL: fixtureUrl(runtimeBadCaUrl),
+      LINEX_TEST_DATABASE_MIGRATION_BAD_CA_URL: fixtureUrl(migrationBadCaUrl),
+      LINEX_TEST_DATABASE_RUNTIME_BAD_HOST_URL: fixtureUrl(runtimeBadHostUrl),
+      LINEX_TEST_DATABASE_MIGRATION_BAD_HOST_URL: fixtureUrl(migrationBadHostUrl),
+    };
   };
 
   if (process.argv.includes('--codex-execution')) {
@@ -740,6 +765,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
     );
     if (!output.includes('test result: ok. 1 passed;')) fail('walking skeleton did not execute');
     console.log(output);
+    return;
+  }
+
+  if (shard !== 'all' && shard !== 'schema') {
+    run('make', ['--no-print-directory', 'migrate'], { env: migrationCommandEnvironment });
+    if (shard === 'verticals') runPostgresVerticals(contractEnvironment());
+    else runPostgresContracts(shard, contractEnvironment());
     return;
   }
 
@@ -1415,57 +1447,39 @@ ANALYZE linex.project_role_assignments;
   assertNoCanary(serveOutput.join(''), 'Manager serve output');
   run('docker', ['start', container]);
   await waitForPostgres();
-  const fixturePort = String(publishedPostgresPort());
-  const fixtureUrl = (previous) => {
-    const url = new URL(previous);
-    url.port = fixturePort;
-    return url.href;
-  };
+  const testEnvironment = contractEnvironment();
+  runPostgresContracts(shard, testEnvironment);
+  if (shard === 'all') runPostgresVerticals(testEnvironment);
+  if (shard === 'all' || shard === 'verticals') runGitHubDiscoveryVertical(testEnvironment);
+}
 
-  const testEnvironment = {
-    ...process.env,
-    LINEX_TEST_DATABASE_RUNTIME_URL: fixtureUrl(runtimeUrl),
-    LINEX_TEST_DATABASE_MIGRATION_URL: fixtureUrl(migrationUrl),
-    LINEX_TEST_DATABASE_RUNTIME_BAD_CA_URL: fixtureUrl(runtimeBadCaUrl),
-    LINEX_TEST_DATABASE_MIGRATION_BAD_CA_URL: fixtureUrl(migrationBadCaUrl),
-    LINEX_TEST_DATABASE_RUNTIME_BAD_HOST_URL: fixtureUrl(runtimeBadHostUrl),
-    LINEX_TEST_DATABASE_MIGRATION_BAD_HOST_URL: fixtureUrl(migrationBadHostUrl),
-  };
+function runPostgresContracts(shard, testEnvironment) {
   const inventory = run(
     'cargo',
     ['test', '-p', 'linex-persistence-postgres', 'postgres_m', '--', '--list', '--ignored'],
     { env: testEnvironment, timeout: 120_000 },
   );
-  const cases = inventory
-    .split('\n')
-    .flatMap(
-      (line) => /^(\S+::postgres_m\d[\d_]*(?:_upgrade)?_contract): test$/u.exec(line)?.[1] ?? [],
+  const cases = [...inventory.matchAll(/^(\S+::postgres_m(\d[\d_]*)_contract): test$/gmu)];
+  const assignedMilestones = Object.values(contractShards).flat().sort();
+  const discoveredMilestones = cases.map(([, , milestone]) => milestone).sort();
+  if (
+    new Set(assignedMilestones).size !== assignedMilestones.length ||
+    assignedMilestones.join(',') !== discoveredMilestones.join(',')
+  ) {
+    fail(
+      `PostgreSQL shard inventory drifted: assigned ${assignedMilestones.join(', ')}; discovered ${discoveredMilestones.join(', ')}`,
     );
-  if (cases.length !== 19)
-    fail(`expected exactly nineteen PostgreSQL contract entry points, found ${cases.length}`);
+  }
+  const selectedCases =
+    shard === 'all'
+      ? cases
+      : cases.filter(([, , milestone]) => contractShards[shard].includes(milestone));
+  console.log(`Running ${selectedCases.length} PostgreSQL database contracts (${shard}).`);
 
-  const managerArtifacts = run('cargo', [
-    'test',
-    '-p',
-    'linex-manager',
-    '--test',
-    'git_vertical',
-    '--no-run',
-    '--message-format=json',
-  ]);
-  const taskHttpContract = managerArtifacts
-    .split('\n')
-    .map((line) => JSON.parse(line))
-    .find(
-      (entry) =>
-        entry.reason === 'compiler-artifact' &&
-        entry.target.name === 'git_vertical' &&
-        entry.executable,
-    )?.executable;
-  if (!taskHttpContract) fail('Manager task HTTP contract binary missing');
+  const taskHttpContract = shard === 'schema' ? undefined : buildTaskHttpContract();
 
-  // Keep the fixtures sequential and give each its own bounded test window.
-  for (const name of cases) {
+  // Keep the fixtures sequential on each disposable database.
+  for (const [, name] of selectedCases) {
     console.log(`Running PostgreSQL contract ${name}.`);
     const setupAndRefresh = name.endsWith('::postgres_m3_6_contract');
     const taskHttp = setupAndRefresh || /::postgres_m4_[56]_contract$/u.test(name);
@@ -1506,6 +1520,43 @@ ANALYZE linex.project_role_assignments;
       fail('M4.6 task-command HTTP contract did not execute');
     console.log(`PostgreSQL contract ${name} passed.`);
   }
+  console.log(`PostgreSQL database contracts (${shard}) passed.`);
+}
+
+function buildTaskHttpContract() {
+  const managerArtifacts = run('cargo', [
+    'test',
+    '-p',
+    'linex-manager',
+    '--test',
+    'git_vertical',
+    '--no-run',
+    '--message-format=json',
+  ]);
+  const taskHttpContract = managerArtifacts
+    .split('\n')
+    .map((line) => JSON.parse(line))
+    .find(
+      (entry) =>
+        entry.reason === 'compiler-artifact' &&
+        entry.target.name === 'git_vertical' &&
+        entry.executable,
+    )?.executable;
+  if (!taskHttpContract) fail('Manager task HTTP contract binary missing');
+  return taskHttpContract;
+}
+
+function runGitHubDiscoveryVertical(testEnvironment) {
+  const discoveryHttp = run(
+    buildTaskHttpContract(),
+    ['github_installation_discovery_http_contract', '--exact', '--ignored', '--nocapture'],
+    { env: testEnvironment, timeout: 90_000 },
+  );
+  if (!discoveryHttp.includes('1 passed'))
+    fail('GitHub installation discovery HTTP contract did not execute');
+}
+
+function runPostgresVerticals(testEnvironment) {
   console.log('Running the Plane HTTP vertical contract.');
   const planeVertical = run(
     'cargo',
@@ -1514,13 +1565,6 @@ ANALYZE linex.project_role_assignments;
   );
   if (!planeVertical.includes('1 passed'))
     fail('Plane HTTP/application/PostgreSQL vertical contract did not execute');
-  const discoveryHttp = run(
-    taskHttpContract,
-    ['github_installation_discovery_http_contract', '--exact', '--ignored', '--nocapture'],
-    { env: testEnvironment, timeout: 90_000 },
-  );
-  if (!discoveryHttp.includes('1 passed'))
-    fail('GitHub installation discovery HTTP contract did not execute');
   console.log('Running the GitHub HTTP vertical contract.');
   const gitVertical = run(
     'cargo',
@@ -1556,9 +1600,7 @@ ANALYZE linex.project_role_assignments;
     assertNoCanary(readFileSync(join(root, generated), 'utf8'), generated);
   }
 
-  console.log(
-    'PostgreSQL 18.6 migration, role, RLS, readiness, TLS, and cleanup contracts passed.',
-  );
+  console.log('PostgreSQL HTTP vertical and persisted confidentiality contracts passed.');
 }
 
 try {

@@ -74,9 +74,23 @@ jobs:
       - run: nix-shell --run 'make generate-check build-ui'
 
   postgres-integration:
-    name: PostgreSQL integration
+    name: ${{ matrix.job }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job: PostgreSQL integration
+            shard: schema
+          - job: PostgreSQL project and provider configuration
+            shard: configuration
+          - job: PostgreSQL workflow integration
+            shard: workflow
+          - job: Manager HTTP verticals
+            shard: verticals
+          - job: PostgreSQL walking skeleton
+            shard: walking
     env:
       # Cold CI runners build several Rust test binaries before running the database contracts.
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -90,7 +104,11 @@ jobs:
           nix_version: 2.35.1
       - run: nix-shell --run 'make setup'
       - run: nix-shell --run 'make test-integration'
+        if: ${{ matrix.shard != 'walking' }}
+        env:
+          POSTGRES_TEST_SHARD: ${{ matrix.shard }}
       - run: nix-shell --run 'make test-walking-skeleton'
+        if: ${{ matrix.shard == 'walking' }}
 
   compose-smoke:
     name: Compose smoke
