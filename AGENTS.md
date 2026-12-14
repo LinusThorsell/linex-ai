@@ -57,6 +57,12 @@
 - Keep `make test-walking-skeleton` exercising the real application/state/queue/outbox/provider-port path. Fakes must not bypass production authorization or persistence boundaries and must be rejected by production configuration.
 - If a required check cannot run, report exactly what was not run and why. Do not mark a milestone or work package complete with failing checks, exposed placeholders, or unverified acceptance criteria.
 
+### CI job sizing
+
+- Aim for each hosted CI job to finish in under ten minutes, including runner setup, builds, and tests. When adding coverage or investigating a slow job, check hosted step timings and logs. Split independent checks into parallel jobs or rebalance existing shards when a job is likely to exceed that target.
+- Keep job and subprocess deadlines bounded. Give each PostgreSQL shard its own disposable database and each Playwright shard its own Compose stack so failures stay isolated and fixtures do not depend on execution order across jobs.
+- Keep the full local Make targets and all required coverage. When changing a matrix, verify that every PostgreSQL contract and Playwright case is assigned exactly once, update the affected workflow policy checks, and record the shard assignments and local commands in the [CI test inventory](docs/development/ci-test-inventory.md).
+
 ## Provider development and review learnings
 
 - Start provider work at `crates/application/src/ports/providers/` and `docs/development/provider-contracts.md`. Reusable async suites and fixture interfaces live in `tests/contract/providers/`; their normal-CI entry point is `crates/application/tests/provider_contracts.rs` through `make test-unit`.
