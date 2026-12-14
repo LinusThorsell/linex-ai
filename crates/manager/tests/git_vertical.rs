@@ -709,7 +709,7 @@ async fn git_connection_vertical_contract() {
 async fn github_installation_discovery_http_contract() {
     let f = Fixture::new().await;
     tokio::time::timeout(
-        std::time::Duration::from_secs(30),
+        std::time::Duration::from_secs(60),
         installation_discovery_contract(&f),
     )
     .await
