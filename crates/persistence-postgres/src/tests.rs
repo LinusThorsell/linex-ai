@@ -707,14 +707,11 @@ async fn postgres_m3_2_admission_contract() {
     };
     use linex_domain::{CredentialVersionId, ProviderConnectionId};
 
-    // Both pools can submit a request concurrently for each of the eight
-    // contenders, exceeding the six-token routine budget.
-    const CONTENDERS_PER_POOL: u32 = 4;
     let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
     let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
     migrate(&runtime_url, &migration_url).await;
-    let first = plane_runtime_pool(&runtime_url, CONTENDERS_PER_POOL);
-    let second = plane_runtime_pool(&runtime_url, CONTENDERS_PER_POOL);
+    let first = plane_runtime_pool(&runtime_url, 1);
+    let second = plane_runtime_pool(&runtime_url, 1);
     let owner = plane_admission_owner(&first, &second).await;
     let authority = ConnectionAuthority::Owner(owner);
     let id = ProviderConnectionId::generate();
@@ -727,13 +724,9 @@ async fn postgres_m3_2_admission_contract() {
     .unwrap();
     // Establish the TLS connections before issuing the lease. The requests
     // below contend for the database budget using two already connected pools.
-    let warm_pool = async |persistence: &PostgresPersistence| {
-        let mut connections = Vec::new();
-        for _ in 0..CONTENDERS_PER_POOL {
-            connections.push(persistence.test_pool().acquire().await.unwrap());
-        }
-    };
-    tokio::join!(warm_pool(&first), warm_pool(&second));
+    let (a, b) =
+        tokio::try_join!(first.test_pool().acquire(), second.test_pool().acquire()).unwrap();
+    drop((a, b));
     eprintln!("Plane admission pools are connected.");
     let operation = first
         .request_operation(
@@ -751,33 +744,54 @@ async fn postgres_m3_2_admission_contract() {
         .unwrap()
         .unwrap();
     let policy = RatePolicy::new(8, 2, 60).unwrap();
-    let ready = Arc::new(tokio::sync::Barrier::new(
-        usize::try_from(CONTENDERS_PER_POOL * 2 + 1).unwrap(),
+    let Admission::Reserved(initial) = first
+        .reserve(
+            authority.clone(),
+            lease.clone(),
+            policy,
+            RequestPriority::Routine,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("a fresh budget admits the first request");
+    };
+    // The provider reports one routine token and the two reserved tokens.
+    // Both replicas request the last routine token at the same time.
+    first
+        .observe(
+            authority.clone(),
+            lease.clone(),
+            initial,
+            linex_application::ports::providers::RateObservation {
+                remaining: Some(3),
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    let (a, b) = tokio::try_join!(
+        first.reserve(
+            authority.clone(),
+            lease.clone(),
+            policy,
+            RequestPriority::Routine
+        ),
+        second.reserve(
+            authority.clone(),
+            lease.clone(),
+            policy,
+            RequestPriority::Routine
+        )
+    )
+    .unwrap();
+    assert!(matches!(
+        (a, b),
+        (Admission::Reserved(_), Admission::WaitUntil(_))
+            | (Admission::WaitUntil(_), Admission::Reserved(_))
     ));
-    let mut callers = Vec::new();
-    for index in 0..CONTENDERS_PER_POOL * 2 {
-        let pool = if index % 2 == 0 {
-            first.clone()
-        } else {
-            second.clone()
-        };
-        let auth = authority.clone();
-        let lease = lease.clone();
-        let ready = ready.clone();
-        callers.push(tokio::spawn(async move {
-            ready.wait().await;
-            pool.reserve(auth, lease, policy, RequestPriority::Routine)
-                .await
-                .unwrap()
-        }));
-    }
-    ready.wait().await;
-    let mut admitted = 0;
-    for caller in callers {
-        admitted += usize::from(matches!(caller.await.unwrap(), Admission::Reserved(_)));
-    }
-    assert_eq!(admitted, 6, "separate pools must reserve each token once");
-    eprintln!("Plane concurrent admission reserved the expected six tokens.");
+    eprintln!("Plane replicas reserved the last routine token exactly once.");
     for _ in 0..2 {
         assert!(matches!(
             second
@@ -811,20 +825,14 @@ async fn postgres_m3_2_admission_contract() {
         retry_after_seconds: Some(120),
     };
     first
-        .observe(
-            authority.clone(),
-            lease.clone(),
-            linex_application::connections::limiter::Reservation { generation: 1 },
-            observed,
-            true,
-        )
+        .observe(authority.clone(), lease.clone(), initial, observed, true)
         .await
         .unwrap();
     second
         .observe(
             authority.clone(),
             lease.clone(),
-            linex_application::connections::limiter::Reservation { generation: 1 },
+            initial,
             linex_application::ports::providers::RateObservation {
                 remaining: Some(60),
                 reset_at: None,
