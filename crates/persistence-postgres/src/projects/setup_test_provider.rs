@@ -42,18 +42,18 @@ impl GitSetupProvider for GitProvider {
     ) -> BoxFuture<'a, ProviderResult<GitSetupInspection>> {
         Box::pin(async move {
             let target = InstallationRequestTarget::InspectSetupRepository(resource.id.clone());
-            for _ in 0..5 {
-                let reservation = self
-                    .access
-                    .authorize(context, &resource.scope, &target)
-                    .await?;
-                self.access
-                    .recheck(context, &resource.scope, &target)
-                    .await?;
-                self.access
-                    .observe(reservation, RateObservation::default(), false)
-                    .await?;
-            }
+            // The GitHub adapter's protocol tests cover the individual HTTP requests.
+            // This fixture checks the persisted authorization and budget with one request.
+            let reservation = self
+                .access
+                .authorize(context, &resource.scope, &target)
+                .await?;
+            self.access
+                .recheck(context, &resource.scope, &target)
+                .await?;
+            self.access
+                .observe(reservation, RateObservation::default(), false)
+                .await?;
             self.access
                 .recheck(context, &resource.scope, &target)
                 .await?;

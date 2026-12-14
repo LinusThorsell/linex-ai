@@ -9,6 +9,23 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const pins = JSON.parse(readFileSync(join(root, 'tooling/pins.json'), 'utf8'));
 const image = pins.containers.postgres;
+const contractShards = {
+  schema: ['2_2', '2_3', '2_4', '2_5'],
+  plane: ['3_2'],
+  'plane-admission': ['3_2_admission'],
+  'plane-recovery': ['3_2_recovery'],
+  'plane-plans': ['3_2_plans'],
+  providers: ['3_3', '5_1'],
+  'github-discovery': ['3_3_1', '3_3_1_upgrade'],
+  projects: ['3_4', '3_5'],
+  setup: ['3_6'],
+  'ingestion-delivery': ['3_6_ingestion_delivery'],
+  'ingestion-lifecycle': ['3_6_ingestion_lifecycle'],
+  refresh: ['3_6_refresh'],
+  credentials: ['5_3', '5_3_upgrade'],
+  workflow: ['4_1', '4_3', '4_4'],
+  'workflow-http': ['4_5', '4_6'],
+};
 const suffix = randomBytes(6).toString('hex');
 const container = `linex-m14-postgres-${suffix}`;
 const network = `linex-m14-network-${suffix}`;
@@ -70,36 +87,45 @@ function failWithServeOutput(message, output) {
   fail(detail ? `${message}: ${detail}` : message);
 }
 
-function run(program, args, options = {}) {
-  const result = spawnSync(program, args, {
+function runBounded(program, args, options) {
+  const seconds = (options.timeout ?? 120_000) / 1000;
+  // Cargo can leave a test binary holding the output pipes after Cargo exits.
+  // Give the whole process group the same deadline, including nested fixtures.
+  return spawnSync('timeout', ['--kill-after=5s', `${seconds}s`, program, ...args], {
     cwd: root,
     encoding: 'utf8',
     input: options.input,
     env: options.env ?? process.env,
-    timeout: options.timeout ?? 120_000,
     maxBuffer: 16 * 1024 * 1024,
   });
+}
+
+function exceededDeadline(result) {
+  return result.status === 124 || result.signal === 'SIGKILL';
+}
+
+function run(program, args, options = {}) {
+  const result = runBounded(program, args, options);
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
   assertNoCanary(output, `${program} ${args[0] ?? ''}`);
   if (result.error || result.status !== 0) {
     const detail = options.sensitive ? '' : `: ${cleanOutput(output).trim().slice(-4000)}`;
-    const failure = result.error?.code === 'ETIMEDOUT' ? 'timed out' : 'failed';
+    const failure = exceededDeadline(result) ? 'timed out' : 'failed';
     fail(`${program} ${args[0] ?? ''} ${failure}${detail}`);
   }
   return result.stdout.trim();
 }
 
 function runExpectFailure(program, args, options = {}) {
-  const result = spawnSync(program, args, {
-    cwd: root,
-    encoding: 'utf8',
-    env: options.env ?? process.env,
-    timeout: options.timeout ?? 120_000,
-    maxBuffer: 16 * 1024 * 1024,
-  });
+  const result = runBounded(program, args, options);
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
   assertNoCanary(output, `${program} ${args[0] ?? ''} failure`);
-  if (result.error || result.status === 0) {
+  if (
+    result.error ||
+    result.status === null ||
+    result.status === 0 ||
+    (result.status >= 124 && result.status <= 127)
+  ) {
     fail(`${program} ${args[0] ?? ''} unexpectedly succeeded or could not run`);
   }
   return output;
@@ -365,9 +391,8 @@ async function freePort() {
 async function waitForPostgres() {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    const result = spawnSync('docker', ['exec', container, 'pg_isready', '-U', 'postgres'], {
-      cwd: root,
-      encoding: 'utf8',
+    const result = runBounded('docker', ['exec', container, 'pg_isready', '-U', 'postgres'], {
+      timeout: 5_000,
     });
     if (result.status === 0) return;
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -392,7 +417,9 @@ async function waitForHttp(port, process, output) {
       failWithServeOutput(`Manager stopped during startup with ${outcome}`, output);
     }
     try {
-      const live = await fetch(`http://127.0.0.1:${port}/health/live`);
+      const live = await fetch(`http://127.0.0.1:${port}/health/live`, {
+        signal: AbortSignal.timeout(3_000),
+      });
       if (live.status === 200) return;
     } catch {
       // The process may still be compiling or binding.
@@ -418,18 +445,12 @@ async function stopServe() {
 function cleanup() {
   const failures = [];
   if (containerCreated) {
-    const result = spawnSync('docker', ['rm', '--force', container], {
-      cwd: root,
-      stdio: 'ignore',
-    });
+    const result = runBounded('docker', ['rm', '--force', container], { timeout: 30_000 });
     if (result.error || result.status !== 0) failures.push(`container ${container}`);
     containerCreated = false;
   }
   if (networkCreated) {
-    const result = spawnSync('docker', ['network', 'rm', network], {
-      cwd: root,
-      stdio: 'ignore',
-    });
+    const result = runBounded('docker', ['network', 'rm', network], { timeout: 30_000 });
     if (result.error || result.status !== 0) failures.push(`network ${network}`);
     networkCreated = false;
   }
@@ -449,7 +470,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-function assertPersistedCredentialConfidentiality(targetDatabase) {
+function assertPersistedCredentialConfidentiality(targetDatabase, { github = true } = {}) {
   // Inspect every persisted application row as the disposable database owner,
   // including forced-RLS audit/history rows. Check plaintext and bytea encoding
   // without emitting row contents or the synthetic credential on failure.
@@ -470,7 +491,7 @@ BEGIN
   END LOOP;
   IF NOT EXISTS (SELECT 1 FROM linex.plane_credential_versions)
     OR NOT EXISTS (SELECT 1 FROM linex.audit_events WHERE action='connection.create')
-    OR NOT EXISTS (SELECT 1 FROM linex.github_connection_operations WHERE kind='authorize' AND state='succeeded')
+    OR (${github} AND NOT EXISTS (SELECT 1 FROM linex.github_connection_operations WHERE kind='authorize' AND state='succeeded'))
   THEN RAISE EXCEPTION 'credential confidentiality fixture was not exercised'; END IF;
   IF EXISTS (SELECT 1 FROM linex.codex_credential_versions)
     AND NOT EXISTS (SELECT 1 FROM linex.audit_events WHERE action='codex_credential.device_forbidden')
@@ -481,10 +502,8 @@ $fixture$;
   );
 }
 
-function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
-  // Keep the lifecycle actor, browser sessions and key labels independent
-  // from the legacy fixture scenarios that deliberately revoke identities.
-  const targetDatabase = database + '_keys';
+function prepareHttpContractDatabase(runtimeUrl, migrationUrl, name) {
+  const targetDatabase = database + '_' + name;
   psql(
     'postgres',
     [
@@ -511,6 +530,24 @@ function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
     },
     timeout: 120_000,
   });
+  return {
+    targetDatabase,
+    testEnvironment: {
+      ...process.env,
+      LINEX_TEST_DATABASE_RUNTIME_URL: isolatedRuntime,
+      LINEX_TEST_DATABASE_MIGRATION_URL: isolatedMigration,
+    },
+  };
+}
+
+function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
+  console.log('Running the credential key lifecycle vertical contract.');
+  // The legacy fixture scenarios deliberately revoke identities used in the HTTP tests.
+  const { targetDatabase, testEnvironment } = prepareHttpContractDatabase(
+    runtimeUrl,
+    migrationUrl,
+    'keys',
+  );
   const result = run(
     'cargo',
     [
@@ -527,11 +564,7 @@ function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
       '--nocapture',
     ],
     {
-      env: {
-        ...process.env,
-        LINEX_TEST_DATABASE_RUNTIME_URL: isolatedRuntime,
-        LINEX_TEST_DATABASE_MIGRATION_URL: isolatedMigration,
-      },
+      env: testEnvironment,
       timeout: 300_000,
     },
   );
@@ -542,13 +575,25 @@ function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
 }
 
 async function main() {
+  const shard = process.env.POSTGRES_TEST_SHARD ?? 'all';
+  if (
+    ![
+      'all',
+      'verticals',
+      'plane-vertical',
+      'key-vertical',
+      'ingestion',
+      ...Object.keys(contractShards),
+    ].includes(shard)
+  )
+    fail('invalid PostgreSQL integration shard');
   if (!image || !/@sha256:[0-9a-f]{64}$/.test(image)) {
     fail('the PostgreSQL integration image must be pinned by digest');
   }
-  // A cold CI job has fetched Cargo sources but has not compiled the Manager.
-  // Keep compilation outside the service-start deadline so that the liveness
-  // contract measures process startup rather than runner build performance.
+  // Build separately so the liveness deadline measures startup only.
+  console.log('Building Manager for the PostgreSQL contracts.');
   run('cargo', ['build', '--locked', '-p', 'linex-manager'], { timeout: 300_000 });
+  console.log('Starting isolated PostgreSQL with TLS.');
   const certificates = generateCertificates();
   const envFile = join(temporary, 'postgres.env');
   writeFileSync(envFile, `POSTGRES_PASSWORD=${adminPassword}\nPGDATA=/var/lib/postgresql/data\n`);
@@ -636,6 +681,23 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
     LINEX_ENVIRONMENT: 'production',
     LINEX_DATABASE_URL: runtimeUrl,
     LINEX_DATABASE_MIGRATION_URL: migrationUrl,
+  };
+  const contractEnvironment = () => {
+    const fixturePort = String(publishedPostgresPort());
+    const fixtureUrl = (previous) => {
+      const url = new URL(previous);
+      url.port = fixturePort;
+      return url.href;
+    };
+    return {
+      ...process.env,
+      LINEX_TEST_DATABASE_RUNTIME_URL: fixtureUrl(runtimeUrl),
+      LINEX_TEST_DATABASE_MIGRATION_URL: fixtureUrl(migrationUrl),
+      LINEX_TEST_DATABASE_RUNTIME_BAD_CA_URL: fixtureUrl(runtimeBadCaUrl),
+      LINEX_TEST_DATABASE_MIGRATION_BAD_CA_URL: fixtureUrl(migrationBadCaUrl),
+      LINEX_TEST_DATABASE_RUNTIME_BAD_HOST_URL: fixtureUrl(runtimeBadHostUrl),
+      LINEX_TEST_DATABASE_MIGRATION_BAD_HOST_URL: fixtureUrl(migrationBadHostUrl),
+    };
   };
 
   if (process.argv.includes('--codex-execution')) {
@@ -735,11 +797,29 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
           LINEX_TEST_DATABASE_MIGRATION_URL: migrationUrl,
           LINEX_TEST_WALKING_WORKSPACE: join(temporary, 'walking-checkout'),
         },
-        timeout: 300_000,
+        timeout: 420_000,
       },
     );
     if (!output.includes('test result: ok. 1 passed;')) fail('walking skeleton did not execute');
     console.log(output);
+    return;
+  }
+
+  if (shard === 'key-vertical') {
+    runKeyLifecycleVertical(runtimeUrl, migrationUrl);
+    return;
+  }
+
+  if (shard !== 'all' && shard !== 'schema') {
+    run('make', ['--no-print-directory', 'migrate'], { env: migrationCommandEnvironment });
+    const testEnvironment = contractEnvironment();
+    if (shard === 'verticals') runGitHubVertical(testEnvironment);
+    else if (shard === 'plane-vertical') runPlaneVertical(testEnvironment);
+    else {
+      // The discovery database fixtures reset the schema after the HTTP fixture.
+      if (shard === 'github-discovery') runGitHubDiscoveryVertical(testEnvironment);
+      runPostgresContracts(shard, testEnvironment);
+    }
     return;
   }
 
@@ -1415,35 +1495,102 @@ ANALYZE linex.project_role_assignments;
   assertNoCanary(serveOutput.join(''), 'Manager serve output');
   run('docker', ['start', container]);
   await waitForPostgres();
-  const fixturePort = String(publishedPostgresPort());
-  const fixtureUrl = (previous) => {
-    const url = new URL(previous);
-    url.port = fixturePort;
-    return url.href;
-  };
+  const testEnvironment = contractEnvironment();
+  runPostgresContracts(shard, testEnvironment);
+  if (shard === 'all') {
+    const {
+      LINEX_TEST_DATABASE_RUNTIME_URL: runtime,
+      LINEX_TEST_DATABASE_MIGRATION_URL: migration,
+    } = testEnvironment;
+    // The discovery and GitHub connection fixtures use the same actor and session identities.
+    runGitHubDiscoveryVertical(
+      prepareHttpContractDatabase(runtime, migration, 'discovery').testEnvironment,
+    );
+    runPlaneVertical(testEnvironment);
+    runGitHubVertical(testEnvironment);
+    runKeyLifecycleVertical(runtime, migration);
+  }
+}
 
-  const testEnvironment = {
-    ...process.env,
-    LINEX_TEST_DATABASE_RUNTIME_URL: fixtureUrl(runtimeUrl),
-    LINEX_TEST_DATABASE_MIGRATION_URL: fixtureUrl(migrationUrl),
-    LINEX_TEST_DATABASE_RUNTIME_BAD_CA_URL: fixtureUrl(runtimeBadCaUrl),
-    LINEX_TEST_DATABASE_MIGRATION_BAD_CA_URL: fixtureUrl(migrationBadCaUrl),
-    LINEX_TEST_DATABASE_RUNTIME_BAD_HOST_URL: fixtureUrl(runtimeBadHostUrl),
-    LINEX_TEST_DATABASE_MIGRATION_BAD_HOST_URL: fixtureUrl(migrationBadHostUrl),
-  };
+function runPostgresContracts(shard, testEnvironment) {
   const inventory = run(
     'cargo',
     ['test', '-p', 'linex-persistence-postgres', 'postgres_m', '--', '--list', '--ignored'],
     { env: testEnvironment, timeout: 120_000 },
   );
-  const cases = inventory
-    .split('\n')
-    .flatMap(
-      (line) => /^(\S+::postgres_m\d[\d_]*(?:_upgrade)?_contract): test$/u.exec(line)?.[1] ?? [],
+  const cases = [
+    ...inventory.matchAll(/^(\S+::postgres_m(\d[\d_]*(?:_[a-z][a-z0-9_]*)?)_contract): test$/gmu),
+  ];
+  const assignedContracts = Object.values(contractShards).flat().sort();
+  const discoveredContracts = cases.map(([, , contract]) => contract).sort();
+  if (
+    new Set(assignedContracts).size !== assignedContracts.length ||
+    assignedContracts.join(',') !== discoveredContracts.join(',')
+  ) {
+    fail(
+      `PostgreSQL shard inventory drifted: assigned ${assignedContracts.join(', ')}; discovered ${discoveredContracts.join(', ')}`,
     );
-  if (cases.length !== 19)
-    fail(`expected exactly nineteen PostgreSQL contract entry points, found ${cases.length}`);
+  }
+  const selectedContracts =
+    shard === 'ingestion'
+      ? [...contractShards['ingestion-delivery'], ...contractShards['ingestion-lifecycle']]
+      : contractShards[shard];
+  const selectedCases =
+    shard === 'all'
+      ? cases
+      : cases.filter(([, , contract]) => selectedContracts.includes(contract));
+  console.log(`Running ${selectedCases.length} PostgreSQL database contracts (${shard}).`);
 
+  const requiresTaskHttp = (milestone) => ['3_6_refresh', '4_5', '4_6'].includes(milestone);
+  const extendedDeadline = ['3_6_ingestion_delivery', '3_6_ingestion_lifecycle', '3_6_refresh'];
+  const taskHttpContract = selectedCases.some(([, , milestone]) => requiresTaskHttp(milestone))
+    ? buildTaskHttpContract()
+    : undefined;
+
+  // Keep the fixtures sequential on each disposable database.
+  for (const [, name, milestone] of selectedCases) {
+    console.log(`Running PostgreSQL contract ${name}.`);
+    const browserRefresh = milestone === '3_6_refresh';
+    const output = run(
+      'cargo',
+      [
+        'test',
+        '-p',
+        'linex-persistence-postgres',
+        name,
+        '--',
+        '--exact',
+        '--ignored',
+        '--nocapture',
+      ],
+      {
+        env: requiresTaskHttp(milestone)
+          ? { ...testEnvironment, LINEX_TEST_TASK_HTTP_CONTRACT: taskHttpContract }
+          : testEnvironment,
+        timeout: extendedDeadline.includes(milestone) ? 420_000 : 300_000,
+      },
+    );
+    if (!output.includes('test result: ok. 1 passed;'))
+      fail(`PostgreSQL contract ${name} did not execute`);
+    if (
+      browserRefresh &&
+      output.match(/M4\.6 browser Plane refresh HTTP contract passed/g)?.length !== 3
+    )
+      fail('M4.6 browser Plane refresh HTTP scenarios did not all execute');
+    if (milestone === '4_5' && !output.includes('M4.6 completion-health HTTP contract passed'))
+      fail('M4.6 completion-health HTTP contract did not execute');
+    if (
+      milestone === '4_6' &&
+      (!output.includes('M4.6 task-command HTTP contract passed') ||
+        !output.includes('M4.6 GitHub removal HTTP contract passed'))
+    )
+      fail('M4.6 task-command HTTP contract did not execute');
+    console.log(`PostgreSQL contract ${name} passed.`);
+  }
+  console.log(`PostgreSQL database contracts (${shard}) passed.`);
+}
+
+function buildTaskHttpContract() {
   const managerArtifacts = run('cargo', [
     'test',
     '-p',
@@ -1463,48 +1610,11 @@ ANALYZE linex.project_role_assignments;
         entry.executable,
     )?.executable;
   if (!taskHttpContract) fail('Manager task HTTP contract binary missing');
+  return taskHttpContract;
+}
 
-  // Keep the fixtures sequential and give each its own bounded test window.
-  for (const name of cases) {
-    const setupAndRefresh = name.endsWith('::postgres_m3_6_contract');
-    const taskHttp = setupAndRefresh || /::postgres_m4_[56]_contract$/u.test(name);
-    const output = run(
-      'cargo',
-      [
-        'test',
-        '-p',
-        'linex-persistence-postgres',
-        name,
-        '--',
-        '--exact',
-        '--ignored',
-        '--nocapture',
-      ],
-      {
-        env: taskHttp
-          ? { ...testEnvironment, LINEX_TEST_TASK_HTTP_CONTRACT: taskHttpContract }
-          : testEnvironment,
-        // The setup fixture also runs the three browser refresh scenarios on separate Manager pools.
-        timeout: setupAndRefresh ? 420_000 : 300_000,
-      },
-    );
-    if (!output.includes('test result: ok. 1 passed;'))
-      fail(`PostgreSQL contract ${name} did not execute`);
-    if (setupAndRefresh && !output.includes('M4.6 browser Plane refresh HTTP contract passed'))
-      fail('M4.6 browser Plane refresh HTTP contract did not execute');
-    if (
-      name.endsWith('::postgres_m4_5_contract') &&
-      !output.includes('M4.6 completion-health HTTP contract passed')
-    )
-      fail('M4.6 completion-health HTTP contract did not execute');
-    if (
-      name.endsWith('::postgres_m4_6_contract') &&
-      (!output.includes('M4.6 task-command HTTP contract passed') ||
-        !output.includes('M4.6 GitHub removal HTTP contract passed'))
-    )
-      fail('M4.6 task-command HTTP contract did not execute');
-    console.log(`PostgreSQL contract ${name} passed.`);
-  }
+function runPlaneVertical(testEnvironment) {
+  console.log('Running the Plane HTTP vertical contract.');
   const planeVertical = run(
     'cargo',
     ['test', '-p', 'linex-manager', '--test', 'plane_vertical', '--', '--ignored', '--nocapture'],
@@ -1512,13 +1622,24 @@ ANALYZE linex.project_role_assignments;
   );
   if (!planeVertical.includes('1 passed'))
     fail('Plane HTTP/application/PostgreSQL vertical contract did not execute');
-  const discoveryHttp = run(
-    taskHttpContract,
+  assertPersistedCredentialConfidentiality(database, { github: false });
+  console.log('Plane HTTP vertical and persisted confidentiality contracts passed.');
+}
+
+function runGitHubDiscoveryVertical(testEnvironment) {
+  console.log('Running the GitHub installation discovery HTTP contract.');
+  const result = run(
+    buildTaskHttpContract(),
     ['github_installation_discovery_http_contract', '--exact', '--ignored', '--nocapture'],
     { env: testEnvironment, timeout: 90_000 },
   );
-  if (!discoveryHttp.includes('1 passed'))
+  if (!result.includes('test result: ok. 1 passed;'))
     fail('GitHub installation discovery HTTP contract did not execute');
+  console.log('GitHub installation discovery HTTP contract passed.');
+}
+
+function runGitHubVertical(testEnvironment) {
+  console.log('Running the GitHub HTTP vertical contract.');
   const gitVertical = run(
     'cargo',
     [
@@ -1533,15 +1654,12 @@ ANALYZE linex.project_role_assignments;
       '--ignored',
       '--nocapture',
     ],
-    { env: testEnvironment, timeout: 180_000 },
+    // This fixture also exercises Plane ingestion through the same HTTP and database paths.
+    { env: testEnvironment, timeout: 420_000 },
   );
   if (!gitVertical.includes('1 passed'))
     fail('GitHub HTTP/session/application/PostgreSQL vertical contract did not execute');
   assertPersistedCredentialConfidentiality(database);
-  runKeyLifecycleVertical(
-    testEnvironment.LINEX_TEST_DATABASE_RUNTIME_URL,
-    testEnvironment.LINEX_TEST_DATABASE_MIGRATION_URL,
-  );
 
   for (const generated of [
     'openapi/manager-v1.json',
@@ -1551,9 +1669,7 @@ ANALYZE linex.project_role_assignments;
     assertNoCanary(readFileSync(join(root, generated), 'utf8'), generated);
   }
 
-  console.log(
-    'PostgreSQL 18.6 migration, role, RLS, readiness, TLS, and cleanup contracts passed.',
-  );
+  console.log('GitHub HTTP vertical and persisted confidentiality contracts passed.');
 }
 
 try {

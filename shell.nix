@@ -53,6 +53,7 @@ pkgs.mkShell {
     nodejsPinned
     pkgs.cacert
     pkgs.chromium
+    pkgs.coreutils
     pkgs.docker-client
     pkgs.docker-compose
     pkgs.git

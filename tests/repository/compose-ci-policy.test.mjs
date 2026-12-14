@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -11,6 +12,57 @@ import { validateWorkflowPolicy } from '../../tooling/checks/workflow-policy.mjs
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const pins = JSON.parse(readFileSync(`${root}/tooling/pins.json`, 'utf8'));
 const canonicalWorkflow = readFileSync(`${root}/.github/workflows/ci.yml`, 'utf8');
+
+test('CI runs all PostgreSQL shards independently and gives the walking skeleton its own job', () => {
+  const postgresJob = /^ {2}postgres-integration:\n([\s\S]*?)(?=^ {2}[a-z0-9-]+:\s*$)/m.exec(
+    canonicalWorkflow,
+  )?.[1];
+  assert.ok(postgresJob);
+  const shards = [...postgresJob.matchAll(/^ {12}shard: ([a-z-]+)$/gm)].map(([, shard]) => shard);
+  assert.deepEqual(shards.sort(), [
+    'credentials',
+    'github-discovery',
+    'ingestion-delivery',
+    'ingestion-lifecycle',
+    'key-vertical',
+    'plane',
+    'plane-admission',
+    'plane-plans',
+    'plane-recovery',
+    'plane-vertical',
+    'projects',
+    'providers',
+    'refresh',
+    'schema',
+    'setup',
+    'verticals',
+    'walking',
+    'workflow',
+    'workflow-http',
+  ]);
+  assert.match(postgresJob, /fail-fast: false/);
+  assert.match(
+    postgresJob,
+    /make test-integration'\n\s*if: \$\{\{ matrix\.shard != 'walking' \}\}\n\s*env:\n\s*POSTGRES_TEST_SHARD: \$\{\{ matrix\.shard \}\}/,
+  );
+  assert.match(
+    postgresJob,
+    /make test-walking-skeleton'\n\s*if: \$\{\{ matrix\.shard == 'walking' \}\}/,
+  );
+});
+
+test('CI runs every Playwright shard independently', () => {
+  const browserJob = /^ {2}browser-e2e:\n([\s\S]*?)(?=^ {2}[a-z0-9-]+:\s*$)/m.exec(
+    canonicalWorkflow,
+  )?.[1];
+  assert.ok(browserJob);
+  assert.match(browserJob, /fail-fast: false/);
+  assert.match(browserJob, /shard: \['1\/3', '2\/3', '3\/3'\]/);
+  assert.match(
+    browserJob,
+    /make test-e2e'\n\s*env:\n\s*PLAYWRIGHT_TEST_SHARD: \$\{\{ matrix\.shard \}\}/,
+  );
+});
 
 for (const check of ['compose-policy', 'workflow-policy']) {
   test(`${check} accepts the canonical repository`, () => {

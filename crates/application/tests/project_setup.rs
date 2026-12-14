@@ -176,11 +176,13 @@ impl TicketSetupProvider for SetupFake {
                     Operation::TicketLabelCreate,
                 ));
             }
+            let provider_id =
+                ExternalId::new(format!("created-independent-{}", state.sends)).unwrap();
             if !matches!(state.mode, Mode::LostAbsent) {
                 state.labels.push(TicketLabel {
                     resource: Resource {
                         scope: self.scope.clone(),
-                        id: ExternalId::new("created-independent-id").unwrap(),
+                        id: provider_id.clone(),
                     },
                     name: request.name,
                 });
@@ -195,7 +197,7 @@ impl TicketSetupProvider for SetupFake {
             observed(
                 EffectReceipt {
                     effect_id: request.effect_id,
-                    provider_id: ExternalId::new("created-independent-id").unwrap(),
+                    provider_id,
                     deduplication: EffectDeduplication::NotGuaranteed,
                 },
                 Operation::TicketLabelCreate,
@@ -279,13 +281,16 @@ fn attempt(fake: &SetupFake, ctx: TenantContext) -> Result<PlaneSetupResult, Pro
 #[test]
 fn actual_reconciliation_qualifies_only_independent_listing_and_does_not_recreate() {
     let data = FixtureData::synthetic();
+    let required = required_labels("custom-trigger").unwrap();
     for mode in [Mode::Success, Mode::LostVisible] {
         let fake = SetupFake::new(data.scopes[0].clone(), mode);
+        fake.state.lock().unwrap().labels.clear();
         let first = attempt(&fake, data.context(0)).unwrap();
         assert!(first.validation.ready());
         assert!(first.uncertain_labels.is_empty());
+        assert_eq!(first.labels.len(), required.len());
         assert!(attempt(&fake, data.context(0)).unwrap().validation.ready());
-        assert_eq!(fake.state.lock().unwrap().sends, 1);
+        assert_eq!(fake.state.lock().unwrap().sends, required.len());
     }
 }
 #[test]

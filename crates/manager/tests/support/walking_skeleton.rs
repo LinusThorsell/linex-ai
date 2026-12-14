@@ -184,6 +184,7 @@ pub(super) async fn run(f: &Fixture, github_connection: &str) {
     processor.poll_once().await.unwrap();
     processor.poll_once().await.unwrap();
     assert_eq!(provider.control.calls(Operation::TicketRead), 4);
+    eprintln!("Walking skeleton processed the signed Plane delivery.");
 
     let page = send(&f.peer, "GET", &collection, &f.owner, None, &[]).await;
     assert_eq!(page.status, StatusCode::OK);
@@ -227,6 +228,7 @@ pub(super) async fn run(f: &Fixture, github_connection: &str) {
     let task_id = task["id"].as_str().unwrap().parse::<TaskId>().unwrap();
     provision(f, &provider, project, task_id, &checkout).await;
     run_agent_stages(&provider, task_id, &checkout).await;
+    eprintln!("Walking skeleton completed the provision and agent jobs.");
     publication::verify(f, &provider, task_id, &task_url, &mapped, &checkout).await;
     cleanup(&provider, task_id).await;
     merge::qualify(f, &provider, task_id, &task_url, &mapped, viewer_role).await;

@@ -26,6 +26,7 @@
 
 ## Working rules
 
+- Make repository changes in a dedicated Git worktree for each task. Keep edits, staging, and commits in that worktree so concurrent agents can work in their own checkouts.
 - Keep changes reviewable and aligned with `docs/implementation-plan.md`; update `docs/requirements-traceability.md` when requirements, implementation areas, or verification change.
 - Do not commit real credentials, tokens, raw secret values, private keys, or production data. Logs, fixtures, errors, and audits must use safe synthetic data and avoid secret/source leakage.
 - Use UUIDv7 for internal IDs and timezone-aware UTC for persisted timestamps.
@@ -55,6 +56,12 @@
 - Provider changes require fake-backed contract tests; live-provider tests remain explicit and optional. Security-boundary changes require negative/adversarial tests.
 - Keep `make test-walking-skeleton` exercising the real application/state/queue/outbox/provider-port path. Fakes must not bypass production authorization or persistence boundaries and must be rejected by production configuration.
 - If a required check cannot run, report exactly what was not run and why. Do not mark a milestone or work package complete with failing checks, exposed placeholders, or unverified acceptance criteria.
+
+### CI job sizing
+
+- Aim for each hosted CI job to finish in under ten minutes, including runner setup, builds, and tests. When adding coverage or investigating a slow job, check hosted step timings and logs. Split independent checks into parallel jobs or rebalance existing shards when a job is likely to exceed that target.
+- Keep job and subprocess deadlines bounded. Give each PostgreSQL shard its own disposable database and each Playwright shard its own Compose stack so failures stay isolated and fixtures do not depend on execution order across jobs.
+- Keep the full local Make targets and all required coverage. When changing a matrix, verify that every PostgreSQL contract and Playwright case is assigned exactly once, update the affected workflow policy checks, and record the shard assignments and local commands in the [CI test inventory](docs/development/ci-test-inventory.md).
 
 ## Provider development and review learnings
 

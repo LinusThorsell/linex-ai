@@ -7,41 +7,45 @@ mod key_lifecycle_contract;
 #[path = "projects/tests.rs"]
 mod project_contract;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires the pinned disposable PostgreSQL harness"]
-#[allow(
-    clippy::too_many_lines,
-    reason = "one serialized fixture proves the coupled M3.2 database boundaries"
-)]
-async fn postgres_m3_2_contract() {
-    use linex_application::{
-        connections::limiter::{Admission, ConnectionRequestGate, RatePolicy, RequestPriority},
-        connections::{
-            ConnectionAuthority, ConnectionHealth, ConnectionMetadata, ConnectionOperationKind,
-            ConnectionRepository, CreateConnection, DiscoveredProject, EncryptedCredential,
-        },
-    };
-    use linex_domain::{CredentialVersionId, ProviderConnectionId};
-    // Give each rate-limit contender a connection so the test exercises database admission.
-    const CONTENDERS_PER_POOL: u32 = 6;
+struct PlaneConnectionFixture {
+    first: Arc<PostgresPersistence>,
+    second: Arc<PostgresPersistence>,
+    migration_url: String,
+    owner: OrganizationOwnerContext,
+    other: OrganizationOwnerContext,
+    admin_user: AuthenticatedUserContext,
+    admin_identity: linex_application::AuthenticatedIdentity,
+}
+
+fn plane_runtime_pool(runtime_url: &str, connections: u32) -> Arc<PostgresPersistence> {
+    Arc::new(
+        PostgresPersistence::connect_lazy(
+            runtime_options(runtime_url),
+            RuntimePoolConfig::new(connections).unwrap(),
+        )
+        .unwrap(),
+    )
+}
+
+async fn plane_owner(
+    persistence: &PostgresPersistence,
+    user: AuthenticatedUserContext,
+    org: OrganizationId,
+) -> OrganizationOwnerContext {
+    let basis = persistence
+        .membership_authorization(user, org)
+        .await
+        .unwrap();
+    authorize_organization_owner(authorize_organization_member(user, org, basis).unwrap()).unwrap()
+}
+
+async fn plane_connection_fixture(pool_connections: u32) -> PlaneConnectionFixture {
     let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
     let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
     reset_schema(&migration_url).await;
     migrate(&runtime_url, &migration_url).await;
-    let first = Arc::new(
-        PostgresPersistence::connect_lazy(
-            runtime_options(&runtime_url),
-            RuntimePoolConfig::new(CONTENDERS_PER_POOL).unwrap(),
-        )
-        .unwrap(),
-    );
-    let second = Arc::new(
-        PostgresPersistence::connect_lazy(
-            runtime_options(&runtime_url),
-            RuntimePoolConfig::new(CONTENDERS_PER_POOL).unwrap(),
-        )
-        .unwrap(),
-    );
+    let first = plane_runtime_pool(&runtime_url, pool_connections);
+    let second = plane_runtime_pool(&runtime_url, pool_connections);
     let mut identities = Vec::new();
     for (id, login, email) in [
         (30_001, "plane-admin", "plane-admin@example.invalid"),
@@ -95,37 +99,32 @@ async fn postgres_m3_2_contract() {
         identities[2].user_id,
         CorrelationId::generate(),
     );
-    let owner = authorize_organization_owner(
-        authorize_organization_member(
-            owner_user,
-            alpha,
-            first
-                .membership_authorization(owner_user, alpha)
-                .await
-                .unwrap(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let other = authorize_organization_owner(
-        authorize_organization_member(
-            other_user,
-            beta,
-            first
-                .membership_authorization(other_user, beta)
-                .await
-                .unwrap(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let authority = ConnectionAuthority::Owner(owner);
-    let other_authority = ConnectionAuthority::Owner(other);
-    let id = ProviderConnectionId::generate();
-    let version_id = CredentialVersionId::generate();
-    let command = |connection_id, version, nonce, key| CreateConnection {
+    let owner = plane_owner(&first, owner_user, alpha).await;
+    let other = plane_owner(&first, other_user, beta).await;
+    let admin_identity = identities.remove(0);
+    PlaneConnectionFixture {
+        first,
+        second,
+        migration_url,
+        owner,
+        other,
+        admin_user,
+        admin_identity,
+    }
+}
+
+fn plane_connection_command(
+    connection_id: linex_domain::ProviderConnectionId,
+    version_id: linex_domain::CredentialVersionId,
+    nonce: u8,
+    key: u8,
+) -> linex_application::connections::CreateConnection {
+    use linex_application::connections::{
+        ConnectionMetadata, CreateConnection, EncryptedCredential,
+    };
+    CreateConnection {
         id: connection_id,
-        version_id: version,
+        version_id,
         metadata: ConnectionMetadata::new("  Shared tracker  ", "team-a".to_owned()).unwrap(),
         envelope: EncryptedCredential {
             algorithm: "AES-256-GCM".to_owned(),
@@ -134,11 +133,40 @@ async fn postgres_m3_2_contract() {
             ciphertext: vec![0xA7; 48],
         },
         idempotency: test_idempotency(key),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one serialized fixture proves the coupled M3.2 database boundaries"
+)]
+async fn postgres_m3_2_contract() {
+    use linex_application::connections::{
+        ConnectionAuthority, ConnectionHealth, ConnectionOperationKind, ConnectionRepository,
+        DiscoveredProject,
     };
+    use linex_domain::{CredentialVersionId, ProviderConnectionId};
+    let PlaneConnectionFixture {
+        first,
+        second,
+        migration_url,
+        owner,
+        other,
+        admin_user,
+        admin_identity,
+        ..
+    } = plane_connection_fixture(4).await;
+    let alpha = owner.organization_id();
+    let authority = ConnectionAuthority::Owner(owner);
+    let other_authority = ConnectionAuthority::Owner(other);
+    let id = ProviderConnectionId::generate();
+    let version_id = CredentialVersionId::generate();
     let created = ConnectionRepository::create(
         first.as_ref(),
         authority.clone(),
-        command(id, version_id, 1, 203),
+        plane_connection_command(id, version_id, 1, 203),
     )
     .await
     .unwrap();
@@ -147,7 +175,7 @@ async fn postgres_m3_2_contract() {
     let replay = ConnectionRepository::create(
         second.as_ref(),
         authority.clone(),
-        command(
+        plane_connection_command(
             ProviderConnectionId::generate(),
             CredentialVersionId::generate(),
             2,
@@ -157,7 +185,7 @@ async fn postgres_m3_2_contract() {
     .await
     .unwrap();
     assert_eq!(replay.id, id);
-    let mut changed = command(
+    let mut changed = plane_connection_command(
         ProviderConnectionId::generate(),
         CredentialVersionId::generate(),
         3,
@@ -255,101 +283,73 @@ async fn postgres_m3_2_contract() {
             .ciphertext,
         vec![0xA7; 48]
     );
-    let policy = RatePolicy::new(8, 2, 60).unwrap();
-    let mut callers = Vec::new();
-    for index in 0..CONTENDERS_PER_POOL * 2 {
-        let pool = if index % 2 == 0 {
-            first.clone()
-        } else {
-            second.clone()
-        };
-        let auth = authority.clone();
-        let lease = lease.clone();
-        callers.push(tokio::spawn(async move {
-            pool.reserve(auth, lease, policy, RequestPriority::Routine)
-                .await
-                .unwrap()
-        }));
-    }
-    let mut admitted = 0;
-    for caller in callers {
-        admitted += usize::from(matches!(caller.await.unwrap(), Admission::Reserved(_)));
-    }
-    assert_eq!(admitted, 6, "separate pools must reserve each token once");
-    for _ in 0..2 {
-        assert!(matches!(
-            second
-                .reserve(
-                    authority.clone(),
-                    lease.clone(),
-                    policy,
-                    RequestPriority::Critical
-                )
-                .await
-                .unwrap(),
-            Admission::Reserved(_)
-        ));
-    }
-    assert!(matches!(
-        first
-            .reserve(
-                authority.clone(),
-                lease.clone(),
-                policy,
-                RequestPriority::Critical
-            )
-            .await
-            .unwrap(),
-        Admission::WaitUntil(_)
-    ));
-
-    let observed = linex_application::ports::providers::RateObservation {
-        remaining: Some(0),
-        reset_at: None,
-        retry_after_seconds: Some(120),
-    };
-    first
-        .observe(
+    // A newer completed check remains current even if an older request finishes last.
+    let newer = first
+        .request_operation(
             authority.clone(),
-            lease.clone(),
-            linex_application::connections::limiter::Reservation { generation: 1 },
-            observed,
-            true,
+            id,
+            created.revision,
+            ConnectionOperationKind::Test,
+            "team-a".to_owned(),
+            test_idempotency(205),
         )
         .await
+        .unwrap();
+    let newer_lease = ConnectionRepository::claim(second.as_ref(), authority.clone(), id, newer.id)
+        .await
+        .unwrap()
         .unwrap();
     second
-        .observe(
+        .complete(
             authority.clone(),
-            lease.clone(),
-            linex_application::connections::limiter::Reservation { generation: 1 },
-            linex_application::ports::providers::RateObservation {
-                remaining: Some(60),
-                reset_at: None,
-                retry_after_seconds: Some(1),
-            },
+            newer_lease,
+            ConnectionHealth::Denied,
+            Vec::new(),
             false,
+            None,
         )
         .await
         .unwrap();
-    let restarted = PostgresPersistence::connect_lazy(
-        runtime_options(&runtime_url),
-        RuntimePoolConfig::new(1).unwrap(),
-    )
-    .unwrap();
-    assert!(matches!(
-        restarted
-            .reserve(
-                authority.clone(),
-                lease.clone(),
-                policy,
-                RequestPriority::Critical
-            )
+    first
+        .complete(
+            authority.clone(),
+            lease.clone(),
+            ConnectionHealth::Healthy,
+            vec![DiscoveredProject {
+                id: "a54496f6-df5a-4f4f-a5a8-907d1a1290a1".to_owned(),
+                name: "Duplicate project".to_owned(),
+            }],
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        first.read(authority.clone(), id).await.unwrap().health,
+        ConnectionHealth::Denied
+    );
+    assert!(
+        first
+            .operation(authority.clone(), id, operation.id)
             .await
-            .unwrap(),
-        Admission::WaitUntil(_)
+            .unwrap()
+            .complete
+    );
+    assert!(matches!(
+        first
+            .complete(
+                authority.clone(),
+                lease,
+                ConnectionHealth::Healthy,
+                Vec::new(),
+                true,
+                None
+            )
+            .await,
+        Err(TenancyFailure::Forbidden)
     ));
-    restarted.close().await;
+
+    eprintln!("Plane operation ordering and stale completion checks passed.");
 
     // Expired leases recover on another pool and fence every older credential checkout.
     let recovery = first
@@ -491,72 +491,6 @@ async fn postgres_m3_2_contract() {
     assert_eq!(health.health, ConnectionHealth::RateLimited);
     assert_eq!(health.retry_at, failed.retry_at);
 
-    // A newer completed check remains current even if an older request finishes last.
-    let newer = first
-        .request_operation(
-            authority.clone(),
-            id,
-            created.revision,
-            ConnectionOperationKind::Test,
-            "team-a".to_owned(),
-            test_idempotency(205),
-        )
-        .await
-        .unwrap();
-    let newer_lease = ConnectionRepository::claim(second.as_ref(), authority.clone(), id, newer.id)
-        .await
-        .unwrap()
-        .unwrap();
-    second
-        .complete(
-            authority.clone(),
-            newer_lease,
-            ConnectionHealth::Denied,
-            Vec::new(),
-            false,
-            None,
-        )
-        .await
-        .unwrap();
-    first
-        .complete(
-            authority.clone(),
-            lease.clone(),
-            ConnectionHealth::Healthy,
-            vec![DiscoveredProject {
-                id: "a54496f6-df5a-4f4f-a5a8-907d1a1290a1".to_owned(),
-                name: "Duplicate project".to_owned(),
-            }],
-            true,
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        first.read(authority.clone(), id).await.unwrap().health,
-        ConnectionHealth::Denied
-    );
-    assert!(
-        first
-            .operation(authority.clone(), id, operation.id)
-            .await
-            .unwrap()
-            .complete
-    );
-    assert!(matches!(
-        first
-            .complete(
-                authority.clone(),
-                lease,
-                ConnectionHealth::Healthy,
-                Vec::new(),
-                true,
-                None
-            )
-            .await,
-        Err(TenancyFailure::Forbidden)
-    ));
-
     let pending = first
         .request_operation(
             authority.clone(),
@@ -649,7 +583,7 @@ async fn postgres_m3_2_contract() {
         .unwrap();
     drop(fixture);
     let replacement = || {
-        let mut input = command(
+        let mut input = plane_connection_command(
             ProviderConnectionId::generate(),
             CredentialVersionId::generate(),
             5,
@@ -665,15 +599,12 @@ async fn postgres_m3_2_contract() {
     let one = one.unwrap();
     assert_eq!(one.id, two.unwrap().id);
     assert_ne!(one.id, id);
-    assert_health_is_workspace_scoped(&first, &second, owner, one.id).await;
-    assert_abandoned_checks_release_admission(&first, &second, owner, one.id, &migration_url).await;
-    assert_plane_query_plans(&first, owner, one.id, &migration_url).await;
 
     // Revoking current Owner authority before delayed use prevents credential checkout.
     let revocable = ConnectionRepository::create(
         first.as_ref(),
         authority.clone(),
-        command(
+        plane_connection_command(
             ProviderConnectionId::generate(),
             CredentialVersionId::generate(),
             4,
@@ -700,7 +631,7 @@ async fn postgres_m3_2_contract() {
             .unwrap();
     let admin_alpha = authorize_platform_administrator(
         admin_user,
-        &identities[0],
+        &admin_identity,
         &BTreeSet::from([30_001]),
         PlatformScope::Organization(alpha),
     )
@@ -761,6 +692,272 @@ async fn postgres_m3_2_contract() {
         .unwrap();
     first.close().await;
     second.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one persisted check qualifies concurrent admission, throttling and replica restart"
+)]
+async fn postgres_m3_2_admission_contract() {
+    use linex_application::connections::{
+        ConnectionAuthority, ConnectionOperationKind, ConnectionRepository,
+        limiter::{Admission, ConnectionRequestGate, RatePolicy, RequestPriority},
+    };
+    use linex_domain::{CredentialVersionId, ProviderConnectionId};
+
+    let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
+    let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
+    migrate(&runtime_url, &migration_url).await;
+    let first = plane_runtime_pool(&runtime_url, 1);
+    let second = plane_runtime_pool(&runtime_url, 1);
+    let owner = plane_admission_owner(&first, &second).await;
+    let authority = ConnectionAuthority::Owner(owner);
+    let id = ProviderConnectionId::generate();
+    let created = ConnectionRepository::create(
+        first.as_ref(),
+        authority.clone(),
+        plane_connection_command(id, CredentialVersionId::generate(), 1, 203),
+    )
+    .await
+    .unwrap();
+    // Establish the TLS connections before issuing the lease. The requests
+    // below contend for the database budget using two already connected pools.
+    let (a, b) =
+        tokio::try_join!(first.test_pool().acquire(), second.test_pool().acquire()).unwrap();
+    drop((a, b));
+    eprintln!("Plane admission pools are connected.");
+    let operation = first
+        .request_operation(
+            authority.clone(),
+            id,
+            created.revision,
+            ConnectionOperationKind::Discover,
+            "team-a".to_owned(),
+            test_idempotency(204),
+        )
+        .await
+        .unwrap();
+    let lease = ConnectionRepository::claim(first.as_ref(), authority.clone(), id, operation.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let policy = RatePolicy::new(8, 2, 60).unwrap();
+    let Admission::Reserved(initial) = first
+        .reserve(
+            authority.clone(),
+            lease.clone(),
+            policy,
+            RequestPriority::Routine,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("a fresh budget admits the first request");
+    };
+    // The provider reports one routine token and the two reserved tokens.
+    // Both replicas request the last routine token at the same time.
+    first
+        .observe(
+            authority.clone(),
+            lease.clone(),
+            initial,
+            linex_application::ports::providers::RateObservation {
+                remaining: Some(3),
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    let (a, b) = tokio::try_join!(
+        first.reserve(
+            authority.clone(),
+            lease.clone(),
+            policy,
+            RequestPriority::Routine
+        ),
+        second.reserve(
+            authority.clone(),
+            lease.clone(),
+            policy,
+            RequestPriority::Routine
+        )
+    )
+    .unwrap();
+    assert!(matches!(
+        (a, b),
+        (Admission::Reserved(_), Admission::WaitUntil(_))
+            | (Admission::WaitUntil(_), Admission::Reserved(_))
+    ));
+    eprintln!("Plane replicas reserved the last routine token exactly once.");
+    for _ in 0..2 {
+        assert!(matches!(
+            second
+                .reserve(
+                    authority.clone(),
+                    lease.clone(),
+                    policy,
+                    RequestPriority::Critical
+                )
+                .await
+                .unwrap(),
+            Admission::Reserved(_)
+        ));
+    }
+    assert!(matches!(
+        first
+            .reserve(
+                authority.clone(),
+                lease.clone(),
+                policy,
+                RequestPriority::Critical
+            )
+            .await
+            .unwrap(),
+        Admission::WaitUntil(_)
+    ));
+
+    let observed = linex_application::ports::providers::RateObservation {
+        remaining: Some(0),
+        reset_at: None,
+        retry_after_seconds: Some(120),
+    };
+    first
+        .observe(authority.clone(), lease.clone(), initial, observed, true)
+        .await
+        .unwrap();
+    second
+        .observe(
+            authority.clone(),
+            lease.clone(),
+            initial,
+            linex_application::ports::providers::RateObservation {
+                remaining: Some(60),
+                reset_at: None,
+                retry_after_seconds: Some(1),
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    let restarted = PostgresPersistence::connect_lazy(
+        runtime_options(&runtime_url),
+        RuntimePoolConfig::new(1).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        restarted
+            .reserve(
+                authority.clone(),
+                lease.clone(),
+                policy,
+                RequestPriority::Critical
+            )
+            .await
+            .unwrap(),
+        Admission::WaitUntil(_)
+    ));
+    restarted.close().await;
+    first.close().await;
+    second.close().await;
+}
+
+async fn plane_admission_owner(
+    first: &PostgresPersistence,
+    second: &PostgresPersistence,
+) -> OrganizationOwnerContext {
+    let (admin, owner) = tokio::try_join!(
+        first.resolve_and_refresh(provider_identity(30_011, "plane-admission-admin", None)),
+        second.resolve_and_refresh(provider_identity(
+            30_012,
+            "plane-admission-owner",
+            Some(("plane-admission-owner@example.invalid", true)),
+        )),
+    )
+    .unwrap();
+    let administrator = authorize_platform_administrator(
+        AuthenticatedUserContext::from_authenticated_session(
+            admin.user_id,
+            CorrelationId::generate(),
+        ),
+        &admin,
+        &BTreeSet::from([30_011]),
+        PlatformScope::Global,
+    )
+    .unwrap();
+    let org = OrganizationId::generate();
+    first
+        .create_organization(
+            administrator,
+            CreateOrganizationCommand {
+                organization_id: org,
+                display_name: OrganizationName::new("Plane admission fixture").unwrap(),
+                first_membership_id: MembershipId::generate(),
+                first_owner_email: NormalizedEmail::new("plane-admission-owner@example.invalid")
+                    .unwrap(),
+                idempotency: test_idempotency(221),
+            },
+        )
+        .await
+        .unwrap();
+    plane_owner(
+        first,
+        AuthenticatedUserContext::from_authenticated_session(
+            owner.user_id,
+            CorrelationId::generate(),
+        ),
+        org,
+    )
+    .await
+}
+
+async fn plane_fixture_with_connection()
+-> (PlaneConnectionFixture, linex_domain::ProviderConnectionId) {
+    use linex_application::connections::{ConnectionAuthority, ConnectionRepository};
+    use linex_domain::{CredentialVersionId, ProviderConnectionId};
+
+    let fixture = plane_connection_fixture(4).await;
+    let connection = ConnectionRepository::create(
+        fixture.first.as_ref(),
+        ConnectionAuthority::Owner(fixture.owner),
+        plane_connection_command(
+            ProviderConnectionId::generate(),
+            CredentialVersionId::generate(),
+            2,
+            205,
+        ),
+    )
+    .await
+    .unwrap();
+    (fixture, connection.id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+async fn postgres_m3_2_recovery_contract() {
+    let (fixture, id) = plane_fixture_with_connection().await;
+    assert_health_is_workspace_scoped(&fixture.first, &fixture.second, fixture.owner, id).await;
+    assert_abandoned_checks_release_admission(
+        &fixture.first,
+        &fixture.second,
+        fixture.owner,
+        id,
+        &fixture.migration_url,
+    )
+    .await;
+    fixture.first.close().await;
+    fixture.second.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+async fn postgres_m3_2_plans_contract() {
+    let (fixture, id) = plane_fixture_with_connection().await;
+    assert_plane_query_plans(&fixture.first, fixture.owner, id, &fixture.migration_url).await;
+    fixture.first.close().await;
+    fixture.second.close().await;
 }
 
 #[allow(

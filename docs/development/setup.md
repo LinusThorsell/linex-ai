@@ -68,7 +68,8 @@ make test
 | `make check-secrets`         | Scan Git history and the working tree with digest-pinned Gitleaks.                                                                                                |
 | `make test`                  | Run every meaningful verification above, including PostgreSQL integration, Compose/E2E, policy, scans, and generation drift.                                      |
 
-Only `test-walking-skeleton` remains an intentionally nonzero deferred target; M4.7 owns the fake-backed production-path product journey.
+`make test-walking-skeleton` runs the M4.7 fake-backed production path against
+a freshly migrated PostgreSQL instance.
 
 ## Local stack
 
@@ -87,6 +88,17 @@ Stop without data loss using `make stop`. Read [the local stack guide](local-sta
 `.github/workflows/ci.yml` separates attributable jobs for format/version checks, lint/repository policy, unit tests, generation drift/UI build, PostgreSQL integration, browser OAuth E2E, Compose success/failure smoke, dependency/licenses, and secret scanning. Every job enters the same immutable Nix shell and calls the documented Make targets with frozen Cargo/pnpm resolution; CI does not maintain a second toolchain. The workflow's `NIX_PATH` points to the same recorded immutable Nixpkgs revision as `shell.nix`, so `nix-shell` resolves its build shell without an unpinned channel or host-Bash fallback. CI deliberately uses no dependency cache or artifact transfer, trading repeated setup time for a smaller untrusted-PR state and poisoning surface.
 
 The workflow is safe for fork pull requests: top-level permissions are only `contents: read`, job-level overrides are forbidden, checkout persistence is disabled, no job reads repository/provider secrets, `pull_request_target` is prohibited, and every nonlocal action must exactly match a reviewed source and commit in `tooling/pins.json`. Every job has a timeout, and concurrency cancels obsolete runs. It cannot publish/login to a registry, push commits, mutate a PR, or access production/provider credentials. Repository tests reject dot/bracket secret access, unrecorded full-SHA actions, persisted checkout credentials, and permission regressions. The Compose job uses only generated synthetic values and unique project resources.
+
+Nineteen parallel jobs cover the PostgreSQL contracts, Manager HTTP verticals,
+and the walking skeleton. Each gets a disposable database and a 15-minute job
+limit. The
+[CI test inventory](ci-test-inventory.md) records the cases in each job, why they
+run, and how to reproduce a shard. PostgreSQL command deadlines apply to the
+whole test process group, including nested fixtures. The isolated GitHub HTTP
+vertical and walking skeleton each have seven minutes for their full scenario.
+CI runs three browser shards
+with one isolated stack each. The browser harness allows 10 minutes for
+Playwright after stack readiness.
 
 ## Environment files
 
