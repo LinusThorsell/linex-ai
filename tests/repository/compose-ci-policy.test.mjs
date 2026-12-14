@@ -18,8 +18,13 @@ test('CI runs all PostgreSQL shards independently and gives the walking skeleton
     canonicalWorkflow,
   )?.[1];
   assert.ok(postgresJob);
-  const shards = [...postgresJob.matchAll(/^ {12}shard: ([a-z]+)$/gm)].map(([, shard]) => shard);
+  const shards = [...postgresJob.matchAll(/^ {12}shard: ([a-z-]+)$/gm)].map(([, shard]) => shard);
   assert.deepEqual(shards.sort(), [
+    'credentials',
+    'ingestion',
+    'key-vertical',
+    'plane',
+    'plane-vertical',
     'projects',
     'providers',
     'schema',
@@ -27,6 +32,7 @@ test('CI runs all PostgreSQL shards independently and gives the walking skeleton
     'verticals',
     'walking',
     'workflow',
+    'workflow-http',
   ]);
   assert.match(postgresJob, /fail-fast: false/);
   assert.match(
@@ -36,6 +42,19 @@ test('CI runs all PostgreSQL shards independently and gives the walking skeleton
   assert.match(
     postgresJob,
     /make test-walking-skeleton'\n\s*if: \$\{\{ matrix\.shard == 'walking' \}\}/,
+  );
+});
+
+test('CI runs every Playwright shard independently', () => {
+  const browserJob = /^ {2}browser-e2e:\n([\s\S]*?)(?=^ {2}[a-z0-9-]+:\s*$)/m.exec(
+    canonicalWorkflow,
+  )?.[1];
+  assert.ok(browserJob);
+  assert.match(browserJob, /fail-fast: false/);
+  assert.match(browserJob, /shard: \['1\/3', '2\/3', '3\/3'\]/);
+  assert.match(
+    browserJob,
+    /make test-e2e'\n\s*env:\n\s*PLAYWRIGHT_TEST_SHARD: \$\{\{ matrix\.shard \}\}/,
   );
 });
 

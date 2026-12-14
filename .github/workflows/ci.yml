@@ -83,16 +83,28 @@ jobs:
         include:
           - job: PostgreSQL integration
             shard: schema
-          - job: PostgreSQL provider and credential connections
+          - job: PostgreSQL Plane connections
+            shard: plane
+          - job: PostgreSQL GitHub connections and key lifecycle
             shard: providers
           - job: PostgreSQL project lifecycle and settings
             shard: projects
           - job: PostgreSQL project setup
             shard: setup
-          - job: PostgreSQL workflow integration
+          - job: PostgreSQL Plane ingestion and browser refresh
+            shard: ingestion
+          - job: PostgreSQL execution credentials
+            shard: credentials
+          - job: PostgreSQL workflow persistence
             shard: workflow
-          - job: Manager HTTP verticals
+          - job: PostgreSQL workflow HTTP and outbox
+            shard: workflow-http
+          - job: Manager GitHub HTTP vertical
             shard: verticals
+          - job: Manager Plane HTTP vertical
+            shard: plane-vertical
+          - job: Manager credential key lifecycle vertical
+            shard: key-vertical
           - job: PostgreSQL walking skeleton
             shard: walking
     env:
@@ -129,9 +141,13 @@ jobs:
       - run: nix-shell --run 'make compose-smoke-failure'
 
   browser-e2e:
-    name: Browser identity and tenancy E2E
+    name: Browser identity and tenancy E2E (${{ matrix.shard }})
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/3', '2/3', '3/3']
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -141,6 +157,8 @@ jobs:
           nix_version: 2.35.1
       - run: nix-shell --run 'make setup'
       - run: nix-shell --run 'make test-e2e'
+        env:
+          PLAYWRIGHT_TEST_SHARD: ${{ matrix.shard }}
 
   dependency-license:
     name: Dependency and license policy

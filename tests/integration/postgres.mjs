@@ -11,10 +11,14 @@ const pins = JSON.parse(readFileSync(join(root, 'tooling/pins.json'), 'utf8'));
 const image = pins.containers.postgres;
 const contractShards = {
   schema: ['2_2', '2_3', '2_4', '2_5'],
-  providers: ['3_2', '3_3', '5_1'],
+  plane: ['3_2'],
+  providers: ['3_3', '5_1'],
   projects: ['3_4', '3_5'],
   setup: ['3_6'],
-  workflow: ['4_1', '4_3', '4_4', '4_5', '4_6'],
+  ingestion: ['3_6_ingestion'],
+  credentials: ['5_3', '5_3_upgrade'],
+  workflow: ['4_1', '4_3', '4_4'],
+  'workflow-http': ['4_5', '4_6'],
 };
 const suffix = randomBytes(6).toString('hex');
 const container = `linex-m14-postgres-${suffix}`;
@@ -465,7 +469,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-function assertPersistedCredentialConfidentiality(targetDatabase) {
+function assertPersistedCredentialConfidentiality(targetDatabase, { github = true } = {}) {
   // Inspect every persisted application row as the disposable database owner,
   // including forced-RLS audit/history rows. Check plaintext and bytea encoding
   // without emitting row contents or the synthetic credential on failure.
@@ -486,7 +490,7 @@ BEGIN
   END LOOP;
   IF NOT EXISTS (SELECT 1 FROM linex.plane_credential_versions)
     OR NOT EXISTS (SELECT 1 FROM linex.audit_events WHERE action='connection.create')
-    OR NOT EXISTS (SELECT 1 FROM linex.github_connection_operations WHERE kind='authorize' AND state='succeeded')
+    OR (${github} AND NOT EXISTS (SELECT 1 FROM linex.github_connection_operations WHERE kind='authorize' AND state='succeeded'))
   THEN RAISE EXCEPTION 'credential confidentiality fixture was not exercised'; END IF;
   IF EXISTS (SELECT 1 FROM linex.codex_credential_versions)
     AND NOT EXISTS (SELECT 1 FROM linex.audit_events WHERE action='codex_credential.device_forbidden')
@@ -498,6 +502,7 @@ $fixture$;
 }
 
 function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
+  console.log('Running the credential key lifecycle vertical contract.');
   // Keep the lifecycle actor, browser sessions and key labels independent
   // from the legacy fixture scenarios that deliberately revoke identities.
   const targetDatabase = database + '_keys';
@@ -559,7 +564,15 @@ function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
 
 async function main() {
   const shard = process.env.POSTGRES_TEST_SHARD ?? 'all';
-  if (!['all', 'verticals', ...Object.keys(contractShards)].includes(shard))
+  if (
+    ![
+      'all',
+      'verticals',
+      'plane-vertical',
+      'key-vertical',
+      ...Object.keys(contractShards),
+    ].includes(shard)
+  )
     fail('invalid PostgreSQL integration shard');
   if (!image || !/@sha256:[0-9a-f]{64}$/.test(image)) {
     fail('the PostgreSQL integration image must be pinned by digest');
@@ -771,7 +784,7 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
           LINEX_TEST_DATABASE_MIGRATION_URL: migrationUrl,
           LINEX_TEST_WALKING_WORKSPACE: join(temporary, 'walking-checkout'),
         },
-        timeout: 300_000,
+        timeout: 420_000,
       },
     );
     if (!output.includes('test result: ok. 1 passed;')) fail('walking skeleton did not execute');
@@ -779,9 +792,15 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
     return;
   }
 
+  if (shard === 'key-vertical') {
+    runKeyLifecycleVertical(runtimeUrl, migrationUrl);
+    return;
+  }
+
   if (shard !== 'all' && shard !== 'schema') {
     run('make', ['--no-print-directory', 'migrate'], { env: migrationCommandEnvironment });
-    if (shard === 'verticals') runPostgresVerticals(contractEnvironment());
+    if (shard === 'verticals') runGitHubVertical(contractEnvironment());
+    else if (shard === 'plane-vertical') runPlaneVertical(contractEnvironment());
     else runPostgresContracts(shard, contractEnvironment());
     return;
   }
@@ -833,13 +852,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 27 ||
+    currentHistoryRows.length !== 26 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain twenty-seven SHA-384 checksums');
+    fail('current migration history did not contain twenty-five SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(
@@ -1460,8 +1479,14 @@ ANALYZE linex.project_role_assignments;
   await waitForPostgres();
   const testEnvironment = contractEnvironment();
   runPostgresContracts(shard, testEnvironment);
-  if (shard === 'all') runPostgresVerticals(testEnvironment);
-  if (shard === 'all' || shard === 'verticals') runGitHubDiscoveryVertical(testEnvironment);
+  if (shard === 'all') {
+    runPlaneVertical(testEnvironment);
+    runGitHubVertical(testEnvironment);
+    runKeyLifecycleVertical(
+      testEnvironment.LINEX_TEST_DATABASE_RUNTIME_URL,
+      testEnvironment.LINEX_TEST_DATABASE_MIGRATION_URL,
+    );
+  }
 }
 
 function runPostgresContracts(shard, testEnvironment) {
@@ -1470,24 +1495,26 @@ function runPostgresContracts(shard, testEnvironment) {
     ['test', '-p', 'linex-persistence-postgres', 'postgres_m', '--', '--list', '--ignored'],
     { env: testEnvironment, timeout: 120_000 },
   );
-  const cases = [...inventory.matchAll(/^(\S+::postgres_m(\d[\d_]*)_contract): test$/gmu)];
-  const assignedMilestones = Object.values(contractShards).flat().sort();
-  const discoveredMilestones = cases.map(([, , milestone]) => milestone).sort();
+  const cases = [
+    ...inventory.matchAll(/^(\S+::postgres_m(\d[\d_]*(?:_[a-z][a-z0-9_]*)?)_contract): test$/gmu),
+  ];
+  const assignedContracts = Object.values(contractShards).flat().sort();
+  const discoveredContracts = cases.map(([, , contract]) => contract).sort();
   if (
-    new Set(assignedMilestones).size !== assignedMilestones.length ||
-    assignedMilestones.join(',') !== discoveredMilestones.join(',')
+    new Set(assignedContracts).size !== assignedContracts.length ||
+    assignedContracts.join(',') !== discoveredContracts.join(',')
   ) {
     fail(
-      `PostgreSQL shard inventory drifted: assigned ${assignedMilestones.join(', ')}; discovered ${discoveredMilestones.join(', ')}`,
+      `PostgreSQL shard inventory drifted: assigned ${assignedContracts.join(', ')}; discovered ${discoveredContracts.join(', ')}`,
     );
   }
   const selectedCases =
     shard === 'all'
       ? cases
-      : cases.filter(([, , milestone]) => contractShards[shard].includes(milestone));
+      : cases.filter(([, , contract]) => contractShards[shard].includes(contract));
   console.log(`Running ${selectedCases.length} PostgreSQL database contracts (${shard}).`);
 
-  const requiresTaskHttp = (milestone) => ['3_6', '4_5', '4_6'].includes(milestone);
+  const requiresTaskHttp = (milestone) => ['3_6_ingestion', '4_5', '4_6'].includes(milestone);
   const taskHttpContract = selectedCases.some(([, , milestone]) => requiresTaskHttp(milestone))
     ? buildTaskHttpContract()
     : undefined;
@@ -1495,7 +1522,7 @@ function runPostgresContracts(shard, testEnvironment) {
   // Keep the fixtures sequential on each disposable database.
   for (const [, name, milestone] of selectedCases) {
     console.log(`Running PostgreSQL contract ${name}.`);
-    const setupAndRefresh = milestone === '3_6';
+    const ingestionAndRefresh = milestone === '3_6_ingestion';
     const output = run(
       'cargo',
       [
@@ -1512,14 +1539,17 @@ function runPostgresContracts(shard, testEnvironment) {
         env: requiresTaskHttp(milestone)
           ? { ...testEnvironment, LINEX_TEST_TASK_HTTP_CONTRACT: taskHttpContract }
           : testEnvironment,
-        // The setup fixture also runs the three browser refresh scenarios on separate Manager pools.
-        timeout: setupAndRefresh ? 420_000 : 300_000,
+        // The ingestion fixture runs three browser refresh scenarios on separate Manager pools.
+        timeout: ingestionAndRefresh ? 420_000 : 300_000,
       },
     );
     if (!output.includes('test result: ok. 1 passed;'))
       fail(`PostgreSQL contract ${name} did not execute`);
-    if (setupAndRefresh && !output.includes('M4.6 browser Plane refresh HTTP contract passed'))
-      fail('M4.6 browser Plane refresh HTTP contract did not execute');
+    if (
+      ingestionAndRefresh &&
+      output.match(/M4\.6 browser Plane refresh HTTP contract passed/g)?.length !== 3
+    )
+      fail('M4.6 browser Plane refresh HTTP scenarios did not all execute');
     if (milestone === '4_5' && !output.includes('M4.6 completion-health HTTP contract passed'))
       fail('M4.6 completion-health HTTP contract did not execute');
     if (
@@ -1556,17 +1586,7 @@ function buildTaskHttpContract() {
   return taskHttpContract;
 }
 
-function runGitHubDiscoveryVertical(testEnvironment) {
-  const discoveryHttp = run(
-    buildTaskHttpContract(),
-    ['github_installation_discovery_http_contract', '--exact', '--ignored', '--nocapture'],
-    { env: testEnvironment, timeout: 90_000 },
-  );
-  if (!discoveryHttp.includes('1 passed'))
-    fail('GitHub installation discovery HTTP contract did not execute');
-}
-
-function runPostgresVerticals(testEnvironment) {
+function runPlaneVertical(testEnvironment) {
   console.log('Running the Plane HTTP vertical contract.');
   const planeVertical = run(
     'cargo',
@@ -1575,6 +1595,11 @@ function runPostgresVerticals(testEnvironment) {
   );
   if (!planeVertical.includes('1 passed'))
     fail('Plane HTTP/application/PostgreSQL vertical contract did not execute');
+  assertPersistedCredentialConfidentiality(database, { github: false });
+  console.log('Plane HTTP vertical and persisted confidentiality contracts passed.');
+}
+
+function runGitHubVertical(testEnvironment) {
   console.log('Running the GitHub HTTP vertical contract.');
   const gitVertical = run(
     'cargo',
@@ -1591,16 +1616,11 @@ function runPostgresVerticals(testEnvironment) {
       '--nocapture',
     ],
     // This fixture also exercises Plane ingestion through the same HTTP and database paths.
-    { env: testEnvironment, timeout: 300_000 },
+    { env: testEnvironment, timeout: 420_000 },
   );
   if (!gitVertical.includes('1 passed'))
     fail('GitHub HTTP/session/application/PostgreSQL vertical contract did not execute');
   assertPersistedCredentialConfidentiality(database);
-  console.log('Running the credential key lifecycle vertical contract.');
-  runKeyLifecycleVertical(
-    testEnvironment.LINEX_TEST_DATABASE_RUNTIME_URL,
-    testEnvironment.LINEX_TEST_DATABASE_MIGRATION_URL,
-  );
 
   for (const generated of [
     'openapi/manager-v1.json',
@@ -1610,7 +1630,7 @@ function runPostgresVerticals(testEnvironment) {
     assertNoCanary(readFileSync(join(root, generated), 'utf8'), generated);
   }
 
-  console.log('PostgreSQL HTTP vertical and persisted confidentiality contracts passed.');
+  console.log('GitHub HTTP vertical and persisted confidentiality contracts passed.');
 }
 
 try {

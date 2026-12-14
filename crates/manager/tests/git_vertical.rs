@@ -657,6 +657,7 @@ async fn git_connection_vertical_contract() {
     assert_eq!(f.poll(&op, &f.owner, &[]).await["state"], "succeeded");
     send(&f.app, "GET", &callback, &cookie, None, &[]).await;
     assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    eprintln!("GitHub HTTP contract authorized the installation.");
     let cursor = repository_contract(&f, &item).await;
     plane_ingestion_vertical::run(&f, created.body["connection"]["id"].as_str().unwrap()).await;
     admin_contract(&f, &item).await;
@@ -932,6 +933,7 @@ async fn walking_skeleton_contract() {
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
     let path = format!("{collection}/{connection}/operations/{operation}");
     assert_eq!(f.poll(&path, &f.owner, &[]).await["state"], "succeeded");
+    eprintln!("Walking skeleton authorized the GitHub installation.");
     walking_skeleton::run(&f, connection).await;
     f.p.close().await;
 }

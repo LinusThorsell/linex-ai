@@ -1,13 +1,16 @@
 //! Runtime-role setup isolation and recovery; provider state is external only.
 use super::*;
 use linex_application::{
-    AuthorizationGrant, BoxFuture,
+    AuthenticatedIdentity, AuthorizationGrant, BoxFuture,
     project_settings::{
         ProjectSettingsRepository, ReplaceProjectSettings, ScriptSyntaxValidator, SettingsFailure,
     },
-    project_setup::{plane::LabelAdmission, service::*, webhook::*},
+    project_setup::{plane::LabelAdmission, required_labels, service::*, webhook::*},
 };
-use linex_domain::{ConnectionOperationId, CredentialVersionId, ProjectSettings, SettingsDefaults};
+use linex_domain::{
+    ConnectionOperationId, CredentialVersionId, ProjectSettings, ProviderConnectionId,
+    SettingsDefaults,
+};
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 #[path = "setup_test_provider.rs"]
@@ -130,19 +133,13 @@ fn service(
     })
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires the pinned disposable PostgreSQL harness"]
-#[allow(
-    clippy::too_many_lines,
-    reason = "one serialized runtime-role fixture qualifies setup, isolation and recovery"
-)]
-async fn postgres_m3_6_contract() {
-    let runtime = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
-    let migration = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
-    reset_schema(&migration).await;
-    migrate(&runtime, &migration).await;
-    let first = pool(&runtime);
-    let second = pool(&runtime);
+async fn setup_organizations(
+    first: &PostgresPersistence,
+) -> (
+    Vec<AuthenticatedIdentity>,
+    OrganizationOwnerContext,
+    OrganizationOwnerContext,
+) {
     let mut identities = Vec::new();
     for (id, name, email) in [
         (36001, "setup-admin", "setup-admin@example.invalid"),
@@ -190,16 +187,48 @@ async fn postgres_m3_6_contract() {
             .await
             .unwrap();
     }
-    let owner = project_owner(&first, actor(1), alpha).await;
-    let other = project_owner(&first, actor(2), beta).await;
-    let mappings = mapping_contract::provider_rows(&migration, owner, 61).await;
-    let foreign = mapping_contract::provider_rows(&migration, other, 62).await;
+    let owner = project_owner(first, actor(1), alpha).await;
+    let other = project_owner(first, actor(2), beta).await;
+    (identities, owner, other)
+}
+
+async fn seed_setup_limits(
+    first: &PostgresPersistence,
+    owner: OrganizationOwnerContext,
+    plane: ProviderConnectionId,
+) {
     let mut limits = crate::context::begin_member(&first.pool, owner.member())
         .await
         .unwrap();
-    sqlx::query("INSERT INTO linex.plane_connection_limits(organization_id,connection_id,remaining,resets_at,blocked_until,generation) VALUES ($1,$2,0,clock_timestamp(),clock_timestamp(),0)").bind(alpha.as_uuid()).bind(mappings.plane_connection_id.as_uuid()).execute(&mut *limits).await.unwrap();
+    sqlx::query("INSERT INTO linex.plane_connection_limits(organization_id,connection_id,remaining,resets_at,blocked_until,generation) VALUES ($1,$2,0,clock_timestamp(),clock_timestamp(),0)").bind(owner.organization_id().as_uuid()).bind(plane.as_uuid()).execute(&mut *limits).await.unwrap();
     sqlx::query("INSERT INTO linex.github_installation_budgets(app_id,installation_id,remaining,resets_at,blocked_until,generation) VALUES (34000,34061,0,clock_timestamp(),clock_timestamp(),0)").execute(&mut *limits).await.unwrap();
     limits.commit().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one serialized runtime-role fixture qualifies setup, isolation and recovery"
+)]
+async fn postgres_m3_6_contract() {
+    let runtime = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
+    let migration = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
+    reset_schema(&migration).await;
+    migrate(&runtime, &migration).await;
+    let first = pool(&runtime);
+    let second = pool(&runtime);
+    let (identities, owner, other) = setup_organizations(&first).await;
+    let actor = |n: usize| {
+        AuthenticatedUserContext::from_authenticated_session(
+            identities[n].user_id,
+            CorrelationId::generate(),
+        )
+    };
+    let alpha = owner.organization_id();
+    let mappings = mapping_contract::provider_rows(&migration, owner, 61).await;
+    let foreign = mapping_contract::provider_rows(&migration, other, 62).await;
+    seed_setup_limits(&first, owner, mappings.plane_connection_id).await;
     let grant = configured(&first, owner, actor(1), mappings.clone(), 3).await;
     let sibling = configured(&first, owner, actor(1), mappings, 4).await;
     let foreign_grant = configured(&first, other, actor(2), foreign, 5).await;
@@ -387,24 +416,6 @@ async fn postgres_m3_6_contract() {
     ] {
         assert!(blockers.contains(&blocker));
     }
-    let trigger = plane
-        .labels
-        .iter()
-        .find(|label| label.name.as_str() == "linex")
-        .unwrap()
-        .resource
-        .id
-        .clone();
-    ingestion_contract::run(
-        first.clone(),
-        second.clone(),
-        &migration,
-        grant,
-        owner,
-        other.organization_id(),
-        trigger,
-    )
-    .await;
     // Original sealed grants and delayed effects cease working after revocation.
     let op = start(&second, operator, 13).await;
     let lease = SetupExecutionRepository::claim(second.as_ref(), authority.clone(), op.id)
@@ -471,6 +482,64 @@ async fn postgres_m3_6_contract() {
     );
     let replacement = query_contract::expired_key(&first, grant, &migration, next.id).await;
     query_contract::plans(&first, grant, &migration, replacement).await;
+    first.close().await;
+    second.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+async fn postgres_m3_6_ingestion_contract() {
+    let runtime = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
+    let migration = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
+    reset_schema(&migration).await;
+    migrate(&runtime, &migration).await;
+    let first = pool(&runtime);
+    let second = pool(&runtime);
+    let (_, owner, other) = setup_organizations(&first).await;
+    let actor = AuthenticatedUserContext::from_authenticated_session(
+        owner.user_id(),
+        CorrelationId::generate(),
+    );
+    let mappings = mapping_contract::provider_rows(&migration, owner, 61).await;
+    seed_setup_limits(&first, owner, mappings.plane_connection_id).await;
+    let grant = configured(&first, owner, actor, mappings, 3).await;
+    secret(&first, grant, 70).await;
+    let external = Arc::new(Mutex::new(external::ExternalState {
+        names: required_labels("linex")
+            .unwrap()
+            .into_iter()
+            .map(|name| name.as_str().to_owned())
+            .collect(),
+        ..Default::default()
+    }));
+    let operation = start(&first, grant, 12).await;
+    service(second.clone(), external)
+        .run(SetupAuthority::Project(grant), operation.id)
+        .await
+        .unwrap();
+    let overview = ProjectSetupRepository::overview(first.as_ref(), grant)
+        .await
+        .unwrap();
+    assert!(overview.observation_current);
+    let trigger = overview
+        .plane
+        .unwrap()
+        .labels
+        .into_iter()
+        .find(|label| label.name.as_str() == "linex")
+        .unwrap()
+        .resource
+        .id;
+    ingestion_contract::run(
+        first.clone(),
+        second.clone(),
+        &migration,
+        grant,
+        owner,
+        other.organization_id(),
+        trigger,
+    )
+    .await;
     first.close().await;
     second.close().await;
 }
