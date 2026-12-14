@@ -1661,6 +1661,26 @@ links the focused PostgreSQL and Manager regressions. The full integration,
 walking skeleton, Compose smoke and failure, unit, lint and formatting gates
 passed in the root Nix shell.
 
+### M5.2 implementation record — complete
+
+Organization credential management uses one revisioned active head across
+OpenAI API keys and ChatGPT subscriptions. Migration 25 adds the encrypted
+versions and actor-scoped device attempts. Migrations 1–24 remain frozen.
+Project configuration evaluates its Codex readiness blocker against that
+same authorized active head.
+[ADR-0037](adr/0037-codex-credential-connections.md) records the boundaries,
+and the [Codex connection guide](development/codex-credentials.md) records
+the qualified provider interface and deployment settings. The
+[M5.2 acceptance map](requirements-traceability.md#m52-credential-connection-evidence)
+links each regression to its verification target.
+
+The focused and full PostgreSQL suites, Compose smoke, browser and
+accessibility suites, formatting, lint, unit tests, generated API checks,
+and whitespace checks passed in the root Nix shell. The Svelte autofixer
+reported no diagnostics for the changed components. Device login was
+qualified against the Codex CLI 0.174.0 app-server schema and exercised with
+synthetic credentials and fake-backed provider contracts in CI.
+
 ## Milestone 6 — Hetzner workers
 
 | Package                                                                      | Relevant spec           | Dependencies          | Concrete deliverables                                                                                                                                                                                                                                                                  | Required tests                                                                                                                                                                                              | Completion criteria                                                                                                                                                                                           | Security implications                                                                                                                                                                 |

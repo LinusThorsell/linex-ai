@@ -471,6 +471,12 @@
   {:else}
     <nav aria-label="Organization integrations">
       <Button
+        href={resolve('/admin/organizations/[organization_id]/credentials/codex', {
+          organization_id: organization.id,
+        })}
+        variant="outline">Codex credentials</Button
+      >
+      <Button
         href={resolve('/admin/organizations/[organization_id]/projects', {
           organization_id: organization.id,
         })}

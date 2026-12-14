@@ -77,6 +77,8 @@ pub const SETTING_NAMES: &[&str] = &[
     "LINEX_PLATFORM_ADMIN_GITHUB_IDS",
     "LINEX_CODEX_CLI_VERSION",
     "LINEX_CODEX_CLI_UPDATE_SOURCE",
+    "LINEX_CODEX_CLI_PATH",
+    "LINEX_CODEX_AUTH_DIRECTORY",
     "LINEX_WORKER_PROTOCOL_VERSION",
     "LINEX_WORKER_IMAGE_VERSION",
     "LINEX_SESSION_COOKIE_NAME",
@@ -301,11 +303,13 @@ pub struct EncryptionConfig {
     pub previous_keys: BTreeMap<String, SecretBytes>,
 }
 
-/// Deferred pinned Codex/runtime settings.
+/// Pinned Codex configuration and optional Manager-side auth runtime.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CodexConfig {
     pub cli_version: String,
     pub update_source: Url,
+    pub auth_executable: Option<PathBuf>,
+    pub auth_directory: Option<PathBuf>,
 }
 
 /// Deferred worker compatibility settings.
@@ -1340,7 +1344,19 @@ fn load_codex(
 ) -> Result<Option<CodexConfig>, ConfigError> {
     let version = optional(values, "LINEX_CODEX_CLI_VERSION");
     let source = optional(values, "LINEX_CODEX_CLI_UPDATE_SOURCE");
-    if version.is_none() && source.is_none() {
+    let executable = optional_path(values, "LINEX_CODEX_CLI_PATH")?;
+    let directory = optional_path(values, "LINEX_CODEX_AUTH_DIRECTORY")?;
+    if executable.is_some() != directory.is_some() {
+        return Err(ConfigError::new(
+            if executable.is_some() {
+                "LINEX_CODEX_AUTH_DIRECTORY"
+            } else {
+                "LINEX_CODEX_CLI_PATH"
+            },
+            ConfigErrorKind::IncompleteFamily,
+        ));
+    }
+    if version.is_none() && source.is_none() && executable.is_none() {
         return Ok(None);
     }
     Ok(Some(CodexConfig {
@@ -1360,7 +1376,24 @@ fn load_codex(
             "LINEX_CODEX_CLI_UPDATE_SOURCE",
             environment,
         )?,
+        auth_executable: executable,
+        auth_directory: directory,
     }))
+}
+
+fn optional_path(
+    values: &BTreeMap<String, String>,
+    setting: &'static str,
+) -> Result<Option<PathBuf>, ConfigError> {
+    optional(values, setting)
+        .map(|value| {
+            let path = PathBuf::from(value);
+            if !path.is_absolute() || value.len() > 4096 || value.chars().any(char::is_control) {
+                return Err(ConfigError::new(setting, ConfigErrorKind::InvalidValue));
+            }
+            Ok(path)
+        })
+        .transpose()
 }
 
 fn load_worker(values: &BTreeMap<String, String>) -> Result<Option<WorkerConfig>, ConfigError> {

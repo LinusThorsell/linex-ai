@@ -305,6 +305,8 @@ struct Fixture {
     calls: Arc<AtomicUsize>,
     plane_objects: Arc<plane_ingestion_vertical::WebhookObjects>,
 }
+#[path = "support/codex_connections_vertical.rs"]
+mod codex_connections_vertical;
 #[path = "support/key_lifecycle_vertical.rs"]
 mod key_lifecycle_vertical;
 #[path = "support/plane_ingestion_vertical.rs"]
@@ -661,6 +663,12 @@ async fn git_connection_vertical_contract() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires the pinned disposable PostgreSQL harness"]
 async fn key_lifecycle_vertical_contract() {
+    let trace = trace_capture::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(trace.clone())
+        .finish();
+    tracing::subscriber::set_global_default(subscriber).unwrap();
     let f = Fixture::new().await;
     let path = f.path();
     let created = send(
@@ -692,8 +700,23 @@ async fn key_lifecycle_vertical_contract() {
         .await["state"],
         "succeeded"
     );
-    plane_ingestion_vertical::map_project(&f, connection).await;
+    let project = plane_ingestion_vertical::map_project(&f, connection).await;
+    codex_connections_vertical::connections_and_leases(&f, &project.path).await;
+    codex_connections_vertical::seed_live_challenge(&f).await;
     key_lifecycle_vertical::rotation_preserves_all_families_and_stable_pins(&f).await;
+    codex_connections_vertical::retired_writer_cannot_activate(&f, &project.path).await;
+    let events = trace.output();
+    assert!(events.contains("http_request"));
+    for canary in [
+        codex_connections_vertical::KEY,
+        std::str::from_utf8(codex_connections_vertical::BUNDLE).unwrap(),
+        std::str::from_utf8(codex_connections_vertical::DEVICE).unwrap(),
+    ] {
+        assert!(
+            !events.contains(canary),
+            "Codex auth material reached a trace"
+        );
+    }
     f.p.close().await;
 }
 

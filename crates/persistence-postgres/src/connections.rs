@@ -51,7 +51,7 @@ fn optional_ts(row: &PgRow, name: &str) -> Result<Option<UtcTimestamp>, TenancyF
         .transpose()
         .map_err(internal)
 }
-fn health(value: &str) -> Result<ConnectionHealth, TenancyFailure> {
+pub(crate) fn health(value: &str) -> Result<ConnectionHealth, TenancyFailure> {
     Ok(match value {
         "unchecked" => ConnectionHealth::Unchecked,
         "healthy" => ConnectionHealth::Healthy,
@@ -82,7 +82,31 @@ pub(crate) async fn begin<'a>(
     p: &'a PostgresPersistence,
     a: &ConnectionAuthority,
 ) -> Result<Transaction<'a, Postgres>, TenancyFailure> {
-    let mut tx = match a {
+    let mut tx = begin_authorized(p, a).await?;
+    if let ConnectionAuthority::Administrator { reason, .. } = a {
+        append_audit(
+            &mut tx,
+            a.actor(),
+            "platform_organization",
+            Some(a.organization_id()?),
+            "connection.admin_access",
+            "organization",
+            Some(a.organization_id()?.as_uuid()),
+            None,
+            None,
+            Some(reason),
+            a.correlation_id(),
+        )
+        .await?;
+    }
+    Ok(tx)
+}
+
+pub(crate) async fn begin_authorized<'a>(
+    p: &'a PostgresPersistence,
+    a: &ConnectionAuthority,
+) -> Result<Transaction<'a, Postgres>, TenancyFailure> {
+    let tx = match a {
         ConnectionAuthority::Owner(o) => {
             let mut tx = begin_member(&p.pool, o.member())
                 .await
@@ -108,22 +132,6 @@ pub(crate) async fn begin<'a>(
             tx
         }
     };
-    if let ConnectionAuthority::Administrator { reason, .. } = a {
-        append_audit(
-            &mut tx,
-            a.actor(),
-            "platform_organization",
-            Some(a.organization_id()?),
-            "connection.admin_access",
-            "organization",
-            Some(a.organization_id()?.as_uuid()),
-            None,
-            None,
-            Some(reason),
-            a.correlation_id(),
-        )
-        .await?;
-    }
     Ok(tx)
 }
 pub(crate) async fn audit(

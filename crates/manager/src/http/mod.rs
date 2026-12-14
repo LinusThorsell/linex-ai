@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod browser_security;
 pub mod browser_session;
+pub mod codex_credentials;
 pub mod conditional;
 pub mod error;
 pub mod github_connections;
@@ -333,6 +334,7 @@ pub fn router_with_provider_ingress(
             .merge(plane_router())
             .merge(project_management_router())
             .merge(github_router())
+            .merge(codex_credentials::routes())
             .merge(tasks::routes())
             .route_layer(middleware::from_fn_with_state(
                 auth_state.clone(),

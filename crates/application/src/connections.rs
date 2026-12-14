@@ -29,6 +29,9 @@ pub enum CredentialType {
     TicketApiKey,
     GitAppAuthorizationMaterial,
     TicketWebhookSecret,
+    CodexApiKey,
+    CodexChatGpt,
+    CodexDeviceChallenge,
 }
 impl CredentialType {
     #[must_use]
@@ -37,6 +40,9 @@ impl CredentialType {
             Self::TicketApiKey => "ticket_api_key",
             Self::GitAppAuthorizationMaterial => "git_app_authorization_material",
             Self::TicketWebhookSecret => "ticket_webhook_secret",
+            Self::CodexApiKey => "codex_api_key",
+            Self::CodexChatGpt => "codex_chatgpt",
+            Self::CodexDeviceChallenge => "codex_device_challenge",
         }
     }
 }

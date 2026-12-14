@@ -31,6 +31,9 @@ import type {
   AdminConfigurationData,
   AdminConfigurationErrors,
   AdminConfigurationResponses,
+  AdminConnectCodexApiKeyData,
+  AdminConnectCodexApiKeyErrors,
+  AdminConnectCodexApiKeyResponses,
   AdminConnectGitInstallationData,
   AdminConnectGitInstallationErrors,
   AdminConnectGitInstallationResponses,
@@ -52,6 +55,9 @@ import type {
   AdminGetTaskOperationData,
   AdminGetTaskOperationErrors,
   AdminGetTaskOperationResponses,
+  AdminLatestCodexDeviceAttemptData,
+  AdminLatestCodexDeviceAttemptErrors,
+  AdminLatestCodexDeviceAttemptResponses,
   AdminListGitConnectionsData,
   AdminListGitConnectionsErrors,
   AdminListGitConnectionsResponses,
@@ -70,6 +76,12 @@ import type {
   AdminProjectSettingsHistoryData,
   AdminProjectSettingsHistoryErrors,
   AdminProjectSettingsHistoryResponses,
+  AdminReadCodexCredentialData,
+  AdminReadCodexCredentialErrors,
+  AdminReadCodexCredentialResponses,
+  AdminReadCodexDeviceAttemptData,
+  AdminReadCodexDeviceAttemptErrors,
+  AdminReadCodexDeviceAttemptResponses,
   AdminReadGitConnectionData,
   AdminReadGitConnectionErrors,
   AdminReadGitConnectionResponses,
@@ -100,6 +112,9 @@ import type {
   AdminRefreshGitInstallationData,
   AdminRefreshGitInstallationErrors,
   AdminRefreshGitInstallationResponses,
+  AdminRemoveCodexCredentialData,
+  AdminRemoveCodexCredentialErrors,
+  AdminRemoveCodexCredentialResponses,
   AdminRemoveGitConnectionData,
   AdminRemoveGitConnectionErrors,
   AdminRemoveGitConnectionResponses,
@@ -130,6 +145,9 @@ import type {
   AdminRetryTaskData,
   AdminRetryTaskErrors,
   AdminRetryTaskResponses,
+  AdminStartCodexDeviceAttemptData,
+  AdminStartCodexDeviceAttemptErrors,
+  AdminStartCodexDeviceAttemptResponses,
   AdminStartProjectSetupData,
   AdminStartProjectSetupErrors,
   AdminStartProjectSetupResponses,
@@ -139,6 +157,9 @@ import type {
   AdminSteerTaskData,
   AdminSteerTaskErrors,
   AdminSteerTaskResponses,
+  AdminTestCodexCredentialData,
+  AdminTestCodexCredentialErrors,
+  AdminTestCodexCredentialResponses,
   CallbackData,
   CancelTaskData,
   CancelTaskErrors,
@@ -158,6 +179,9 @@ import type {
   ChangeProjectStateData,
   ChangeProjectStateErrors,
   ChangeProjectStateResponses,
+  ConnectCodexApiKeyData,
+  ConnectCodexApiKeyErrors,
+  ConnectCodexApiKeyResponses,
   ConnectGitInstallationData,
   ConnectGitInstallationErrors,
   ConnectGitInstallationResponses,
@@ -221,6 +245,9 @@ import type {
   GithubLifecycleDeliveryErrors,
   GithubLifecycleDeliveryResponses,
   GitInstallationCallbackData,
+  LatestCodexDeviceAttemptData,
+  LatestCodexDeviceAttemptErrors,
+  LatestCodexDeviceAttemptResponses,
   ListAdminMembersData,
   ListAdminMembersErrors,
   ListAdminMembersResponses,
@@ -287,6 +314,12 @@ import type {
   ReactivateUserData,
   ReactivateUserErrors,
   ReactivateUserResponses,
+  ReadCodexCredentialData,
+  ReadCodexCredentialErrors,
+  ReadCodexCredentialResponses,
+  ReadCodexDeviceAttemptData,
+  ReadCodexDeviceAttemptErrors,
+  ReadCodexDeviceAttemptResponses,
   ReadGitConnectionData,
   ReadGitConnectionErrors,
   ReadGitConnectionResponses,
@@ -299,6 +332,9 @@ import type {
   ReadPlaneOperationData,
   ReadPlaneOperationErrors,
   ReadPlaneOperationResponses,
+  ReadProjectCodexHealthData,
+  ReadProjectCodexHealthErrors,
+  ReadProjectCodexHealthResponses,
   ReadProjectConfigurationData,
   ReadProjectConfigurationErrors,
   ReadProjectConfigurationResponses,
@@ -323,6 +359,9 @@ import type {
   RemoveAdminProjectRoleData,
   RemoveAdminProjectRoleErrors,
   RemoveAdminProjectRoleResponses,
+  RemoveCodexCredentialData,
+  RemoveCodexCredentialErrors,
+  RemoveCodexCredentialResponses,
   RemoveGitConnectionData,
   RemoveGitConnectionErrors,
   RemoveGitConnectionResponses,
@@ -365,6 +404,9 @@ import type {
   RetryTaskData,
   RetryTaskErrors,
   RetryTaskResponses,
+  StartCodexDeviceAttemptData,
+  StartCodexDeviceAttemptErrors,
+  StartCodexDeviceAttemptResponses,
   StartProjectSetupData,
   StartProjectSetupErrors,
   StartProjectSetupResponses,
@@ -392,6 +434,9 @@ import type {
   SuspendUserData,
   SuspendUserErrors,
   SuspendUserResponses,
+  TestCodexCredentialData,
+  TestCodexCredentialErrors,
+  TestCodexCredentialResponses,
 } from './types.gen';
 
 export type Options<
@@ -747,6 +792,101 @@ export const adminReadPlaneOperation = <ThrowOnError extends boolean = false>(
     url: '/api/v1/admin/organizations/{organization_id}/connections/plane/{connection_id}/operations/{operation_id}',
     ...options,
   });
+
+export const adminRemoveCodexCredential = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRemoveCodexCredentialData, ThrowOnError>,
+): RequestResult<
+  AdminRemoveCodexCredentialResponses,
+  AdminRemoveCodexCredentialErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    AdminRemoveCodexCredentialResponses,
+    AdminRemoveCodexCredentialErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations/{organization_id}/credentials/codex', ...options });
+
+export const adminReadCodexCredential = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReadCodexCredentialData, ThrowOnError>,
+): RequestResult<AdminReadCodexCredentialResponses, AdminReadCodexCredentialErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    AdminReadCodexCredentialResponses,
+    AdminReadCodexCredentialErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations/{organization_id}/credentials/codex', ...options });
+
+export const adminConnectCodexApiKey = <ThrowOnError extends boolean = false>(
+  options: Options<AdminConnectCodexApiKeyData, ThrowOnError>,
+): RequestResult<AdminConnectCodexApiKeyResponses, AdminConnectCodexApiKeyErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    AdminConnectCodexApiKeyResponses,
+    AdminConnectCodexApiKeyErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/credentials/codex',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const adminLatestCodexDeviceAttempt = <ThrowOnError extends boolean = false>(
+  options: Options<AdminLatestCodexDeviceAttemptData, ThrowOnError>,
+): RequestResult<
+  AdminLatestCodexDeviceAttemptResponses,
+  AdminLatestCodexDeviceAttemptErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    AdminLatestCodexDeviceAttemptResponses,
+    AdminLatestCodexDeviceAttemptErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/credentials/codex/device-attempts',
+    ...options,
+  });
+
+export const adminStartCodexDeviceAttempt = <ThrowOnError extends boolean = false>(
+  options: Options<AdminStartCodexDeviceAttemptData, ThrowOnError>,
+): RequestResult<
+  AdminStartCodexDeviceAttemptResponses,
+  AdminStartCodexDeviceAttemptErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AdminStartCodexDeviceAttemptResponses,
+    AdminStartCodexDeviceAttemptErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/credentials/codex/device-attempts',
+    ...options,
+  });
+
+export const adminReadCodexDeviceAttempt = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReadCodexDeviceAttemptData, ThrowOnError>,
+): RequestResult<
+  AdminReadCodexDeviceAttemptResponses,
+  AdminReadCodexDeviceAttemptErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    AdminReadCodexDeviceAttemptResponses,
+    AdminReadCodexDeviceAttemptErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/credentials/codex/device-attempts/{attempt_id}',
+    ...options,
+  });
+
+export const adminTestCodexCredential = <ThrowOnError extends boolean = false>(
+  options: Options<AdminTestCodexCredentialData, ThrowOnError>,
+): RequestResult<AdminTestCodexCredentialResponses, AdminTestCodexCredentialErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AdminTestCodexCredentialResponses,
+    AdminTestCodexCredentialErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations/{organization_id}/credentials/codex/test', ...options });
 
 /**
  * List organization members through an audited admin path.
@@ -1716,6 +1856,85 @@ export const readPlaneOperation = <ThrowOnError extends boolean = false>(
     ...options,
   });
 
+export const removeCodexCredential = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveCodexCredentialData, ThrowOnError>,
+): RequestResult<RemoveCodexCredentialResponses, RemoveCodexCredentialErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RemoveCodexCredentialResponses,
+    RemoveCodexCredentialErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/credentials/codex', ...options });
+
+export const readCodexCredential = <ThrowOnError extends boolean = false>(
+  options: Options<ReadCodexCredentialData, ThrowOnError>,
+): RequestResult<ReadCodexCredentialResponses, ReadCodexCredentialErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ReadCodexCredentialResponses,
+    ReadCodexCredentialErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/credentials/codex', ...options });
+
+export const connectCodexApiKey = <ThrowOnError extends boolean = false>(
+  options: Options<ConnectCodexApiKeyData, ThrowOnError>,
+): RequestResult<ConnectCodexApiKeyResponses, ConnectCodexApiKeyErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    ConnectCodexApiKeyResponses,
+    ConnectCodexApiKeyErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/credentials/codex',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const latestCodexDeviceAttempt = <ThrowOnError extends boolean = false>(
+  options: Options<LatestCodexDeviceAttemptData, ThrowOnError>,
+): RequestResult<LatestCodexDeviceAttemptResponses, LatestCodexDeviceAttemptErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    LatestCodexDeviceAttemptResponses,
+    LatestCodexDeviceAttemptErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/credentials/codex/device-attempts',
+    ...options,
+  });
+
+export const startCodexDeviceAttempt = <ThrowOnError extends boolean = false>(
+  options: Options<StartCodexDeviceAttemptData, ThrowOnError>,
+): RequestResult<StartCodexDeviceAttemptResponses, StartCodexDeviceAttemptErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    StartCodexDeviceAttemptResponses,
+    StartCodexDeviceAttemptErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/credentials/codex/device-attempts',
+    ...options,
+  });
+
+export const readCodexDeviceAttempt = <ThrowOnError extends boolean = false>(
+  options: Options<ReadCodexDeviceAttemptData, ThrowOnError>,
+): RequestResult<ReadCodexDeviceAttemptResponses, ReadCodexDeviceAttemptErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ReadCodexDeviceAttemptResponses,
+    ReadCodexDeviceAttemptErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/credentials/codex/device-attempts/{attempt_id}',
+    ...options,
+  });
+
+export const testCodexCredential = <ThrowOnError extends boolean = false>(
+  options: Options<TestCodexCredentialData, ThrowOnError>,
+): RequestResult<TestCodexCredentialResponses, TestCodexCredentialErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    TestCodexCredentialResponses,
+    TestCodexCredentialErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/credentials/codex/test', ...options });
+
 /**
  * List members without exposing verified-email snapshots.
  */
@@ -1823,6 +2042,18 @@ export const editProjectConfiguration = <ThrowOnError extends boolean = false>(
       'Content-Type': 'application/json',
       ...options.headers,
     },
+  });
+
+export const readProjectCodexHealth = <ThrowOnError extends boolean = false>(
+  options: Options<ReadProjectCodexHealthData, ThrowOnError>,
+): RequestResult<ReadProjectCodexHealthResponses, ReadProjectCodexHealthErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ReadProjectCodexHealthResponses,
+    ReadProjectCodexHealthErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/projects/{project_id}/codex-health',
+    ...options,
   });
 
 export const listProjectProviderChoices = <ThrowOnError extends boolean = false>(

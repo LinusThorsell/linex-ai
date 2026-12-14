@@ -727,23 +727,25 @@ async fn remove_live_catalog_reference(
     // referential integrity. This acquires no tenant data.
     sqlx::query(
         "LOCK TABLE linex.credential_key_references, linex.plane_credential_versions,
-             linex.project_webhook_versions, linex.github_connection_operations IN ACCESS SHARE MODE",
+             linex.project_webhook_versions, linex.github_connection_operations,
+             linex.codex_credential_versions, linex.codex_device_attempts IN ACCESS SHARE MODE",
     )
     .execute(&mut **tx)
     .await
     .map_err(db)?;
     let inventory_intact: bool = sqlx::query_scalar(
-        "SELECT count(*) = 3 AND count(DISTINCT fk.conrelid) = 3 AND count(*) FILTER (WHERE
+        "SELECT count(*) = 5 AND count(DISTINCT fk.conrelid) = 5 AND count(*) FILTER (WHERE
             fk.convalidated AND fk.conenforced AND NOT fk.condeferrable AND fk.confdeltype = 'a'
             AND source.attname = 'key_version' AND target.attname = 'key_version'
             AND (SELECT count(*) = 4 AND bool_and(t.tgisinternal AND t.tgenabled IN ('O', 'A'))
                  FROM pg_catalog.pg_trigger t WHERE t.tgconstraint = fk.oid)
-         ) = 3 FROM pg_catalog.pg_constraint fk
+         ) = 5 FROM pg_catalog.pg_constraint fk
          LEFT JOIN pg_catalog.pg_attribute source ON (source.attrelid, ARRAY[source.attnum]) = (fk.conrelid, fk.conkey)
          LEFT JOIN pg_catalog.pg_attribute target ON (target.attrelid, ARRAY[target.attnum]) = (fk.confrelid, fk.confkey)
          WHERE fk.contype = 'f' AND fk.confrelid = 'linex.credential_key_references'::regclass
            AND fk.conrelid IN ('linex.plane_credential_versions'::regclass,
-               'linex.project_webhook_versions'::regclass, 'linex.github_connection_operations'::regclass)",
+               'linex.project_webhook_versions'::regclass, 'linex.github_connection_operations'::regclass,
+               'linex.codex_credential_versions'::regclass, 'linex.codex_device_attempts'::regclass)",
     )
     .fetch_one(&mut **tx)
     .await
@@ -769,6 +771,8 @@ enum Family {
     Plane,
     Webhook,
     GitHub,
+    Codex,
+    CodexDevice,
 }
 
 struct StoredEnvelope {
@@ -778,22 +782,36 @@ struct StoredEnvelope {
 }
 
 impl Family {
-    const ALL: [Self; 3] = [Self::Plane, Self::Webhook, Self::GitHub];
+    const ALL: [Self; 5] = [
+        Self::Plane,
+        Self::Webhook,
+        Self::GitHub,
+        Self::Codex,
+        Self::CodexDevice,
+    ];
 
     const fn table(self) -> &'static str {
         match self {
             Self::Plane => "plane_credential_versions",
             Self::Webhook => "project_webhook_versions",
             Self::GitHub => "github_connection_operations",
+            Self::Codex => "codex_credential_versions",
+            Self::CodexDevice => "codex_device_attempts",
         }
     }
 
-    const fn credential_type(self) -> CredentialType {
-        match self {
+    fn credential_type(self, kind: Option<&str>) -> Result<CredentialType, Failure> {
+        Ok(match self {
             Self::Plane => CredentialType::TicketApiKey,
             Self::Webhook => CredentialType::TicketWebhookSecret,
             Self::GitHub => CredentialType::GitAppAuthorizationMaterial,
-        }
+            Self::Codex => linex_application::codex_credentials::CodexCredentialKind::from_storage(
+                kind.ok_or(Failure::Unavailable)?,
+            )
+            .ok_or(Failure::Unavailable)?
+            .credential_type(),
+            Self::CodexDevice => CredentialType::CodexDeviceChallenge,
+        })
     }
 
     async fn load(
@@ -802,14 +820,18 @@ impl Family {
         organization: OrganizationId,
         source: &str,
     ) -> Result<Vec<StoredEnvelope>, Failure> {
-        type EnvelopeRow = (Uuid, Uuid, Uuid, String, Vec<u8>, Vec<u8>);
+        type EnvelopeRow = (Uuid, Uuid, Uuid, String, Vec<u8>, Vec<u8>, Option<String>);
         let query = match self {
-            Self::Plane => sqlx::query_as("SELECT id, connection_id, id, algorithm, nonce, ciphertext
+            Self::Plane => sqlx::query_as("SELECT id, connection_id, id, algorithm, nonce, ciphertext, NULL::text
                 FROM linex.plane_credential_versions WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
-            Self::Webhook => sqlx::query_as("SELECT id, project_id, id, algorithm, nonce, ciphertext
+            Self::Webhook => sqlx::query_as("SELECT id, project_id, id, algorithm, nonce, ciphertext, NULL::text
                 FROM linex.project_webhook_versions WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
-            Self::GitHub => sqlx::query_as("SELECT id, connection_id, material_id, algorithm, nonce, ciphertext
+            Self::GitHub => sqlx::query_as("SELECT id, connection_id, material_id, algorithm, nonce, ciphertext, NULL::text
                 FROM linex.github_connection_operations WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
+            Self::Codex => sqlx::query_as("SELECT id, organization_id, id, algorithm, nonce, ciphertext, kind
+                FROM linex.codex_credential_versions WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
+            Self::CodexDevice => sqlx::query_as("SELECT id, organization_id, id, algorithm, nonce, ciphertext, NULL::text
+                FROM linex.codex_device_attempts WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
         };
         let rows: Vec<EnvelopeRow> = query
             .bind(source)
@@ -820,7 +842,7 @@ impl Family {
             .map_err(db)?;
         rows.into_iter()
             .map(
-                |(row_id, resource, record_id, algorithm, nonce, ciphertext)| {
+                |(row_id, resource, record_id, algorithm, nonce, ciphertext, kind)| {
                     Ok(StoredEnvelope {
                         row_id,
                         binding: CredentialBinding {
@@ -829,7 +851,7 @@ impl Family {
                                 .map_err(bad_record)?,
                             version_id: CredentialVersionId::from_uuid(record_id)
                                 .map_err(bad_record)?,
-                            credential_type: self.credential_type(),
+                            credential_type: self.credential_type(kind.as_deref())?,
                         },
                         envelope: EncryptedCredential {
                             algorithm,
@@ -862,6 +884,12 @@ impl Family {
             Self::GitHub => sqlx::query("UPDATE linex.github_connection_operations SET key_version = $8, nonce = $9, ciphertext = $10
                 WHERE organization_id = $1 AND connection_id = $2 AND id = $3 AND algorithm = $4
                   AND key_version = $5 AND nonce = $6 AND ciphertext = $7 AND material_id = $11"),
+            Self::Codex => sqlx::query("UPDATE linex.codex_credential_versions SET key_version = $8, nonce = $9, ciphertext = $10
+                WHERE organization_id = $1 AND organization_id = $2 AND id = $3 AND algorithm = $4
+                  AND key_version = $5 AND nonce = $6 AND ciphertext = $7 AND id = $11"),
+            Self::CodexDevice => sqlx::query("UPDATE linex.codex_device_attempts SET key_version = $8, nonce = $9, ciphertext = $10
+                WHERE organization_id = $1 AND organization_id = $2 AND id = $3 AND algorithm = $4
+                  AND key_version = $5 AND nonce = $6 AND ciphertext = $7 AND id = $11"),
         };
         let updated = query
             .bind(old.binding.organization_id.as_uuid())
