@@ -54,6 +54,9 @@ for their shared-database contracts. The other database contracts can run
 independently without that build. The setup database
 fixture checks GitHub authorization and rate accounting with one observed
 request. The GitHub adapter's protocol tests exercise the full HTTP sequence.
+The setup database fixture creates one missing label within the real lease and
+verifies it independently. The application suite starts with an empty catalog
+and verifies that reconciliation creates every required label exactly once.
 
 ## Other CI jobs
 

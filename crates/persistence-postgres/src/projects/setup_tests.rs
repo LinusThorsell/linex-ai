@@ -382,8 +382,15 @@ async fn postgres_m3_6_contract() {
         .await
         .is_err()
     );
-    // Separate read resolves the uncertain intent; all other labels are created.
-    external.lock().unwrap().names.push("linex".into());
+    // The trigger is already visible to the independent listing. Leave one
+    // fixed label absent to exercise a create through the persisted lease.
+    let missing_label = "linex:review";
+    external.lock().unwrap().names = required_labels("linex")
+        .unwrap()
+        .into_iter()
+        .filter(|name| name.as_str() != missing_label)
+        .map(|name| name.as_str().to_owned())
+        .collect();
     let op = start(&second, operator, 12).await;
     let started = std::time::Instant::now();
     service(second.clone(), external.clone())
@@ -402,7 +409,13 @@ async fn postgres_m3_6_contract() {
     assert!(overview.github.as_ref().unwrap().ready());
     let plane = overview.plane.unwrap();
     assert!(plane.validation.ready());
-    assert_eq!(external.lock().unwrap().sends, 5);
+    assert!(
+        plane
+            .labels
+            .iter()
+            .any(|label| label.name.as_str() == missing_label)
+    );
+    assert_eq!(external.lock().unwrap().sends, 1);
     let blockers = ProjectRepository::configuration(first.as_ref(), grant)
         .await
         .unwrap()
