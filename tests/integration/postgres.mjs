@@ -13,6 +13,8 @@ const contractShards = {
   schema: ['2_2', '2_3', '2_4', '2_5'],
   plane: ['3_2'],
   'plane-admission': ['3_2_admission'],
+  'plane-recovery': ['3_2_recovery'],
+  'plane-plans': ['3_2_plans'],
   providers: ['3_3', '5_1'],
   projects: ['3_4', '3_5'],
   setup: ['3_6'],

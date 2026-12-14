@@ -692,7 +692,7 @@ async fn postgres_m3_2_contract() {
 #[ignore = "requires the pinned disposable PostgreSQL harness"]
 #[allow(
     clippy::too_many_lines,
-    reason = "one disposable database qualifies shared admission, restart and runtime-role query plans"
+    reason = "one persisted check qualifies concurrent admission, throttling and replica restart"
 )]
 async fn postgres_m3_2_admission_contract() {
     use linex_application::connections::{
@@ -707,7 +707,6 @@ async fn postgres_m3_2_admission_contract() {
         first,
         second,
         runtime_url,
-        migration_url,
         owner,
         ..
     } = plane_connection_fixture(CONTENDERS_PER_POOL).await;
@@ -830,12 +829,19 @@ async fn postgres_m3_2_admission_contract() {
         Admission::WaitUntil(_)
     ));
     restarted.close().await;
+    first.close().await;
+    second.close().await;
+}
 
-    eprintln!("Plane concurrent admission and restart checks passed.");
+async fn plane_fixture_with_connection()
+-> (PlaneConnectionFixture, linex_domain::ProviderConnectionId) {
+    use linex_application::connections::{ConnectionAuthority, ConnectionRepository};
+    use linex_domain::{CredentialVersionId, ProviderConnectionId};
 
-    let one = ConnectionRepository::create(
-        first.as_ref(),
-        authority,
+    let fixture = plane_connection_fixture(4).await;
+    let connection = ConnectionRepository::create(
+        fixture.first.as_ref(),
+        ConnectionAuthority::Owner(fixture.owner),
         plane_connection_command(
             ProviderConnectionId::generate(),
             CredentialVersionId::generate(),
@@ -845,11 +851,33 @@ async fn postgres_m3_2_admission_contract() {
     )
     .await
     .unwrap();
-    assert_health_is_workspace_scoped(&first, &second, owner, one.id).await;
-    assert_abandoned_checks_release_admission(&first, &second, owner, one.id, &migration_url).await;
-    assert_plane_query_plans(&first, owner, one.id, &migration_url).await;
-    first.close().await;
-    second.close().await;
+    (fixture, connection.id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+async fn postgres_m3_2_recovery_contract() {
+    let (fixture, id) = plane_fixture_with_connection().await;
+    assert_health_is_workspace_scoped(&fixture.first, &fixture.second, fixture.owner, id).await;
+    assert_abandoned_checks_release_admission(
+        &fixture.first,
+        &fixture.second,
+        fixture.owner,
+        id,
+        &fixture.migration_url,
+    )
+    .await;
+    fixture.first.close().await;
+    fixture.second.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+async fn postgres_m3_2_plans_contract() {
+    let (fixture, id) = plane_fixture_with_connection().await;
+    assert_plane_query_plans(&fixture.first, fixture.owner, id, &fixture.migration_url).await;
+    fixture.first.close().await;
+    fixture.second.close().await;
 }
 
 #[allow(

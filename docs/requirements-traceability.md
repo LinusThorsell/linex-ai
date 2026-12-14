@@ -13,12 +13,12 @@ Review regressions:
 - Abandoned admission slots: application `operation_is_abandoned` policy and
   PostgreSQL `reclaim_abandoned_operations`; unit
   `abandoned_slots_wait_for_deadlines_and_polling_grace` and
-  `assert_abandoned_checks_release_admission` within `postgres_m3_2_admission_contract`
+  `assert_abandoned_checks_release_admission` within `postgres_m3_2_recovery_contract`
   cover deadlines, two-pool admission, fencing, audits and idempotent replay.
   Verification: `make test-unit` and `make test-integration`.
 - Workspace health attribution: `load_connection` filters observations through
   the checked operation workspace; `assert_health_is_workspace_scoped` within
-  `postgres_m3_2_admission_contract` covers unchecked, inaccessible and healthy configured
+  `postgres_m3_2_recovery_contract` covers unchecked, inaccessible and healthy configured
   workspaces, read/list projections and preserved timestamps; the runtime-role
   query-plan assertion covers the workspace join. Verification:
   `make test-integration`.
@@ -67,7 +67,7 @@ migrations.
 | Idempotency and optimistic concurrency; stable extractor errors; generated write-only API contract                                                          | Explicit DTOs, conditional parsing, exact locked replacement and safe projections                               | `plane_contract_is_write_only_query_scoped_and_conditionally_mutated`, create replay/conflict and operation-kind conflict in the vertical test, SQL contract revision checks                                                                                                                                | `make test-unit`, `make test-integration`, `make generate-check`                     |
 | Owner UI add/inspect/test/discover/remove, safe health, duplicate names, incomplete-page invalidation, keyboard/axe and delayed organization/route switches | Generated client helper, organization route/navigation, route generation guards                                 | Nine cases in `manager-ui/tests/e2e/plane-connections.spec.ts` with mocked HTTP boundaries, supplemented by the real session/application/database vertical test                                                                                                                                             | Required component autofixers, `make lint`, `make test-e2e`, `make test-integration` |
 | No routines/triggers or migration rewrites; exact schema readiness and rollout                                                                              | Migration 9, schema-9 catalog hashes/ACL/RLS checks and explicit migrator                                       | Existing boundary/freeze adversarial suites, clean/upgrade and schema corruption contracts, local Compose catalog check                                                                                                                                                                                     | `make lint`, `make test-unit`, `make test-integration`, `make compose-smoke`         |
-| Persisted secret confidentiality and bounded indexed database reads                                                                                         | Encrypted envelopes, metadata-only projections and connection/observation/limiter indexes                       | Database-wide raw/hex canary scan after `plane_connection_vertical_contract`; `postgres_m3_2_admission_contract` invokes `assert_plane_query_plans` on 2,000-row runtime-role fixtures                                                                                                                      | `make test-integration`                                                              |
+| Persisted secret confidentiality and bounded indexed database reads                                                                                         | Encrypted envelopes, metadata-only projections and connection/observation/limiter indexes                       | Database-wide raw/hex canary scan after `plane_connection_vertical_contract`; `postgres_m3_2_plans_contract` invokes `assert_plane_query_plans` on 2,000-row runtime-role fixtures                                                                                                                          | `make test-integration`                                                              |
 | Finite traversal, exhausted leases and actionable terminal throttling                                                                                       | Adapter page/cardinality bounds; application attempt policy; persisted terminal observations and retry deadline | `pagination_and_cardinality_bounds_reject_incomplete_results`; exhausted-attempt and terminal retry metadata assertions in `postgres_m3_2_contract`                                                                                                                                                         | `make test-unit`, `make test-integration`                                            |
 
 This matrix maps the important normative and release-critical requirements in `spec.md` to implementation-plan packages and required verification. Closely related clauses are grouped when they share one enforcement boundary and test family; no grouped row weakens the individual clauses. Package IDs refer to `docs/implementation-plan.md`.
@@ -228,7 +228,7 @@ evidence below. The guide's verification map covers the full acceptance scope.
 
 CI-01 secret-scanning evidence: `.gitleaks.toml` limits the credential-summary prose exception to the exact content, specification path, and generic-key rule. `tests/security/gitleaks.test.mjs`, run by `make check-secrets`, verifies line-number independence, rejects the same prose outside that path, and detects synthetic credentials alone, on the same line, and on an adjacent line. The target also scans Git history and the working tree with the pinned image.
 
-CI-01 runtime evidence: the [CI workflow](../.github/workflows/ci.yml) runs fifteen
+CI-01 runtime evidence: the [CI workflow](../.github/workflows/ci.yml) runs seventeen
 independent PostgreSQL jobs and three Playwright shards. The
 [CI test inventory](development/ci-test-inventory.md) maps each required check
 to its job. The [database harness](../tests/integration/postgres.mjs) validates
