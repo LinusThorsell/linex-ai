@@ -23,6 +23,7 @@ const canaries = [adminPassword, migrationPassword, runtimePassword, attackerPas
 canaries.push('synthetic-plane-vertical-key-canary');
 canaries.push('synthetic-github-vertical-code-canary', 'synthetic-restricted-completion-receipt');
 canaries.push('synthetic-plane-ingress-discovery-key', 'synthetic-plane-vertical-signing-secret');
+canaries.push('synthetic-key-lifecycle-old-writer-canary');
 const abandoned83647b5Checksums = [
   '127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb',
   '9d86200c98bae16e33737c87d1fbace0c10202b31ef9fdb9259cd482a69edef356b96e0f91b13dbd1b1f3937141ca924',
@@ -440,6 +441,94 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
+function assertPersistedCredentialConfidentiality(targetDatabase) {
+  // Inspect every persisted application row as the disposable database owner,
+  // including forced-RLS audit/history rows. Check plaintext and bytea encoding
+  // without emitting row contents or the synthetic credential on failure.
+  psql(
+    targetDatabase,
+    `
+DO $fixture$
+DECLARE relation record; exposed boolean; canary text;
+BEGIN
+  FOR relation IN SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='linex' LOOP
+    FOREACH canary IN ARRAY ARRAY['synthetic-plane-vertical-key-canary','synthetic-github-vertical-code-canary',
+        'synthetic-plane-ingress-discovery-key','synthetic-plane-vertical-signing-secret','synthetic-key-lifecycle-old-writer-canary'] LOOP
+      EXECUTE format('SELECT EXISTS (SELECT 1 FROM linex.%I r WHERE strpos(to_jsonb(r)::text,$1)>0 OR strpos(to_jsonb(r)::text,$2)>0)', relation.tablename)
+        INTO exposed USING canary, encode(convert_to(canary,'UTF8'),'hex');
+      IF exposed THEN RAISE EXCEPTION 'plaintext credential persisted in fixture'; END IF;
+    END LOOP;
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM linex.plane_credential_versions)
+    OR NOT EXISTS (SELECT 1 FROM linex.audit_events WHERE action='connection.create')
+    OR NOT EXISTS (SELECT 1 FROM linex.github_connection_operations WHERE kind='authorize' AND state='succeeded')
+  THEN RAISE EXCEPTION 'credential confidentiality fixture was not exercised'; END IF;
+END
+$fixture$;
+`,
+  );
+}
+
+function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
+  // Keep the lifecycle actor, browser sessions and key labels independent
+  // from the legacy fixture scenarios that deliberately revoke identities.
+  const targetDatabase = database + '_keys';
+  psql(
+    'postgres',
+    [
+      'CREATE DATABASE ' + targetDatabase + ';',
+      'REVOKE ALL PRIVILEGES ON DATABASE ' + targetDatabase + ' FROM PUBLIC;',
+      'GRANT CONNECT, CREATE ON DATABASE ' + targetDatabase + ' TO ' + migrationRole + ';',
+      'GRANT CONNECT ON DATABASE ' + targetDatabase + ' TO ' + runtimeRole + ';',
+    ].join('\n'),
+  );
+  psql(targetDatabase, 'REVOKE CREATE ON SCHEMA public FROM PUBLIC;\n');
+  const forTarget = (original) => {
+    const url = new URL(original);
+    url.pathname = targetDatabase;
+    return url.href;
+  };
+  const isolatedRuntime = forTarget(runtimeUrl);
+  const isolatedMigration = forTarget(migrationUrl);
+  run('make', ['--no-print-directory', 'migrate'], {
+    env: {
+      ...process.env,
+      LINEX_ENVIRONMENT: 'production',
+      LINEX_DATABASE_URL: isolatedRuntime,
+      LINEX_DATABASE_MIGRATION_URL: isolatedMigration,
+    },
+    timeout: 120_000,
+  });
+  const result = run(
+    'cargo',
+    [
+      'test',
+      '--locked',
+      '-p',
+      'linex-manager',
+      '--test',
+      'git_vertical',
+      'key_lifecycle_vertical_contract',
+      '--',
+      '--exact',
+      '--ignored',
+      '--nocapture',
+    ],
+    {
+      env: {
+        ...process.env,
+        LINEX_TEST_DATABASE_RUNTIME_URL: isolatedRuntime,
+        LINEX_TEST_DATABASE_MIGRATION_URL: isolatedMigration,
+      },
+      timeout: 300_000,
+    },
+  );
+  if (!result.includes('test result: ok. 1 passed;'))
+    fail('credential key lifecycle vertical did not execute');
+  assertPersistedCredentialConfidentiality(targetDatabase);
+  console.log('Credential key lifecycle vertical and persisted confidentiality contracts passed.');
+}
+
 async function main() {
   if (!image || !/@sha256:[0-9a-f]{64}$/.test(image)) {
     fail('the PostgreSQL integration image must be pinned by digest');
@@ -537,6 +626,36 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
     LINEX_DATABASE_MIGRATION_URL: migrationUrl,
   };
 
+  if (process.argv.includes('--key-lifecycle')) {
+    const result = run(
+      'cargo',
+      [
+        'test',
+        '--locked',
+        '-p',
+        'linex-persistence-postgres',
+        'tests::key_lifecycle_contract::postgres_m5_1_contract',
+        '--',
+        '--exact',
+        '--ignored',
+        '--nocapture',
+      ],
+      {
+        env: {
+          ...process.env,
+          LINEX_TEST_DATABASE_RUNTIME_URL: runtimeUrl,
+          LINEX_TEST_DATABASE_MIGRATION_URL: migrationUrl,
+        },
+        timeout: 300_000,
+      },
+    );
+    if (!result.includes('test result: ok. 1 passed;'))
+      fail('key lifecycle database contract did not execute');
+    console.log(result);
+    runKeyLifecycleVertical(runtimeUrl, migrationUrl);
+    return;
+  }
+
   if (process.argv.includes('--walking-skeleton')) {
     run('node', ['tooling/checks/rust-boundaries.mjs']);
     const exclusion = run('cargo', [
@@ -630,13 +749,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 23 ||
+    currentHistoryRows.length !== 24 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain twenty-one SHA-384 checksums');
+    fail('current migration history did not contain twenty-four SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(
@@ -1279,8 +1398,8 @@ ANALYZE linex.project_role_assignments;
   const cases = inventory
     .split('\n')
     .flatMap((line) => /^(\S+::postgres_m\d[\d_]*_contract): test$/u.exec(line)?.[1] ?? []);
-  if (cases.length !== 14)
-    fail(`expected exactly fourteen PostgreSQL contract entry points, found ${cases.length}`);
+  if (cases.length !== 15)
+    fail(`expected exactly fifteen PostgreSQL contract entry points, found ${cases.length}`);
 
   const managerArtifacts = run('cargo', [
     'test',
@@ -1368,30 +1487,10 @@ ANALYZE linex.project_role_assignments;
   );
   if (!gitVertical.includes('1 passed'))
     fail('GitHub HTTP/session/application/PostgreSQL vertical contract did not execute');
-
-  // Inspect every persisted application row as the disposable database owner,
-  // including forced-RLS audit/history rows. Check plaintext and bytea encoding
-  // without emitting row contents or the synthetic credential on failure.
-  psql(
-    database,
-    `
-DO $fixture$
-DECLARE relation record; exposed boolean; canary text;
-BEGIN
-  FOR relation IN SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='linex' LOOP
-    FOREACH canary IN ARRAY ARRAY['synthetic-plane-vertical-key-canary','synthetic-github-vertical-code-canary'] LOOP
-      EXECUTE format('SELECT EXISTS (SELECT 1 FROM linex.%I r WHERE strpos(to_jsonb(r)::text,$1)>0 OR strpos(to_jsonb(r)::text,$2)>0)', relation.tablename)
-        INTO exposed USING canary, encode(convert_to(canary,'UTF8'),'hex');
-      IF exposed THEN RAISE EXCEPTION 'plaintext credential persisted in fixture'; END IF;
-    END LOOP;
-  END LOOP;
-  IF NOT EXISTS (SELECT 1 FROM linex.plane_credential_versions)
-    OR NOT EXISTS (SELECT 1 FROM linex.audit_events WHERE action='connection.create')
-    OR NOT EXISTS (SELECT 1 FROM linex.github_connection_operations WHERE kind='authorize' AND state='succeeded')
-  THEN RAISE EXCEPTION 'credential confidentiality fixture was not exercised'; END IF;
-END
-$fixture$;
-`,
+  assertPersistedCredentialConfidentiality(database);
+  runKeyLifecycleVertical(
+    testEnvironment.LINEX_TEST_DATABASE_RUNTIME_URL,
+    testEnvironment.LINEX_TEST_DATABASE_MIGRATION_URL,
   );
 
   for (const generated of [

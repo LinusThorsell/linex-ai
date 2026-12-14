@@ -293,7 +293,7 @@ pub struct HetznerConfig {
     pub firewall_ids: Vec<u64>,
 }
 
-/// Deployment encryption key references. Cryptographic use begins in M5.1.
+/// Deployment encryption key references for recoverable credentials.
 #[derive(Debug)]
 pub struct EncryptionConfig {
     pub active_version: String,

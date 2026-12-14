@@ -14,7 +14,10 @@ pub(super) async fn provider_rows(
     let plane = ProviderConnectionId::generate();
     let version = CredentialVersionId::generate();
     let discovery = ConnectionOperationId::generate();
-    sqlx::query("INSERT INTO linex.credential_key_references(key_version) VALUES ('test-key-v1') ON CONFLICT DO NOTHING").execute(&mut *tx).await.unwrap();
+    tx.execute("ALTER TABLE linex.credential_key_references DISABLE ROW LEVEL SECURITY;
+        INSERT INTO linex.credential_key_references(key_version) VALUES ('test-key-v1') ON CONFLICT DO NOTHING;
+        ALTER TABLE linex.credential_key_references ENABLE ROW LEVEL SECURITY;")
+        .await.unwrap();
     sqlx::query("INSERT INTO linex.plane_connections(id,organization_id,display_name,workspace_slug,revision,current_version_id,check_sequence,created_at) VALUES ($1,$2,'Duplicate connection','team',1,$3,1,clock_timestamp())")
         .bind(plane.as_uuid()).bind(owner.organization_id().as_uuid()).bind(version.as_uuid()).execute(&mut *tx).await.unwrap();
     sqlx::query("INSERT INTO linex.plane_credential_versions(id,organization_id,connection_id,credential_type,algorithm,key_version,nonce,ciphertext,created_at) VALUES ($1,$2,$3,'ticket_api_key','AES-256-GCM','test-key-v1',$4,$5,clock_timestamp())")

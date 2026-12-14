@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 
 const TABLES: &[&str] = &[
     "credential_key_references",
+    "credential_key_rotations",
+    "credential_key_write_gate",
     "plane_connection_idempotency",
     "plane_connection_limits",
     "plane_connection_observations",
@@ -14,9 +16,9 @@ const TABLES: &[&str] = &[
     "plane_credential_versions",
     "plane_discovered_projects",
 ];
-const COLUMN_DIGEST: &str = "814c7143ae72c0c8111421d300bd2e968b39d99c565f9128e1cb2914e6c9acb0f37655a5651be37ada2ae0ce25f647ba";
-const CONSTRAINT_DIGEST: &str = "7983b45638bbf63619f2081b8069cefd9c1e8aa0e4afa9197180ffca004197081f4aa16a33fd0a9629b1809e1f4e6f95";
-const INDEX_DIGEST: &str = "770324683eac625c3e80b5d31a3e201088c4762a3b7c242dba33127f215f7326d2b620e79230c372c29f7cae1104bd23";
+const COLUMN_DIGEST: &str = "e47f0584ae69bdb0db4babf67aa712338e7f9be57bd7a77f3eac3a8a947b96f0f45a00be90ffee9623f04cb1001c1e4e";
+const CONSTRAINT_DIGEST: &str = "8c163629ee3a1f2567f347e36f66a921b919cc139c9036f34e4af873856e7251535a7ed83e8ce58e2ba3849d83e94a34";
+const INDEX_DIGEST: &str = "f0c93ef7d5e911f9af21a74d20bd5508031569214190c9ca7d8dfbe5f81c46641165080e64fff2ebbbacdfd5305bac96";
 
 fn failure() -> PersistenceError {
     PersistenceError::new(PersistenceErrorKind::InsecureStructure)

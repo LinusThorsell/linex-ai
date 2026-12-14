@@ -555,8 +555,12 @@ async fn direct_isolation(p: &PostgresPersistence, g: Grant, foreign: Grant, rev
         .await
         .unwrap();
     assert_eq!(raw, 0);
-    let can_change:bool=sqlx::query_scalar("SELECT has_column_privilege(current_user,'linex.project_webhook_versions','ciphertext','UPDATE')").fetch_one(&mut *tx).await.unwrap();
-    assert!(!can_change);
+    let changed = sqlx::query("UPDATE linex.project_webhook_versions SET ciphertext = ciphertext")
+        .execute(&mut *tx)
+        .await
+        .unwrap()
+        .rows_affected();
+    assert_eq!(changed, 0);
     tx.rollback().await.unwrap();
     let mut tx = crate::context::begin_active_tenant(&p.pool, revoked.tenant_context())
         .await

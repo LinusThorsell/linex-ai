@@ -6,6 +6,7 @@ use linex_application::{
     connections::{
         CredentialBinding, CredentialEncryption, EncryptedCredential, EncryptionFailure,
     },
+    key_lifecycle::CredentialRekey,
 };
 use ring::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey};
 use std::{collections::BTreeMap, fmt};
@@ -37,6 +38,35 @@ impl Keyring {
         Ok(Self {
             active_version: config.active_version.clone(),
             keys,
+        })
+    }
+
+    fn seal(
+        &self,
+        binding: CredentialBinding,
+        plaintext: &ProtocolSecret,
+        version: &str,
+    ) -> Result<EncryptedCredential, EncryptionFailure> {
+        if plaintext.expose().is_empty() || plaintext.expose().len() > MAX_PLAINTEXT {
+            return Err(EncryptionFailure);
+        }
+        let mut nonce = [0_u8; 12];
+        getrandom::fill(&mut nonce).map_err(|_| EncryptionFailure)?;
+        let mut bytes = Zeroizing::new(plaintext.expose().to_vec());
+        self.keys
+            .get(version)
+            .ok_or(EncryptionFailure)?
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(aad(binding, version)),
+                &mut *bytes,
+            )
+            .map_err(|_| EncryptionFailure)?;
+        Ok(EncryptedCredential {
+            algorithm: ALGORITHM.to_owned(),
+            key_version: version.to_owned(),
+            nonce: nonce.to_vec(),
+            ciphertext: bytes.to_vec(),
         })
     }
 }
@@ -72,27 +102,7 @@ impl CredentialEncryption for Keyring {
         binding: CredentialBinding,
         plaintext: &ProtocolSecret,
     ) -> Result<EncryptedCredential, EncryptionFailure> {
-        if plaintext.expose().is_empty() || plaintext.expose().len() > MAX_PLAINTEXT {
-            return Err(EncryptionFailure);
-        }
-        let mut nonce = [0_u8; 12];
-        getrandom::fill(&mut nonce).map_err(|_| EncryptionFailure)?;
-        let mut bytes = Zeroizing::new(plaintext.expose().to_vec());
-        self.keys
-            .get(&self.active_version)
-            .ok_or(EncryptionFailure)?
-            .seal_in_place_append_tag(
-                Nonce::assume_unique_for_key(nonce),
-                Aad::from(aad(binding, &self.active_version)),
-                &mut *bytes,
-            )
-            .map_err(|_| EncryptionFailure)?;
-        Ok(EncryptedCredential {
-            algorithm: ALGORITHM.to_owned(),
-            key_version: self.active_version.clone(),
-            nonce: nonce.to_vec(),
-            ciphertext: bytes.to_vec(),
-        })
+        self.seal(binding, plaintext, &self.active_version)
     }
     fn decrypt(
         &self,
@@ -125,6 +135,22 @@ impl CredentialEncryption for Keyring {
     }
     fn key_versions(&self) -> Vec<String> {
         self.keys.keys().cloned().collect()
+    }
+}
+
+impl CredentialRekey for Keyring {
+    fn supports(&self, version: &str) -> bool {
+        self.keys.contains_key(version)
+    }
+
+    fn rekey(
+        &self,
+        binding: CredentialBinding,
+        source: &EncryptedCredential,
+        destination: &str,
+    ) -> Result<EncryptedCredential, EncryptionFailure> {
+        let plaintext = self.decrypt(binding, source)?;
+        self.seal(binding, &plaintext, destination)
     }
 }
 
@@ -275,5 +301,63 @@ mod tests {
             keyring.decrypt(binding, &current).unwrap().expose(),
             secret.expose()
         );
+    }
+
+    #[test]
+    fn authenticated_rotation_preserves_binding_and_uses_fresh_destination_nonce() {
+        let (mut keyring, binding) = fixture();
+        let plaintext = ProtocolSecret::new(b"synthetic-rotation-canary".to_vec());
+        let source = keyring.encrypt(binding, &plaintext).unwrap();
+        let first = keyring.rekey(binding, &source, "v2").unwrap();
+        let second = keyring.rekey(binding, &source, "v2").unwrap();
+        assert_eq!(first.key_version, "v2");
+        assert_ne!(source.nonce, first.nonce);
+        assert_ne!(first.nonce, second.nonce);
+        let mut tampered = source.clone();
+        tampered.ciphertext[0] ^= 1;
+        assert!(keyring.rekey(binding, &tampered, "v2").is_err());
+        assert!(keyring.rekey(binding, &source, "missing").is_err());
+        keyring.keys.remove("v1");
+        assert!(keyring.rekey(binding, &source, "v2").is_err());
+        assert_eq!(
+            keyring.decrypt(binding, &first).unwrap().expose(),
+            plaintext.expose()
+        );
+        assert!(
+            keyring
+                .decrypt(
+                    CredentialBinding {
+                        version_id: CredentialVersionId::generate(),
+                        ..binding
+                    },
+                    &second
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn legacy_envelope_vector_is_readable() {
+        let (ring, _) = fixture();
+        let binding = CredentialBinding {
+            organization_id: "00000000-0000-7000-8000-000000000101".parse().unwrap(),
+            connection_id: "00000000-0000-7000-8000-000000000102".parse().unwrap(),
+            version_id: "00000000-0000-7000-8000-000000000103".parse().unwrap(),
+            credential_type: CredentialType::TicketApiKey,
+        };
+        // Independently sealed with AES-GCM using the original envelope AAD.
+        let legacy = EncryptedCredential {
+            algorithm: "AES-256-GCM".into(),
+            key_version: "v1".into(),
+            nonce: vec![11; 12],
+            ciphertext: vec![
+                141, 25, 54, 72, 211, 188, 245, 50, 244, 106, 126, 158, 68, 1, 177, 223, 194, 176,
+                69, 251, 218, 37, 230, 182, 192, 152, 129, 90, 29, 185, 222, 83, 157, 203, 98, 253,
+                120, 138, 55, 132, 147,
+            ],
+        };
+        let plaintext_matches =
+            ring.decrypt(binding, &legacy).unwrap().expose() == b"synthetic legacy envelope";
+        assert!(plaintext_matches, "legacy credential failed to open");
     }
 }

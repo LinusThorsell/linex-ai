@@ -2,6 +2,8 @@ use std::{borrow::Cow, collections::BTreeSet, future::Future, sync::Arc, time::D
 
 #[path = "github_connections/tests.rs"]
 mod github_contract;
+#[path = "key_lifecycle/tests.rs"]
+mod key_lifecycle_contract;
 #[path = "projects/tests.rs"]
 mod project_contract;
 
@@ -192,7 +194,10 @@ async fn postgres_m3_2_contract() {
     let mut immutable = crate::context::begin_member(first.test_pool(), owner.member())
         .await
         .unwrap();
-    assert!(sqlx::query("UPDATE linex.plane_credential_versions SET ciphertext=$1 WHERE organization_id=$2 AND connection_id=$3").bind(vec![0_u8;48]).bind(alpha.as_uuid()).bind(id.as_uuid()).execute(&mut *immutable).await.is_err());
+    let changed = sqlx::query("UPDATE linex.plane_credential_versions SET ciphertext=$1 WHERE organization_id=$2 AND connection_id=$3")
+        .bind(vec![0_u8;48]).bind(alpha.as_uuid()).bind(id.as_uuid())
+        .execute(&mut *immutable).await.unwrap().rows_affected();
+    assert_eq!(changed, 0);
     immutable.rollback().await.unwrap();
 
     let mut invalid_id = crate::context::begin_member(first.test_pool(), owner.member())
@@ -7128,7 +7133,7 @@ async fn postgres_m2_5_contract() {
     .fetch_one(&mut upgraded)
     .await
     .unwrap();
-    assert_eq!(upgrade_state, (1, 1, 76));
+    assert_eq!(upgrade_state, (1, 1, 79));
     drop(upgraded);
 
     reset_schema(&migration_url).await;

@@ -21,6 +21,11 @@ const MAX_POSTGRES_VERSION_NUM_EXCLUSIVE: i32 = 190_000;
 const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
     (
         "audit_events",
+        "audit_credential_rotation_denied",
+        "b4cf7021a2a65fce40311f0a8f21392b3dfb4ea8b01c9024d843d9ef814289e8991b389b5aeefc7edc40a5b4c71ac274",
+    ),
+    (
+        "audit_events",
         "audit_events_insert_policy",
         "b972bb429a84e1e691971a11d20be673bcc6b08cba8badee2014d2786c02c6977101ff17afdc3fd96465e42f8a761ff2",
     ),
@@ -38,6 +43,46 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
         "audit_events",
         "audit_workflow_manager_transition",
         "28134077d69ce0ba846abe264bf62329afebd7458a059fb6ac037abac2dd933ef80a642dc6808db17804080db93c1697",
+    ),
+    (
+        "credential_key_references",
+        "credential_key_catalog_insert",
+        "2a5ffe62607d3702c10a2e5d5c492c161d80931ab346f56586d41c9e01996781ebbf07d338d45b0bdfa609b9f57343c0",
+    ),
+    (
+        "credential_key_references",
+        "credential_key_catalog_read",
+        "e188a4ad5570d2ec2fa2b57362f8f8c2e255731cd55a5e448c3737e74c13567c6535aa292b755ae00040e6f36145852a",
+    ),
+    (
+        "credential_key_references",
+        "credential_key_catalog_retire",
+        "115d66c4d6c9f9b8fd8e1bc936bf41b9c7ea4991847207887d7772518084598b18e38a073e5170d3ab00c7555412705d",
+    ),
+    (
+        "credential_key_rotations",
+        "credential_key_operations_dispatch_read",
+        "f700fbbf57a7adf1d13a95044855039cdd6c328df3e89f133f6c0df6cab7b54952cf48bf23d1f23f8d228116640e10d4",
+    ),
+    (
+        "credential_key_rotations",
+        "credential_key_operations_dispatch_reject",
+        "7aa34361e78af616c78899daed1adf87c3f0839a9591e442923a68d176bd02fc955de0d4baa4637b4bb414023d8446c1",
+    ),
+    (
+        "credential_key_rotations",
+        "credential_key_operations_platform",
+        "fdc848026df78e4d8936988e5b6da2368f29f7bc6cfa8f179b594b0f7316e4c73f87baa7096fe3f112f8b8f7f989aa09",
+    ),
+    (
+        "credential_key_write_gate",
+        "credential_key_gate_read",
+        "e188a4ad5570d2ec2fa2b57362f8f8c2e255731cd55a5e448c3737e74c13567c6535aa292b755ae00040e6f36145852a",
+    ),
+    (
+        "credential_key_write_gate",
+        "credential_key_gate_update",
+        "fdc848026df78e4d8936988e5b6da2368f29f7bc6cfa8f179b594b0f7316e4c73f87baa7096fe3f112f8b8f7f989aa09",
     ),
     (
         "execution_assignments",
@@ -161,6 +206,16 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
     ),
     (
         "github_connection_operations",
+        "github_connection_operations_rotation_read",
+        "ebd89eb2da5018e3bbdd824ffb7d54aecfcf8de4d9190d5db4f7fb79cc5e48362ac79f126b0c90e0ed77441a70a758fb",
+    ),
+    (
+        "github_connection_operations",
+        "github_connection_operations_rotation_update",
+        "ebd89eb2da5018e3bbdd824ffb7d54aecfcf8de4d9190d5db4f7fb79cc5e48362ac79f126b0c90e0ed77441a70a758fb",
+    ),
+    (
+        "github_connection_operations",
         "github_connection_operations_system_invalidate",
         "1328d99b21930e58b7cbe1994054a4ae3500f429fa7dcce975406f31ea060bc7dfb3fdc41ad0d8c74b8cbf80eb18f55d",
     ),
@@ -168,6 +223,16 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
         "github_connection_operations",
         "github_connection_operations_system_read",
         "9895b523c40856c166254cef2c8a8b04063c90be3af933655e37b52f1d9369a84e7898a75c4fb2ad2e7fd174659be257",
+    ),
+    (
+        "github_connection_operations",
+        "github_connection_operations_writer",
+        "c10e69ea5846283322c113df8f58ca2f53bddd00e7907224d9206e652b1dc0a2c38cd50c9fa89a9f0d31ca609f8d4591",
+    ),
+    (
+        "github_connection_operations",
+        "github_connection_operations_writer_update",
+        "16397db49206ae7122a9d625a6437ace8334906dd919dba5a00c57b9bb25c67731eb7b52a956fe5edafd07dc2978f840",
     ),
     (
         "github_connections",
@@ -461,6 +526,11 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
     ),
     (
         "plane_credential_versions",
+        "plane_credential_versions_envelope_fence",
+        "299456573017794ec4ea2a047809555196847783f20560af007f612008a35781df59546dd31822e2f00ee7ef42c1fdb8",
+    ),
+    (
+        "plane_credential_versions",
         "plane_credential_versions_owner",
         "6cb3dc3b1636efd9a6e24d4b468e8974ae90f461ea502827063025805f5c08ef51da4ee2b757432cf988aceef8a2ffb6",
     ),
@@ -473,6 +543,21 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
         "plane_credential_versions",
         "plane_credential_versions_project_setup",
         "db0b4a50b880f266f1e756df6db1be30c549956be87905a1582bd80c44347aadbb79ba84e6b55b546ad5446f628c762f",
+    ),
+    (
+        "plane_credential_versions",
+        "plane_credential_versions_rotation_read",
+        "299456573017794ec4ea2a047809555196847783f20560af007f612008a35781df59546dd31822e2f00ee7ef42c1fdb8",
+    ),
+    (
+        "plane_credential_versions",
+        "plane_credential_versions_rotation_update",
+        "299456573017794ec4ea2a047809555196847783f20560af007f612008a35781df59546dd31822e2f00ee7ef42c1fdb8",
+    ),
+    (
+        "plane_credential_versions",
+        "plane_credential_versions_writer",
+        "396093957e10d0b8f515277eb42ed8a5887e964e4411f709de2e00be9962902248ed701e9b9347a189dcdfc14add5df7",
     ),
     (
         "plane_discovered_projects",
@@ -746,8 +831,28 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
     ),
     (
         "project_webhook_versions",
+        "project_webhook_versions_envelope_fence",
+        "299456573017794ec4ea2a047809555196847783f20560af007f612008a35781df59546dd31822e2f00ee7ef42c1fdb8",
+    ),
+    (
+        "project_webhook_versions",
         "project_webhook_versions_plane_setup_read",
         "33b151f4c8038e94f33d21984c40a8413479207112db125a9090cda2234c05d116640a1e17a2bebb75bfc3753bc700cd",
+    ),
+    (
+        "project_webhook_versions",
+        "project_webhook_versions_rotation_read",
+        "299456573017794ec4ea2a047809555196847783f20560af007f612008a35781df59546dd31822e2f00ee7ef42c1fdb8",
+    ),
+    (
+        "project_webhook_versions",
+        "project_webhook_versions_rotation_update",
+        "299456573017794ec4ea2a047809555196847783f20560af007f612008a35781df59546dd31822e2f00ee7ef42c1fdb8",
+    ),
+    (
+        "project_webhook_versions",
+        "project_webhook_versions_writer",
+        "2fc463420c59ad733033b42a97727e88c0e67ed26fecede22906db5a9474fb43ec95c5736420ce5c270547a514379679",
     ),
     (
         "project_webhooks",
@@ -1518,7 +1623,7 @@ async fn verify_acl_contract(
              CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE( \
                  namespace.nspacl, pg_catalog.acldefault('n', namespace.nspowner))) acl \
              WHERE namespace.nspname = 'linex' AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 178 \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 182 \
                  AND bool_and(acl.grantee = class.relowner \
                      OR (acl.grantee = capability.oid AND NOT acl.is_grantable AND ( \
                          (class.relname = 'organizations' AND acl.privilege_type IN \
@@ -1556,7 +1661,9 @@ async fn verify_acl_contract(
                          OR (class.relname IN ('platform_idempotency_records', \
                                  'organization_idempotency_records') \
                              AND acl.privilege_type IN ('SELECT', 'INSERT', 'DELETE')) \
-                         OR (class.relname = 'credential_key_references' AND acl.privilege_type IN ('INSERT', 'SELECT')) \
+                         OR (class.relname = 'credential_key_write_gate' AND acl.privilege_type = 'SELECT') \
+                         OR (class.relname = 'credential_key_rotations' AND acl.privilege_type IN ('SELECT', 'INSERT')) \
+                         OR (class.relname = 'credential_key_references' AND acl.privilege_type IN ('INSERT', 'SELECT', 'DELETE')) \
                          OR (class.relname = 'plane_connection_idempotency' AND acl.privilege_type IN ('DELETE', 'INSERT', 'SELECT')) \
                          OR (class.relname = 'plane_connection_limits' AND acl.privilege_type IN ('INSERT', 'SELECT')) \
                          OR (class.relname = 'plane_connection_observations' AND acl.privilege_type IN ('INSERT', 'SELECT')) \
@@ -1586,13 +1693,16 @@ async fn verify_acl_contract(
              WHERE namespace.nspname = 'linex' \
                  AND class.relkind IN ('r', 'v', 'm', 'p', 'f') \
                  AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) = 148 AND bool_and( \
+         AND (SELECT count(*) = 164 AND bool_and( \
                  ((class.relname = 'users' \
                        AND attribute.attname IN (\
                            'lifecycle_state', 'revision', 'updated_at', 'suspended_at')) \
                   OR (class.relname IN ('platform_idempotency_records', \
                           'organization_idempotency_records') \
                        AND attribute.attname = 'id') \
+                  OR (class.relname='credential_key_write_gate' AND attribute.attname='key_version') \
+                  OR (class.relname='credential_key_rotations' AND attribute.attname IN ('state','after_organization_id','envelopes_rotated','error_code','live_verified_at','retired_at','backup_evidence_id','backup_evidence_kind','backup_covered_through')) \
+                  OR (class.relname IN ('plane_credential_versions','project_webhook_versions') AND attribute.attname IN ('key_version','nonce','ciphertext')) \
                   OR (class.relname = 'project_settings_heads' AND attribute.attname='number') \
                   OR (class.relname='project_webhooks' AND attribute.attname IN ('current_version_id','secret_number','updated_at')) \
                   OR (class.relname='project_setup_operations' AND attribute.attname IN ('state','fence','provider_generation','attempts','lease_until','retry_at','error_code','finished_at')) \
@@ -1677,9 +1787,9 @@ async fn verify_acl_contract(
 async fn verify_structure(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let structure: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 372 AND bool_and( \
+         (SELECT count(*) = 382 AND bool_and( \
                  (class.relkind = 'r' AND class.relname IN (\
-                     '_sqlx_migrations', 'users', 'organizations', 'github_identities', \
+                     '_sqlx_migrations', 'credential_key_write_gate', 'credential_key_rotations', 'users', 'organizations', 'github_identities', \
                      'github_verified_emails', 'oauth_authorization_attempts', \
                      'oauth_completion_results', 'sessions', 'oauth_rate_limit_buckets', \
                      'organization_memberships', 'audit_events', \
@@ -1687,7 +1797,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                      'projects', 'project_role_assignments', 'project_task_git_bindings', \
                      'task_sync_health','credential_key_references', 'plane_connection_idempotency',                      'plane_connection_limits',                      'plane_connection_observations',                      'plane_connection_operations',                      'plane_connections',                      'plane_credential_versions',                      'plane_discovered_projects', 'github_app_user_budgets', 'github_connection_idempotency', 'github_connection_observations', 'github_connection_operations', 'github_connections', 'github_installation_budgets', 'github_installation_routes', 'github_lifecycle_deliveries', 'github_lifecycle_repository_removals', 'github_permission_observations', 'github_repositories', 'github_repository_selections', 'project_provider_mappings', 'project_lifecycle_records', 'project_creation_idempotency', 'project_settings_revisions', 'project_settings_heads', 'project_webhooks', 'project_webhook_routes', 'project_webhook_versions', 'project_setup_operations', 'project_setup_idempotency', 'project_setup_label_intents', 'project_setup_label_results', 'project_setup_observations', 'project_webhook_receipts', 'project_setup_provider_leases', 'project_setup_label_coordination', 'tasks','task_deliveries','task_commands','task_events','executions','execution_snapshots','execution_snapshot_items','execution_assignments','execution_events','execution_runtime','execution_stage_results','execution_results','execution_corrections','provider_delivery_identities','plane_ingested_deliveries','plane_ingestion_queue','task_git_observations','task_transition_intents','task_job_dispatch','task_jobs','provider_effects','provider_effect_attempts','provider_effect_dispatch','provider_reconciliation','provider_reconciliation_dispatch')) \
                  OR (class.relkind = 'i' AND class.relname IN (\
-                     '_sqlx_migrations_pkey', 'users_pkey', 'organizations_pkey', \
+                     'credential_key_rotations_active', 'credential_key_rotations_actor', 'credential_key_rotations_pkey', 'credential_key_rotations_source', 'credential_key_write_gate_pkey', 'github_connection_operations_rotation', 'plane_credential_versions_rotation', 'project_webhook_versions_rotation', '_sqlx_migrations_pkey', 'users_pkey', 'organizations_pkey', \
                      'github_identities_pkey', 'github_identities_github_user_id_key', \
                      'github_verified_emails_pkey', 'github_verified_emails_one_primary', \
                      'github_verified_emails_normalized_email', \
@@ -1720,7 +1830,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 816 AND bool_and(attribute.atthasdef = ((class.relname='provider_effects' AND attribute.attname IN ('fence','attempts','send_pending','reconciled')) OR (class.relname='provider_reconciliation' AND attribute.attname='fence') OR (class.relname='task_jobs' AND attribute.attname IN ('attempts','fence')) OR ((class.relname='plane_ingested_deliveries' AND attribute.attname IN ('provider','processing_status')) OR (class.relname='plane_ingestion_queue' AND attribute.attname='fence')) OR (class.relname='provider_delivery_identities' AND attribute.attname='connection_id') OR (class.relname='task_deliveries' AND attribute.attname IN ('provider_api_identity','source_version_identity')) OR (class.relname='execution_corrections' AND attribute.attname='target_id') OR (class.relname='task_commands' AND attribute.attname='identity_delivery_id') OR (class.relname='tasks' AND attribute.attname='work_item_priority_band') OR (class.relname='projects' AND attribute.attname='ordinary_access') OR (class.relname='projects' AND attribute.attname='enabled_mapping_id') OR (class.relname='project_role_assignments' AND attribute.attname='project_available') OR (class.relname='execution_runtime' AND attribute.attname='terminal_execution_id') OR (class.relname='project_settings_revisions' AND attribute.attname='retention_days') OR (class.relname='task_deliveries' AND attribute.attname='connection_id') OR (class.relname='execution_stage_results' AND attribute.attname='event_kind') OR (class.relname='execution_results' AND attribute.attname='event_kind'))) \
+         AND (SELECT count(*) = 835 AND bool_and(attribute.atthasdef = ((class.relname='credential_key_rotations' AND attribute.attname='envelopes_rotated') OR (class.relname='provider_effects' AND attribute.attname IN ('fence','attempts','send_pending','reconciled')) OR (class.relname='provider_reconciliation' AND attribute.attname='fence') OR (class.relname='task_jobs' AND attribute.attname IN ('attempts','fence')) OR ((class.relname='plane_ingested_deliveries' AND attribute.attname IN ('provider','processing_status')) OR (class.relname='plane_ingestion_queue' AND attribute.attname='fence')) OR (class.relname='provider_delivery_identities' AND attribute.attname='connection_id') OR (class.relname='task_deliveries' AND attribute.attname IN ('provider_api_identity','source_version_identity')) OR (class.relname='execution_corrections' AND attribute.attname='target_id') OR (class.relname='task_commands' AND attribute.attname='identity_delivery_id') OR (class.relname='tasks' AND attribute.attname='work_item_priority_band') OR (class.relname='projects' AND attribute.attname='ordinary_access') OR (class.relname='projects' AND attribute.attname='enabled_mapping_id') OR (class.relname='project_role_assignments' AND attribute.attname='project_available') OR (class.relname='execution_runtime' AND attribute.attname='terminal_execution_id') OR (class.relname='project_settings_revisions' AND attribute.attname='retention_days') OR (class.relname='task_deliveries' AND attribute.attname='connection_id') OR (class.relname='execution_stage_results' AND attribute.attname='event_kind') OR (class.relname='execution_results' AND attribute.attname='event_kind'))) \
              FROM pg_catalog.pg_attribute attribute \
              JOIN pg_catalog.pg_class class ON class.oid = attribute.attrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -1769,7 +1879,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                  ('project_role_assignments_membership_role_member', \
                     'CHECK ((membership_role = ''member''::text))') \
              ) expected(name, definition) ON expected.name = cst.conname) \
-         AND (SELECT count(*) = 294 AND bool_and(index.indisvalid AND index.indisready) \
+         AND (SELECT count(*) = 302 AND bool_and(index.indisvalid AND index.indisready) \
              FROM pg_catalog.pg_index index \
              JOIN pg_catalog.pg_class class ON class.oid = index.indrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -1811,11 +1921,11 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
 async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let rls: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 76 AND bool_and(class.relrowsecurity AND class.relforcerowsecurity) \
+         (SELECT count(*) = 79 AND bool_and(class.relrowsecurity AND class.relforcerowsecurity) \
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND class.relname IN ( \
-                 'task_sync_health', 'project_task_git_bindings', 'users', 'organizations', 'github_identities', 'github_verified_emails', \
+                 'credential_key_write_gate', 'credential_key_rotations', 'credential_key_references', 'task_sync_health', 'project_task_git_bindings', 'users', 'organizations', 'github_identities', 'github_verified_emails', \
                  'oauth_authorization_attempts', 'oauth_completion_results', 'sessions', \
                  'oauth_rate_limit_buckets', 'organization_memberships', 'audit_events', \
                  'platform_idempotency_records', 'organization_idempotency_records', \
@@ -1824,19 +1934,19 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND class.relkind = 'r' \
-               AND class.relname NOT IN ('_sqlx_migrations', 'credential_key_references') \
+               AND class.relname <> '_sqlx_migrations' \
                AND (NOT class.relrowsecurity OR NOT class.relforcerowsecurity)) \
-         AND (SELECT count(*) = 212 FROM pg_catalog.pg_policy policy \
+         AND (SELECT count(*) = 233 FROM pg_catalog.pg_policy policy \
              JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 212 AND bool_and( \
+         AND (SELECT count(*) = 233 AND bool_and( \
                  policy.polpermissive = (expected.policy_name NOT IN (\
                      'sessions_expired_delete_policy', \
                      'platform_idempotency_expired_delete_policy', \
                      'organization_idempotency_expired_delete_policy', \
                      'platform_idempotency_cleanup_lock_policy', \
-                     'organization_idempotency_cleanup_lock_policy', 'projects_deletion_fence', 'project_roles_deletion_fence','project_setup_idempotency_expired','execution_snapshot_items_sealed')) \
+                     'organization_idempotency_cleanup_lock_policy', 'projects_deletion_fence', 'project_roles_deletion_fence','project_setup_idempotency_expired','execution_snapshot_items_sealed','github_connection_operations_writer','github_connection_operations_writer_update','plane_credential_versions_envelope_fence','plane_credential_versions_writer','project_webhook_versions_envelope_fence','project_webhook_versions_writer')) \
                  AND ((expected.runtime_only \
                        AND policy.polroles = ARRAY[(SELECT oid FROM pg_catalog.pg_roles \
                            WHERE rolname = 'linex_runtime')]) \
@@ -1846,6 +1956,27 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
              JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              JOIN (VALUES \
+                 ('audit_events', 'audit_credential_rotation_denied', 'a'::\"char\", true), \
+                 ('credential_key_references', 'credential_key_catalog_insert', 'a'::\"char\", true), \
+                 ('credential_key_references', 'credential_key_catalog_read', 'r'::\"char\", true), \
+                 ('credential_key_references', 'credential_key_catalog_retire', 'd'::\"char\", true), \
+                 ('credential_key_rotations', 'credential_key_operations_dispatch_read', 'r'::\"char\", true), \
+                 ('credential_key_rotations', 'credential_key_operations_dispatch_reject', 'w'::\"char\", true), \
+                 ('credential_key_rotations', 'credential_key_operations_platform', '*'::\"char\", true), \
+                 ('credential_key_write_gate', 'credential_key_gate_read', 'r'::\"char\", true), \
+                 ('credential_key_write_gate', 'credential_key_gate_update', 'w'::\"char\", true), \
+                 ('github_connection_operations', 'github_connection_operations_rotation_read', 'r'::\"char\", true), \
+                 ('github_connection_operations', 'github_connection_operations_rotation_update', 'w'::\"char\", true), \
+                 ('github_connection_operations', 'github_connection_operations_writer', 'a'::\"char\", true), \
+                 ('github_connection_operations', 'github_connection_operations_writer_update', 'w'::\"char\", true), \
+                 ('plane_credential_versions', 'plane_credential_versions_envelope_fence', 'w'::\"char\", true), \
+                 ('plane_credential_versions', 'plane_credential_versions_rotation_read', 'r'::\"char\", true), \
+                 ('plane_credential_versions', 'plane_credential_versions_rotation_update', 'w'::\"char\", true), \
+                 ('plane_credential_versions', 'plane_credential_versions_writer', 'a'::\"char\", true), \
+                 ('project_webhook_versions', 'project_webhook_versions_envelope_fence', 'w'::\"char\", true), \
+                 ('project_webhook_versions', 'project_webhook_versions_rotation_read', 'r'::\"char\", true), \
+                 ('project_webhook_versions', 'project_webhook_versions_rotation_update', 'w'::\"char\", true), \
+                 ('project_webhook_versions', 'project_webhook_versions_writer', 'a'::\"char\", true), \
                  ('audit_events', 'audit_plane_work_task_create', 'a'::\"char\", true), \
                  ('github_connections', 'github_connections_plane_work_read', 'r'::\"char\", true), \
                  ('github_repositories', 'github_repositories_plane_work_read', 'r'::\"char\", true), \

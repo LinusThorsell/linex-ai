@@ -36,9 +36,9 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE NOT success)
   INTO migration_count, dirty_count
   FROM linex._sqlx_migrations;
-  IF migration_count <> 23 OR dirty_count <> 0
-     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 23 THEN
-    RAISE EXCEPTION 'schema history is not clean at exact version 23';
+  IF migration_count <> 24 OR dirty_count <> 0
+     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 24 THEN
+    RAISE EXCEPTION 'schema history is not clean at exact version 24';
   END IF;
 
   IF (SELECT count(*) FROM pg_catalog.pg_attribute attribute
@@ -84,6 +84,7 @@ BEGIN
         'plane_connections', 'plane_credential_versions', 'plane_connection_operations',
         'plane_discovered_projects', 'plane_connection_observations',
         'plane_connection_limits', 'plane_connection_idempotency',
+        'credential_key_references', 'credential_key_rotations', 'credential_key_write_gate',
         'github_connections', 'github_connection_operations', 'github_repositories',
         'github_repository_selections', 'github_connection_observations',
         'github_permission_observations', 'github_connection_idempotency',
@@ -104,7 +105,7 @@ BEGIN
         'provider_reconciliation','provider_reconciliation_dispatch','task_sync_health','project_task_git_bindings'
       )
       AND relation.relrowsecurity AND relation.relforcerowsecurity
-  ) <> 76 THEN
+  ) <> 79 THEN
     RAISE EXCEPTION 'Linex tenant-table RLS is not enabled and forced';
   END IF;
 END

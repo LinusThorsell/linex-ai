@@ -305,6 +305,8 @@ struct Fixture {
     calls: Arc<AtomicUsize>,
     plane_objects: Arc<plane_ingestion_vertical::WebhookObjects>,
 }
+#[path = "support/key_lifecycle_vertical.rs"]
+mod key_lifecycle_vertical;
 #[path = "support/plane_ingestion_vertical.rs"]
 mod plane_ingestion_vertical;
 #[path = "support/task_read_vertical.rs"]
@@ -653,6 +655,45 @@ async fn git_connection_vertical_contract() {
         send(&f.app, "GET", &item, &f.owner, None, &[]).await.status,
         StatusCode::NOT_FOUND
     );
+    f.p.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+async fn key_lifecycle_vertical_contract() {
+    let f = Fixture::new().await;
+    let path = f.path();
+    let created = send(
+        &f.app,
+        "POST",
+        &path,
+        &f.owner,
+        Some(json!({"installation_id":"123","display_name":"Scheduled rotation repository"})),
+        &[("Idempotency-Key", "rotation-vertical-setup")],
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::ACCEPTED);
+    let cookie = format!("{}; {}", f.owner, app_cookie(&created));
+    let callback = callback_path(&created);
+    assert_eq!(
+        send(&f.app, "GET", &callback, &cookie, None, &[])
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+    let connection = created.body["connection"]["id"].as_str().unwrap();
+    let operation = created.body["operation"]["id"].as_str().unwrap();
+    assert_eq!(
+        f.poll(
+            &format!("{path}/{connection}/operations/{operation}"),
+            &f.owner,
+            &[]
+        )
+        .await["state"],
+        "succeeded"
+    );
+    plane_ingestion_vertical::map_project(&f, connection).await;
+    key_lifecycle_vertical::rotation_preserves_all_families_and_stable_pins(&f).await;
     f.p.close().await;
 }
 

@@ -378,7 +378,7 @@ impl ConnectionRepository for PostgresPersistence {
                 tx.commit().await.map_err(unavailable)?;
                 return Ok(record);
             }
-            sqlx::query("INSERT INTO linex.credential_key_references (key_version) VALUES ($1) ON CONFLICT DO NOTHING").bind(&c.envelope.key_version).execute(&mut *tx).await.map_err(unavailable)?;
+            crate::key_lifecycle::admit_credential_write(&mut tx, &c.envelope.key_version).await?;
             sqlx::query("INSERT INTO linex.plane_connections (id,organization_id,display_name,workspace_slug,revision,current_version_id,check_sequence,created_at) VALUES ($1,$2,$3,$4,1,$5,0,clock_timestamp())").bind(c.id.as_uuid()).bind(org.as_uuid()).bind(c.metadata.display_name()).bind(c.metadata.workspace_slug()).bind(c.version_id.as_uuid()).execute(&mut *tx).await.map_err(unavailable)?;
             sqlx::query("INSERT INTO linex.plane_credential_versions (id,organization_id,connection_id,credential_type,algorithm,key_version,nonce,ciphertext,created_at) VALUES ($1,$2,$3,'ticket_api_key',$4,$5,$6,$7,clock_timestamp())").bind(c.version_id.as_uuid()).bind(org.as_uuid()).bind(c.id.as_uuid()).bind(c.envelope.algorithm).bind(c.envelope.key_version).bind(c.envelope.nonce).bind(c.envelope.ciphertext).execute(&mut *tx).await.map_err(unavailable)?;
             sqlx::query("INSERT INTO linex.plane_connection_limits (organization_id,connection_id,remaining,resets_at,blocked_until,generation) VALUES ($1,$2,0,clock_timestamp(),clock_timestamp(),0)").bind(org.as_uuid()).bind(c.id.as_uuid()).execute(&mut *tx).await.map_err(unavailable)?;
@@ -680,7 +680,18 @@ impl ConnectionRepository for PostgresPersistence {
     }
     fn required_key_versions(&self) -> BoxFuture<'_, Result<Vec<String>, TenancyFailure>> {
         Box::pin(async move {
-            sqlx::query_scalar("SELECT key_version FROM linex.credential_key_references ORDER BY key_version LIMIT 1025").fetch_all(&self.pool).await.map_err(unavailable)
+            let (writer, versions): (Option<String>, Vec<String>) = sqlx::query_as(
+                "SELECT gate.key_version, ARRAY(
+                    SELECT key_version FROM linex.credential_key_references ORDER BY key_version LIMIT 1025
+                 ) FROM linex.credential_key_write_gate gate WHERE gate.singleton",
+            )
+            .fetch_one(&self.pool)
+            .await
+            .map_err(unavailable)?;
+            if versions.len() > 1024 || writer.is_some_and(|version| !versions.contains(&version)) {
+                return Err(TenancyFailure::Unavailable);
+            }
+            Ok(versions)
         })
     }
 }

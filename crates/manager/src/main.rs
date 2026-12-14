@@ -1,10 +1,6 @@
 use std::{fmt, sync::Arc};
 
-use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
-use linex_application::{
-    Clock, SystemClock,
-    connections::{ConnectionRepository, CredentialEncryption},
-};
+use linex_application::{Clock, SystemClock, connections::CredentialEncryption};
 use linex_manager::{
     auth::AuthState,
     config::{ConfigError, Environment, GitHubOAuthMode, ManagerConfig, MigrationConfig},
@@ -23,6 +19,7 @@ use linex_persistence_postgres::{
 };
 use linex_provider_github::{GitHubOAuthAdapter, GitHubOAuthEndpoints};
 
+mod key_lifecycle;
 mod provider_outbox;
 mod task_jobs;
 
@@ -36,6 +33,7 @@ enum StartupError {
     OpenApi,
     Authentication,
     Encryption,
+    KeyLifecycle(linex_application::key_lifecycle::KeyLifecycleFailure),
     ObjectStorage,
     PlaneIngestion,
     InvalidCommand,
@@ -59,10 +57,11 @@ impl fmt::Display for StartupError {
             Self::OpenApi => formatter.write_str("OpenAPI generation failed"),
             Self::Authentication => formatter.write_str("authentication service could not start"),
             Self::Encryption => formatter.write_str("credential encryption keyring unavailable"),
+            Self::KeyLifecycle(error) => fmt::Display::fmt(error, formatter),
             Self::ObjectStorage => formatter.write_str("private object storage configuration is invalid"),
             Self::PlaneIngestion => formatter.write_str("Plane ingestion configuration is invalid"),
             Self::InvalidCommand => {
-                formatter.write_str("expected command: serve, migrate, or openapi")
+                formatter.write_str("expected serve, migrate, openapi, or key-lifecycle check-mounted|start|status|resume|retire")
             }
         }
     }
@@ -80,6 +79,12 @@ impl From<PersistenceError> for StartupError {
     }
 }
 
+impl From<linex_application::key_lifecycle::KeyLifecycleFailure> for StartupError {
+    fn from(error: linex_application::key_lifecycle::KeyLifecycleFailure) -> Self {
+        Self::KeyLifecycle(error)
+    }
+}
+
 #[tokio::main]
 async fn main() {
     if let Err(error) = run().await {
@@ -92,6 +97,16 @@ async fn run() -> Result<(), StartupError> {
     let mut arguments = std::env::args_os();
     let _program = arguments.next();
     let command = arguments.next().unwrap_or_else(|| "serve".into());
+    if command == "key-lifecycle" {
+        let arguments = arguments
+            .map(|argument| {
+                argument
+                    .into_string()
+                    .map_err(|_| StartupError::InvalidCommand)
+            })
+            .collect::<Result<_, _>>()?;
+        return key_lifecycle::command(arguments).await;
+    }
     if arguments.next().is_some() {
         return Err(StartupError::InvalidCommand);
     }
@@ -128,26 +143,8 @@ async fn serve() -> Result<(), StartupError> {
         &loaded.config,
         objects.is_some() && loaded.config.encryption.is_some(),
     )?;
-    let keyring = loaded
-        .config
-        .encryption
-        .as_ref()
-        .map(linex_manager::encryption::Keyring::from_config)
-        .transpose()
-        .map_err(|_| StartupError::Encryption)?
-        .map(Arc::new);
+    let keyring = key_lifecycle::startup_keyring(&loaded.config, persistence.as_deref()).await?;
     let key_versions = keyring.as_ref().map_or_else(Vec::new, |k| k.key_versions());
-    if let Some(p) = &persistence
-        && p.readiness().await == linex_persistence_postgres::ReadinessState::Ready
-    {
-        let required = p
-            .required_key_versions()
-            .await
-            .map_err(|_| StartupError::Encryption)?;
-        if !required.iter().all(|v| key_versions.contains(v)) {
-            return Err(StartupError::Encryption);
-        }
-    }
     let database_probe: Arc<dyn ReadinessProbe> = persistence.as_ref().map_or_else(
         || Arc::new(UnavailableDatabaseProbe) as Arc<dyn ReadinessProbe>,
         |persistence| {
@@ -195,8 +192,23 @@ async fn serve() -> Result<(), StartupError> {
     let listener = tokio::net::TcpListener::bind(loaded.config.runtime.bind_addr)
         .await
         .map_err(|_| StartupError::Bind)?;
-    let service: IntoMakeServiceWithConnectInfo<_, std::net::SocketAddr> =
-        app.into_make_service_with_connect_info();
+    let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let rotation = persistence
+        .as_ref()
+        .zip(keyring)
+        .map(|(repository, keyring)| {
+            tokio::spawn(key_lifecycle::run(
+                repository.clone(),
+                keyring,
+                loaded
+                    .config
+                    .platform_admin_github_ids
+                    .iter()
+                    .copied()
+                    .collect(),
+                stopped.clone(),
+            ))
+        });
     let background = start_background_tasks(persistence, ingestion_processor, stopped.clone());
     let server = axum::serve(listener, service).with_graceful_shutdown(async move {
         shutdown::signal().await;
@@ -205,6 +217,9 @@ async fn serve() -> Result<(), StartupError> {
     let result = shutdown::drain_http(std::future::IntoFuture::into_future(server), stopped).await;
     for processor in background.into_iter().flatten() {
         let _ = processor.await;
+    }
+    if let Some(rotation) = rotation {
+        let _ = rotation.await;
     }
     result.map_err(|_| StartupError::Serve)
 }

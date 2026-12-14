@@ -6,6 +6,7 @@ pub mod context;
 pub mod error;
 pub mod git_connections;
 pub mod identity;
+pub mod key_lifecycle;
 pub mod plane_ingestion;
 pub mod ports;
 pub mod projections;

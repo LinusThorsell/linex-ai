@@ -37,7 +37,8 @@ const INSTALL_CONTEXT: &str = "SELECT \
     pg_catalog.set_config('linex.task_job_enqueue', '', true), \
     pg_catalog.set_config('linex.provider_effect_enqueue', '', true), \
     pg_catalog.set_config('linex.provider_effect_id', '', true), \
-    pg_catalog.set_config('linex.provider_checkpoint_id', '', true)";
+    pg_catalog.set_config('linex.provider_checkpoint_id', '', true), \
+    pg_catalog.set_config('linex.credential_rotation', '', true)";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum IdentityOperation {
@@ -651,6 +652,30 @@ pub(crate) async fn begin_platform(
     let mut transaction = begin_with_context(pool, ContextValues::platform(context)).await?;
     require_active_user(&mut transaction, context.administrator_id()).await?;
     Ok(transaction)
+}
+
+pub(crate) async fn enter_key_lifecycle(
+    transaction: &mut Transaction<'_, Postgres>,
+    scope: PlatformAdminContext,
+) -> Result<(), PersistenceError> {
+    install_context(transaction, ContextValues::platform(scope)).await?;
+    if matches!(scope.scope(), PlatformScope::Organization(_)) {
+        sqlx::query("SELECT pg_catalog.set_config('linex.credential_rotation','on',true)")
+            .execute(&mut **transaction)
+            .await
+            .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn begin_key_dispatch(
+    pool: &PgPool,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let mut values = ContextValues::identity(IdentityOperation::SessionProtocol);
+    values.mode = "credential_key_dispatch";
+    values.bootstrap_operation = "";
+    values.system_actor = "manager";
+    begin_with_context(pool, values).await
 }
 
 #[cfg(test)]

@@ -13,8 +13,8 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 23;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 23;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 24;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 24;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
@@ -64,6 +64,8 @@ const MIGRATION_22: &str =
     include_str!("../../../migrations/00000000000022_merge_effect_routing.sql");
 const MIGRATION_23: &str =
     include_str!("../../../migrations/00000000000023_leased_git_effect_recovery.sql");
+const MIGRATION_24: &str =
+    include_str!("../../../migrations/00000000000024_credential_key_lifecycle.sql");
 
 // Independently pinned from Git commit 83647b5. These are deliberately not
 // derived from Git, the current migration files, or SQLx's embedded migrator.
@@ -252,6 +254,13 @@ pub(crate) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("leased git effect recovery"),
             MigrationType::Simple,
             MIGRATION_23.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            24,
+            Cow::Borrowed("credential key lifecycle"),
+            MigrationType::Simple,
+            MIGRATION_24.into_sql_str(),
             false,
         ),
     ]);

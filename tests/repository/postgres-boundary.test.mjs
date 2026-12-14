@@ -66,7 +66,7 @@ test('operations helper security modes match the canonical ADR-0016 manifest', (
   );
 });
 
-test('fixed M2R.1 policy remains immutable while generated evidence includes M3 configuration and M4 workflow policies', () => {
+test('fixed M2R.1 policy remains immutable while generated evidence includes later configuration, workflow and key lifecycle policies', () => {
   assert.deepEqual(policy.rls_helper_maximum.map((helper) => helper.identity).sort(), [
     'linex.can_access_organization(uuid)/function',
     'linex.context_bootstrap_operation()/function',
@@ -98,8 +98,8 @@ test('fixed M2R.1 policy remains immutable while generated evidence includes M3 
   assert.equal(observations.routine_definitions.length, 15);
   assert.equal(observations.trigger_definitions.length, 0);
   assert.equal(observations.rust_call_sites.length, 0);
-  assert.equal(observations.rls_policy_references.length, 219);
-  assert.equal(observations.final_rls_policies.length, 212);
+  assert.equal(observations.rls_policy_references.length, 240);
+  assert.equal(observations.final_rls_policies.length, 233);
   assert.deepEqual(
     observations.final_rls_policies
       .filter(({ table }) => table === 'linex.project_task_git_bindings')

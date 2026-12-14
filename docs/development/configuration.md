@@ -48,9 +48,9 @@
 | `LINEX_HETZNER_DEFAULT_IMAGE`              | Typed, deferred                  | Bounded identifier; required with Hetzner family                                                     |
 | `LINEX_HETZNER_NETWORK_IDS`                | Typed, deferred                  | Nonempty, unique positive numeric-ID list                                                            |
 | `LINEX_HETZNER_FIREWALL_IDS`               | Typed, deferred                  | Nonempty, unique positive numeric-ID list                                                            |
-| `LINEX_ENCRYPTION_ACTIVE_KEY_VERSION`      | Production required              | Active AEAD key version; M3.2 supplies the reusable foundation, M5.1 owns administrative rotation    |
+| `LINEX_ENCRYPTION_ACTIVE_KEY_VERSION`      | Production required              | Active AEAD writer version, subject to the database write gate after cutover                         |
 | `LINEX_ENCRYPTION_ACTIVE_KEY_FILE`         | Production required              | Exactly 32 binary bytes for AES-256-GCM; file-only input                                             |
-| `LINEX_ENCRYPTION_PREVIOUS_KEY_FILES`      | Active M3.2 keyring              | Up to 32 `version=path` entries, each exactly 32 bytes; retained referenced versions remain required |
+| `LINEX_ENCRYPTION_PREVIOUS_KEY_FILES`      | Staged and retained keyring      | Up to 32 `version=path` entries, each exactly 32 bytes; retained referenced versions remain required |
 | `LINEX_PLANE_CRITICAL_RESERVE`             | Active M3.2 limiter              | Default 3, range 1–10; routine Plane discovery cannot consume this shared reserve                    |
 | `LINEX_PLATFORM_ADMIN_GITHUB_IDS`          | Active M2.3 authority            | 1–32 unique positive signed-64-bit GitHub IDs; production requires at least one                      |
 | `LINEX_CODEX_CLI_VERSION`                  | Typed, deferred                  | Complete with update source; M3/M6                                                                   |
@@ -146,3 +146,5 @@ valid. All effective per-stage overrides must fall within the configured inclusi
 range. Each revision captures that range. M9.5 owns future revisioned platform
 administration. See [project settings](project-settings.md) for exact document,
 normalization, parser and later-consumer contracts.
+
+Stage, activate and retire deployment encryption keys using the [key lifecycle runbook](../operations/credential-key-lifecycle.md).

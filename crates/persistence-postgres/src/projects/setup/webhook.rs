@@ -103,8 +103,7 @@ impl PostgresPersistence {
             sqlx::query("INSERT INTO linex.project_webhook_routes(locator_hash,organization_id,project_id) VALUES ($3,$1,$2)")
             .bind(org.as_uuid()).bind(project.as_uuid()).bind(digest.as_slice()).execute(&mut *tx).await.map_err(db)?;
         }
-        sqlx::query("INSERT INTO linex.credential_key_references(key_version) VALUES ($1) ON CONFLICT DO NOTHING")
-            .bind(&c.envelope.key_version).execute(&mut *tx).await.map_err(db)?;
+        crate::key_lifecycle::admit_credential_write(&mut tx, &c.envelope.key_version).await?;
         sqlx::query("INSERT INTO linex.project_webhook_versions(id,organization_id,project_id,number,credential_type,algorithm,key_version,nonce,ciphertext,author_user_id,created_at) VALUES ($1,$2,$3,$4,'ticket_webhook_secret',$5,$6,$7,$8,$9,clock_timestamp())")
             .bind(c.version_id.as_uuid()).bind(org.as_uuid()).bind(project.as_uuid()).bind(number).bind(&c.envelope.algorithm).bind(&c.envelope.key_version).bind(&c.envelope.nonce).bind(&c.envelope.ciphertext).bind(a.actor().as_uuid()).execute(&mut *tx).await.map_err(db)?;
         sqlx::query("UPDATE linex.project_webhooks SET current_version_id=$3,secret_number=$4,updated_at=clock_timestamp() WHERE organization_id=$1 AND project_id=$2")

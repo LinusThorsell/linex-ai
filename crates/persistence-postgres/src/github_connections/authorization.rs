@@ -110,7 +110,7 @@ pub(super) async fn start(
     .ok_or(TenancyFailure::Forbidden)?;
     let (revision,generation,sequence):(i64,i64,i64)=sqlx::query_as("UPDATE linex.github_connections SET check_sequence=check_sequence+1 WHERE organization_id=$1 AND id=$2 RETURNING revision,generation,check_sequence")
         .bind(org.as_uuid()).bind(c.as_uuid()).fetch_one(&mut *tx).await.map_err(unavailable)?;
-    sqlx::query("INSERT INTO linex.credential_key_references (key_version) VALUES ($1) ON CONFLICT DO NOTHING").bind(&command.envelope.key_version).execute(&mut *tx).await.map_err(unavailable)?;
+    crate::key_lifecycle::admit_credential_write(&mut tx, &command.envelope.key_version).await?;
     let observed = now(&mut tx).await?;
     let expires = authorization_expiry(observed)?;
     sqlx::query("INSERT INTO linex.github_connection_operations (id,organization_id,connection_id,kind,connection_revision,connection_generation,sequence,actor_user_id,github_user_id,administrative,state,health,fence,attempts,created_at,expires_at,material_id,state_hash,browser_binding_hash,algorithm,key_version,nonce,ciphertext) VALUES ($1,$2,$3,'authorize',$4,$5,$6,$7,$8,$9,'pending','unchecked',0,0,$10,$11,$12,$13,$14,$15,$16,$17,$18)")

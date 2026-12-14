@@ -86,6 +86,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn staged_replicas_verify_both_signers_and_retirement_invalidates_old_cursors() {
+        let old_writer = TaskCursorKeys {
+            active: derive(&[1; 32]),
+            previous: vec![derive(&[2; 32])],
+        };
+        let new_writer = TaskCursorKeys {
+            active: derive(&[2; 32]),
+            previous: vec![derive(&[1; 32])],
+        };
+        let retired = TaskCursorKeys {
+            active: derive(&[2; 32]),
+            previous: vec![],
+        };
+        let scope = ("tasks", "synthetic-organization");
+        let old = old_writer.encode(&scope, 1).unwrap();
+        let new = new_writer.encode(&scope, 2).unwrap();
+        assert_eq!(new_writer.decode::<i32>(&scope, &old), Ok(1));
+        assert_eq!(old_writer.decode::<i32>(&scope, &new), Ok(2));
+        assert_eq!(retired.decode::<i32>(&scope, &old), Err(()));
+        assert_eq!(retired.decode::<i32>(&scope, &new), Ok(2));
+    }
+
+    #[test]
     fn cursors_are_bound_to_scope_and_authority_across_replicas() {
         let first = TaskCursorKeys {
             active: derive(&[1; 32]),

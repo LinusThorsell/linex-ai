@@ -1644,6 +1644,23 @@ merge consumer and direct merge reconciliation (M8.6), Plane lifecycle writeback
 | **M5.5 OCI credential broker**                                 | §§5.1, 15.2, 24     | M5.4             | Exact hostname/namespace grants; create/update tests; narrow Supervisor pull request/result contract; root-only temporary Docker auth cleanup                            | Wildcard/private/redirect/DNS rejection; prefix matching; auth deletion; agent read attempts                    | Approved images can be pulled without delivering registry passwords to Codex                                     | SSRF/rebinding and overbroad registry scopes are blocked; agent receives image outcome, not credentials       |
 | **M5.6 Agent environment delivery and redaction policy**       | §§5.1, 15.3, 16, 19 | M5.4, M4.6       | Conservative env mapping per stage; direct-process injection contract; known-value/encoding redactor; warnings and metadata-only UI; exposure audits                     | Stage matrix; env-name validation; log/artifact/error redaction; revocation boundary; UI warning/a11y           | Values appear only in selected process environments and are absent from files/prompts/APIs/audits                | Explicitly documents residual exfiltration risk; redaction is defense in depth, never a secrecy guarantee     |
 
+### M5.1 implementation record — complete
+
+Manager rotates the deployment key through a local command authenticated by an
+existing Platform Administrator session. Bounded PostgreSQL transactions rekey
+the three retained envelope families while preserving the credential value,
+logical versions and existing pins. The database gates new writes at cutover.
+Retirement requires an independent live reference check and a receipt covering
+the affected backup recovery points.
+
+[ADR-0036](adr/0036-credential-key-lifecycle.md) records the design. The SQL
+change is forward migration 24. Migrations 1–23 remain frozen. Deployment and
+isolated recovery follow the [key lifecycle runbook](operations/credential-key-lifecycle.md).
+The [M5.1 acceptance map](requirements-traceability.md#m51-encryption-lifecycle-evidence)
+links the focused PostgreSQL and Manager regressions. The full integration,
+walking skeleton, Compose smoke and failure, unit, lint and formatting gates
+passed in the root Nix shell.
+
 ## Milestone 6 — Hetzner workers
 
 | Package                                                                      | Relevant spec           | Dependencies          | Concrete deliverables                                                                                                                                                                                                                                                                  | Required tests                                                                                                                                                                                              | Completion criteria                                                                                                                                                                                           | Security implications                                                                                                                                                                 |
@@ -1711,7 +1728,7 @@ merge consumer and direct merge reconciliation (M8.6), Plane lifecycle writeback
 Create ADRs before, not after, these choices are implemented:
 
 1. Rust-owned business logic, the RLS-helper exception, and the pre-deployment rewrite are fixed by [ADR-0016](adr/0016-rust-owned-business-logic-and-predeployment-migration-rewrite.md); M2R MUST complete before M3 begins.
-2. AEAD algorithm/key metadata and rotation contract (M5.1).
+2. AEAD and key lifecycle follow [ADR-0036](adr/0036-credential-key-lifecycle.md) (M5.1).
 3. Public GitHub App manifest, operation-specific token permissions, and pinned REST version (M3.3/M8.1).
 4. Execution persistence semantics are fixed by [ADR-0001](adr/0001-execution-persistence.md); M4.1 MUST implement its immutable definition, append-only facts/results, and fenced mutable projection through Rust-owned transitions.
 5. Worker enrollment/assignment identity scoping is fixed by [ADR-0002](adr/0002-worker-identity-and-execution-capabilities.md); M6.4 MUST keep generation authentication separate from execution authorization.

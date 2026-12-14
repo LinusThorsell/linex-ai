@@ -51,12 +51,13 @@ impl ReadinessProbe for PostgresReadinessProbe {
     fn check(&self) -> Pin<Box<dyn Future<Output = ProbeStatus> + Send + '_>> {
         Box::pin(async move {
             tokio::time::timeout(std::time::Duration::from_secs(3), async {
-                match self.persistence.required_key_versions().await {
-                    Ok(required) if required.iter().all(|v| self.key_versions.contains(v)) => {}
-                    _ => return ProbeStatus::Unhealthy,
-                }
                 match self.persistence.readiness().await {
-                    ReadinessState::Ready => ProbeStatus::Healthy,
+                    ReadinessState::Ready => match self.persistence.required_key_versions().await {
+                        Ok(required) if required.iter().all(|v| self.key_versions.contains(v)) => {
+                            ProbeStatus::Healthy
+                        }
+                        _ => ProbeStatus::Unhealthy,
+                    },
                     ReadinessState::Unavailable => ProbeStatus::Unavailable,
                     ReadinessState::NotReady(reason) => {
                         tracing::warn!(

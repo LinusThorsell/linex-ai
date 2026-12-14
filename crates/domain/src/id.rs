@@ -219,3 +219,8 @@ uuid_v7_id!(
     /// Identifies one immutable secret value version, never its value.
     SecretVersionId
 );
+
+uuid_v7_id!(
+    /// Identifies a deployment credential key rotation.
+    CredentialKeyRotationId
+);

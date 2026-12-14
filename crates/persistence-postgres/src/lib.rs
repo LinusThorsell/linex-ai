@@ -12,6 +12,7 @@ mod error;
 mod github_catalog;
 mod github_connections;
 mod identity;
+mod key_lifecycle;
 mod migrations;
 mod oauth;
 mod options;
@@ -29,6 +30,7 @@ mod task_transition_catalog;
 mod tenancy;
 
 pub use error::{PersistenceError, PersistenceErrorKind};
+pub use key_lifecycle::RotationDispatch;
 pub use migrations::PostgresMigrator;
 pub use options::{ConnectionSecurity, MigrationDatabaseOptions, RuntimeDatabaseOptions};
 pub use pool::{PostgresPersistence, ReadinessState, RuntimePoolConfig, SessionPolicy};
