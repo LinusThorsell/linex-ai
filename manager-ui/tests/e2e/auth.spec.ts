@@ -525,6 +525,110 @@ test('a delayed tenant response cannot repopulate state after switching organiza
   await expect(page.getByRole('heading', { name: 'Tenant B', exact: true })).toBeVisible();
 });
 
+test('organization setup reports a saved GitHub connection while Plane is still loading', async ({
+  page,
+}) => {
+  const tenant = currentOrganization(syntheticId(43_001), 'Checklist tenant', 43_002);
+  let releaseGit = () => {};
+  let releasePlane = () => {};
+  const githubGate = new Promise<void>((resolve) => {
+    releaseGit = resolve;
+  });
+  const planeGate = new Promise<void>((resolve) => {
+    releasePlane = resolve;
+  });
+
+  await page.route(`${managerUrl}/api/v1/me`, (route) => fulfillJson(route, currentUser(false)));
+  await page.route(`${managerUrl}/api/v1/me/organizations*`, (route) =>
+    fulfillJson(route, { items: [tenant], next_cursor: null }),
+  );
+  await page.route(`${managerUrl}/api/v1/organizations/**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/connections/github')) {
+      if (!url.searchParams.has('cursor')) {
+        return fulfillJson(route, { items: [], next_cursor: 'github-page-two' });
+      }
+      await githubGate;
+      return fulfillJson(route, {
+        items: [{ id: syntheticId(43_003), state: 'active' }],
+        next_cursor: null,
+      });
+    }
+    if (url.pathname.endsWith('/connections/plane')) {
+      await planeGate;
+      return fulfillJson(route, { error: { code: 'service_unavailable' } }, 503);
+    }
+    if (url.pathname.endsWith('/members'))
+      return fulfillJson(route, { items: [], next_cursor: null });
+    return fulfillJson(route, organization(tenant.id, tenant.display_name));
+  });
+
+  await page.goto(`/organizations/${tenant.id}`);
+  const github = page.getByRole('listitem').filter({ hasText: 'Connect GitHub App installations' });
+  const plane = page.getByRole('listitem').filter({ hasText: 'Add Plane Cloud connections' });
+  await expect(github.getByText('Checking', { exact: true })).toBeVisible();
+  await expect(github.getByText('Action needed')).toHaveCount(0);
+  releaseGit();
+  await expect(github.getByText('Connected', { exact: true })).toBeVisible();
+  await expect(
+    github.getByText('1 GitHub App installation connected.', { exact: false }),
+  ).toBeVisible();
+  await expect(plane.getByText('Checking', { exact: true })).toBeVisible();
+  releasePlane();
+  await expect(plane.getByText('Unavailable', { exact: true })).toBeVisible();
+  await expect(github.getByText('Connected', { exact: true })).toBeVisible();
+});
+
+test('organization setup ignores provider results from a previous organization', async ({
+  page,
+}) => {
+  const tenantA = currentOrganization(syntheticId(44_001), 'Checklist A', 44_011);
+  const tenantB = currentOrganization(syntheticId(44_002), 'Checklist B', 44_012);
+  let release = () => {};
+  const previous = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  await page.route(`${managerUrl}/api/v1/me`, (route) => fulfillJson(route, currentUser(false)));
+  await page.route(`${managerUrl}/api/v1/me/organizations*`, (route) =>
+    fulfillJson(route, { items: [tenantA, tenantB], next_cursor: null }),
+  );
+  await page.route(`${managerUrl}/api/v1/organizations/**`, async (route) => {
+    const parts = new URL(route.request().url()).pathname.split('/');
+    const tenant = parts[4] === tenantA.id ? tenantA : tenantB;
+    if (parts[5] === 'connections') {
+      if (tenant === tenantA) await previous;
+      const verified = { id: syntheticId(44_003), state: 'active', health: 'healthy' };
+      return fulfillJson(route, { items: tenant === tenantA ? [verified] : [], next_cursor: null });
+    }
+    if (parts[5] === 'members') return fulfillJson(route, { items: [], next_cursor: null });
+    return fulfillJson(route, organization(tenant.id, tenant.display_name));
+  });
+
+  await page.goto(`/organizations/${tenantA.id}`);
+  const github = page.getByRole('listitem').filter({ hasText: 'Connect GitHub App installations' });
+  const plane = page.getByRole('listitem').filter({ hasText: 'Add Plane Cloud connections' });
+  await expect(github.getByText('Checking', { exact: true })).toBeVisible();
+  await page.getByLabel('Organization', { exact: true }).selectOption(tenantB.id);
+  await expect(
+    page.getByRole('heading', { name: tenantB.display_name, exact: true }),
+  ).toBeVisible();
+  await expect(github.getByText('Action needed', { exact: true })).toBeVisible();
+  await expect(plane.getByText('Action needed', { exact: true })).toBeVisible();
+  const delayed = Promise.all(
+    ['github', 'plane'].map((provider) =>
+      page.waitForResponse((response) =>
+        new URL(response.url()).pathname.endsWith(`/${tenantA.id}/connections/${provider}`),
+      ),
+    ),
+  );
+  release();
+  await Promise.all((await delayed).map((response) => response.finished()));
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
+  await expect(github.getByText('Connected', { exact: true })).toHaveCount(0);
+  await expect(plane.getByText('Connected', { exact: true })).toHaveCount(0);
+});
+
 test('a delayed owner mutation cannot overwrite a newly selected tenant', async ({ page }) => {
   const tenantA = currentOrganization(syntheticId(45_001), 'Owner Tenant A', 46_001);
   const tenantB = currentOrganization(syntheticId(45_002), 'Owner Tenant B', 46_002);

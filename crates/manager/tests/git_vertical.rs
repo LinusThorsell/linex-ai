@@ -313,15 +313,18 @@ async fn send_body(
     }
 }
 async fn session(p: &PostgresPersistence, user: UserId, byte: u8) -> String {
+    let id = SessionId::generate();
+    let mut verifier = [byte; 32];
+    verifier[..16].copy_from_slice(id.as_uuid().as_bytes());
     p.issue(SessionIssue {
-        id: SessionId::generate(),
+        id,
         user_id: user,
-        verifier_hash: SessionVerifierHash::new(hash_secret(b"human-session", &[byte; 32])),
+        verifier_hash: SessionVerifierHash::new(hash_secret(b"human-session", &verifier)),
         csrf_token: CsrfToken::new([0x43; 32]),
     })
     .await
     .unwrap();
-    format!("linex_session={}", URL_SAFE_NO_PAD.encode([byte; 32]))
+    format!("linex_session={}", URL_SAFE_NO_PAD.encode(verifier))
 }
 struct Fixture {
     p: Arc<PostgresPersistence>,
@@ -418,8 +421,11 @@ impl Fixture {
                 first_membership_id: MembershipId::generate(),
                 first_owner_email: NormalizedEmail::new("git-api-owner@example.invalid").unwrap(),
                 idempotency: IdempotencyInput {
-                    key_hash: [71; 32],
-                    request_fingerprint: [72; 32],
+                    key_hash: hash_secret(b"git-vertical-org-key", org.as_uuid().as_bytes()),
+                    request_fingerprint: hash_secret(
+                        b"git-vertical-org-request",
+                        org.as_uuid().as_bytes(),
+                    ),
                 },
             },
         )

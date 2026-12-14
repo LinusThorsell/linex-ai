@@ -330,6 +330,10 @@ unverified. Application, HTTP, and browser tests cover that result and keep
 project setup responsible for verifying branch readiness. The status correction
 uses the existing schema.
 
+The §8.1 organization checklist loads GitHub and Plane independently when Owner
+context is available. Browser regressions cover pagination, independent status
+and delayed results after switching organizations.
+
 ## M3.5 acceptance and review corrections
 
 M3.5 is implemented under [ADR-0020](adr/0020-immutable-project-settings.md),

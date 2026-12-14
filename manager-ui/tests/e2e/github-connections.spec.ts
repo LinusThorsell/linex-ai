@@ -112,6 +112,8 @@ async function common(page: Page, options: { role?: string; administrator?: bool
     )
       return json(route, membership(pathname.endsWith(org) ? org : otherOrg, options.role));
     if (pathname.endsWith('/members')) return json(route, { items: [], next_cursor: null });
+    if (route.request().method() === 'GET' && pathname.endsWith('/connections/plane'))
+      return json(route, { items: [], next_cursor: null });
     return json(
       route,
       { error: { code: 'not_found', message: 'Unavailable', request_id: id(8000) } },
