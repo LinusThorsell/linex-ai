@@ -89,9 +89,10 @@ Stop without data loss using `make stop`. Read [the local stack guide](local-sta
 
 The workflow is safe for fork pull requests: top-level permissions are only `contents: read`, job-level overrides are forbidden, checkout persistence is disabled, no job reads repository/provider secrets, `pull_request_target` is prohibited, and every nonlocal action must exactly match a reviewed source and commit in `tooling/pins.json`. Every job has a timeout, and concurrency cancels obsolete runs. It cannot publish/login to a registry, push commits, mutate a PR, or access production/provider credentials. Repository tests reject dot/bracket secret access, unrecorded full-SHA actions, persisted checkout credentials, and permission regressions. The Compose job uses only generated synthetic values and unique project resources.
 
-Five parallel jobs cover PostgreSQL schema and tenancy, provider and project
-configuration, workflow persistence, Manager HTTP verticals, and the walking
-skeleton. Each gets a disposable database and a 40-minute job limit. The
+Seven parallel jobs cover PostgreSQL schema and tenancy, provider connections,
+project lifecycle and settings, project setup, workflow persistence, Manager
+HTTP verticals, and the walking skeleton. Each gets a disposable database and
+a 40-minute job limit. The
 [CI test inventory](ci-test-inventory.md) records the cases in each job, why they
 run, and how to reproduce a shard. The browser harness allows 10 minutes for
 Playwright after stack readiness.

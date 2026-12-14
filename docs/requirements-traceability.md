@@ -228,7 +228,7 @@ evidence below. The guide's verification map covers the full acceptance scope.
 
 CI-01 secret-scanning evidence: `.gitleaks.toml` limits the credential-summary prose exception to the exact content, specification path, and generic-key rule. `tests/security/gitleaks.test.mjs`, run by `make check-secrets`, verifies line-number independence, rejects the same prose outside that path, and detects synthetic credentials alone, on the same line, and on an adjacent line. The target also scans Git history and the working tree with the pinned image.
 
-CI-01 runtime evidence: the [CI workflow](../.github/workflows/ci.yml) runs five
+CI-01 runtime evidence: the [CI workflow](../.github/workflows/ci.yml) runs seven
 independent PostgreSQL jobs. The
 [CI test inventory](development/ci-test-inventory.md) maps each required check
 to its job. The [database harness](../tests/integration/postgres.mjs) validates

@@ -19,7 +19,15 @@ test('CI runs all PostgreSQL shards independently and gives the walking skeleton
   )?.[1];
   assert.ok(postgresJob);
   const shards = [...postgresJob.matchAll(/^ {12}shard: ([a-z]+)$/gm)].map(([, shard]) => shard);
-  assert.deepEqual(shards.sort(), ['configuration', 'schema', 'verticals', 'walking', 'workflow']);
+  assert.deepEqual(shards.sort(), [
+    'projects',
+    'providers',
+    'schema',
+    'setup',
+    'verticals',
+    'walking',
+    'workflow',
+  ]);
   assert.match(postgresJob, /fail-fast: false/);
   assert.match(
     postgresJob,

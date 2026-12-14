@@ -83,8 +83,12 @@ jobs:
         include:
           - job: PostgreSQL integration
             shard: schema
-          - job: PostgreSQL project and provider configuration
-            shard: configuration
+          - job: PostgreSQL provider and credential connections
+            shard: providers
+          - job: PostgreSQL project lifecycle and settings
+            shard: projects
+          - job: PostgreSQL project setup
+            shard: setup
           - job: PostgreSQL workflow integration
             shard: workflow
           - job: Manager HTTP verticals

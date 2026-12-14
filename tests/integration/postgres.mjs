@@ -11,7 +11,9 @@ const pins = JSON.parse(readFileSync(join(root, 'tooling/pins.json'), 'utf8'));
 const image = pins.containers.postgres;
 const contractShards = {
   schema: ['2_2', '2_3', '2_4', '2_5'],
-  configuration: ['3_2', '3_3', '3_4', '3_5', '3_6', '5_1'],
+  providers: ['3_2', '3_3', '5_1'],
+  projects: ['3_4', '3_5'],
+  setup: ['3_6'],
   workflow: ['4_1', '4_3', '4_4', '4_5', '4_6'],
 };
 const suffix = randomBytes(6).toString('hex');
@@ -1476,13 +1478,15 @@ function runPostgresContracts(shard, testEnvironment) {
       : cases.filter(([, , milestone]) => contractShards[shard].includes(milestone));
   console.log(`Running ${selectedCases.length} PostgreSQL database contracts (${shard}).`);
 
-  const taskHttpContract = shard === 'schema' ? undefined : buildTaskHttpContract();
+  const requiresTaskHttp = (milestone) => ['3_6', '4_5', '4_6'].includes(milestone);
+  const taskHttpContract = selectedCases.some(([, , milestone]) => requiresTaskHttp(milestone))
+    ? buildTaskHttpContract()
+    : undefined;
 
   // Keep the fixtures sequential on each disposable database.
-  for (const [, name] of selectedCases) {
+  for (const [, name, milestone] of selectedCases) {
     console.log(`Running PostgreSQL contract ${name}.`);
-    const setupAndRefresh = name.endsWith('::postgres_m3_6_contract');
-    const taskHttp = setupAndRefresh || /::postgres_m4_[56]_contract$/u.test(name);
+    const setupAndRefresh = milestone === '3_6';
     const output = run(
       'cargo',
       [
@@ -1496,7 +1500,7 @@ function runPostgresContracts(shard, testEnvironment) {
         '--nocapture',
       ],
       {
-        env: taskHttp
+        env: requiresTaskHttp(milestone)
           ? { ...testEnvironment, LINEX_TEST_TASK_HTTP_CONTRACT: taskHttpContract }
           : testEnvironment,
         // The setup fixture also runs the three browser refresh scenarios on separate Manager pools.
@@ -1507,13 +1511,10 @@ function runPostgresContracts(shard, testEnvironment) {
       fail(`PostgreSQL contract ${name} did not execute`);
     if (setupAndRefresh && !output.includes('M4.6 browser Plane refresh HTTP contract passed'))
       fail('M4.6 browser Plane refresh HTTP contract did not execute');
-    if (
-      name.endsWith('::postgres_m4_5_contract') &&
-      !output.includes('M4.6 completion-health HTTP contract passed')
-    )
+    if (milestone === '4_5' && !output.includes('M4.6 completion-health HTTP contract passed'))
       fail('M4.6 completion-health HTTP contract did not execute');
     if (
-      name.endsWith('::postgres_m4_6_contract') &&
+      milestone === '4_6' &&
       (!output.includes('M4.6 task-command HTTP contract passed') ||
         !output.includes('M4.6 GitHub removal HTTP contract passed'))
     )
