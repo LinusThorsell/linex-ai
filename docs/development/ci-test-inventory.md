@@ -1,12 +1,12 @@
 # CI test inventory
 
 The [CI workflow](../../.github/workflows/ci.yml) gives each PostgreSQL job a
-fresh pinned database. Its fourteen matrix jobs run in parallel and report
+fresh pinned database. Its fifteen matrix jobs run in parallel and report
 failures independently. The [database harness](../../tests/integration/postgres.mjs)
 checks that every compiled PostgreSQL contract belongs to exactly one shard.
 Run `nix-shell --run 'make test-integration'` for all database contracts and
 HTTP verticals locally, or set `POSTGRES_TEST_SHARD` inside the Nix shell to
-`schema`, `plane`, `providers`, `projects`, `setup`, `ingestion`, `refresh`, `credentials`, `workflow`,
+`schema`, `plane`, `plane-admission`, `providers`, `projects`, `setup`, `ingestion`, `refresh`, `credentials`, `workflow`,
 `workflow-http`, `plane-vertical`, `verticals` for the GitHub vertical, or
 `key-vertical`.
 The walking skeleton uses `make test-walking-skeleton`.
@@ -20,7 +20,8 @@ The walking skeleton uses `make test-walking-skeleton`.
 | Schema           | M2.3                                    | Organization membership, audit, idempotency, cursor and revision handling, and final-Owner protection                                              |
 | Schema           | M2.4                                    | Project role changes and concurrent membership, promotion, and suspension                                                                          |
 | Schema           | M2.5                                    | Catalog grants and policies plus runtime-role RLS and isolation                                                                                    |
-| Plane            | M3.2                                    | Plane credential and operation persistence, concurrent rate admission, lease fencing, and recovery                                                 |
+| Plane            | M3.2                                    | Plane credential and operation persistence, stale completion ordering, lease fencing, and revocation                                               |
+| Plane admission  | M3.2 admission                          | Concurrent rate reservations, restart and abandoned-check recovery, workspace-scoped health, and runtime-role query plans                          |
 | Providers        | M3.3                                    | GitHub installation, repository, authorization, and operation persistence                                                                          |
 | Providers        | M5.1                                    | Concurrent key rotation, retirement, retained references, and scoped access                                                                        |
 | Projects         | M3.4                                    | Project mappings, lifecycle, deletion and recovery, and access                                                                                     |

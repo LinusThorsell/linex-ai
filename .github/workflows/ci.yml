@@ -85,6 +85,8 @@ jobs:
             shard: schema
           - job: PostgreSQL Plane connections
             shard: plane
+          - job: PostgreSQL Plane admission and recovery
+            shard: plane-admission
           - job: PostgreSQL GitHub connections and key lifecycle
             shard: providers
           - job: PostgreSQL project lifecycle and settings

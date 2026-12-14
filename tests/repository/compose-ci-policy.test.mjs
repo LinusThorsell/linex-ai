@@ -24,6 +24,7 @@ test('CI runs all PostgreSQL shards independently and gives the walking skeleton
     'ingestion',
     'key-vertical',
     'plane',
+    'plane-admission',
     'plane-vertical',
     'projects',
     'providers',
