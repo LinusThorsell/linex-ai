@@ -73,6 +73,12 @@ function currentUser(platformAdministrator: boolean) {
 test('keyboard login completes through the behavioral OAuth fake', async ({ context, page }) => {
   let providerCookieHeader: string | undefined;
   const unsafeOrganizationRequests: string[] = [];
+  const unavailableScripts: string[] = [];
+  page.on('response', (response) => {
+    if (response.status() === 504 && response.request().resourceType() === 'script') {
+      unavailableScripts.push(new URL(response.url()).pathname);
+    }
+  });
   page.on('request', (request) => {
     if (request.url().startsWith(`${providerUrl}/authorize`)) {
       providerCookieHeader = request.headers().cookie;
@@ -178,7 +184,18 @@ test('keyboard login completes through the behavioral OAuth fake', async ({ cont
   await page.keyboard.press('ArrowDown');
   await expect(page.getByRole('heading', { name: 'Second Workspace' })).toBeVisible();
   await expect(page.locator('[data-slot="breadcrumb-page"]')).toHaveText('Second Workspace');
-  await expect(page.getByRole('heading', { name: 'No project access yet' })).toBeVisible();
+  const projectsLink = page
+    .getByRole('navigation', { name: 'Project navigation' })
+    .getByRole('link', { name: 'Projects', exact: true });
+  await projectsLink.click();
+  await page.getByRole('textbox', { name: 'Project name', exact: true }).fill('Browser project');
+  await page.getByRole('button', { name: 'Create project', exact: true }).click();
+  const projectRow = page.getByRole('row').filter({ hasText: 'Browser project' });
+  await expect(projectRow.getByRole('link', { name: /Open Browser project/ })).toBeVisible();
+  await page.getByRole('link', { name: 'Organization', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Second Workspace' })).toBeVisible();
+  await expect(projectsLink).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No project access yet' })).toHaveCount(0);
   await expect(page.getByLabel('Platform administrator context')).toBeVisible();
 
   await page.getByRole('button', { name: 'Actions for @linex-local-user' }).click();
@@ -196,6 +213,7 @@ test('keyboard login completes through the behavioral OAuth fake', async ({ cont
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
   const workspaceAccessibility = await new AxeBuilder({ page }).analyze();
   expect(workspaceAccessibility.violations).toEqual([]);
+  expect(unavailableScripts).toEqual([]);
   expect(unsafeOrganizationRequests.length).toBeGreaterThanOrEqual(4);
 
   const secondTab = await context.newPage();
