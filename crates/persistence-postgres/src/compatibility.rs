@@ -26,6 +26,11 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
     ),
     (
         "audit_events",
+        "audit_codex_execution_use",
+        "8d2d691599c25a7e49946c2cab29dcc7dd265a636a5398e064cc7c61c56d766884951e9d3025d10136bd94b77cb93c8c",
+    ),
+    (
+        "audit_events",
         "audit_credential_rotation_denied",
         "b4cf7021a2a65fce40311f0a8f21392b3dfb4ea8b01c9024d843d9ef814289e8991b389b5aeefc7edc40a5b4c71ac274",
     ),
@@ -51,6 +56,11 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
     ),
     (
         "codex_credential_heads",
+        "codex_heads_manager_read",
+        "312df899fedb143eb9dbe0cc0dd22b11bb023f3718e9ee2109114ac719467034f309fd3a922986537e2282c217b6d793",
+    ),
+    (
+        "codex_credential_heads",
         "codex_heads_operator",
         "bc7557f2cee584fe67933aa801920082f9b96ad75ef4ea415072a3d3d6deb70e94674283fa73d5f8730c8f2a24886a20",
     ),
@@ -58,6 +68,11 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
         "codex_credential_heads",
         "codex_heads_owner",
         "ec9c413ed0e9672461f6e7b98ec5d1d97893ea8db0b3b883da746ecb8a2000bc5f6ba69e95ddbcf304a020a778ee278a",
+    ),
+    (
+        "codex_credential_versions",
+        "codex_versions_execution_read",
+        "f5de805ce2dae0ad1505413d84f4066882cc4a742e43ba14de818aa0490c854d953e2ab49f06c427e3a29706d120e9fb",
     ),
     (
         "codex_credential_versions",
@@ -98,6 +113,56 @@ const EXPECTED_POLICY_EXPRESSION_DIGESTS: &[(&str, &str, &str)] = &[
         "codex_device_attempts",
         "codex_attempts_rotation_update",
         "ebd89eb2da5018e3bbdd824ffb7d54aecfcf8de4d9190d5db4f7fb79cc5e48362ac79f126b0c90e0ed77441a70a758fb",
+    ),
+    (
+        "codex_execution_uses",
+        "codex_execution_uses_manager",
+        "d5d0de9558590b3a35ac17d41834d936d975761e08c414952a7db7745db6781ffa95d3bdaafa730ed78261115c01881d",
+    ),
+    (
+        "codex_queue_reconciliation",
+        "codex_queue_dispatch",
+        "7dac9171d8ad4b87b0400b98ae51999195583496ccafc0fa5e076ac3f792da97a3b664e19666eeccf712ae2859a3836e",
+    ),
+    (
+        "codex_queue_reconciliation",
+        "codex_queue_tenant",
+        "d397eea891b139c970a6741fdd9ccfd3a9fb8b83149dd26ecfe61e5e5ca987cd4ca74911c2018a5ead813354f62b7309",
+    ),
+    (
+        "codex_refresh_current",
+        "codex_refresh_execution_read",
+        "8ebb40944775c2d17054536f677ba860ad41e4c806452b7cde930122e0ae6d47fefcc5e45ebde97d8845a51241fd4ff6",
+    ),
+    (
+        "codex_refresh_current",
+        "codex_refresh_insert",
+        "05d296833b95504f4a7922dedd8071dfe9335e8a8d414c52d5d1430b46362d65b0da588407206b9b982f9c49e8ce9f41",
+    ),
+    (
+        "codex_refresh_current",
+        "codex_refresh_owner_read",
+        "ec9c413ed0e9672461f6e7b98ec5d1d97893ea8db0b3b883da746ecb8a2000bc5f6ba69e95ddbcf304a020a778ee278a",
+    ),
+    (
+        "codex_refresh_current",
+        "codex_refresh_rotation",
+        "9427a34c8104eba5b5bb770a758600515aabd920ded59de5008d04afea82de302499dded2e74047b17259e660b8b189f",
+    ),
+    (
+        "codex_refresh_current",
+        "codex_refresh_update",
+        "203bbacac4a9bf8e529c67677bc63e641387151c3a8e1a62f8112f344f87b969c59a30bfa216706e12057b57e60ee426",
+    ),
+    (
+        "codex_use_state",
+        "codex_state_manager",
+        "8ebb40944775c2d17054536f677ba860ad41e4c806452b7cde930122e0ae6d47fefcc5e45ebde97d8845a51241fd4ff6",
+    ),
+    (
+        "codex_use_state",
+        "codex_state_read",
+        "3fb3ef13fa8ec24f534071d4c9eb27c1639a53d570446cee071c41d3d3293120482dde14388cf47417c18799202c19d4",
     ),
     (
         "credential_key_references",
@@ -1678,7 +1743,7 @@ async fn verify_acl_contract(
              CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE( \
                  namespace.nspacl, pg_catalog.acldefault('n', namespace.nspowner))) acl \
              WHERE namespace.nspname = 'linex' AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 188 \
+         AND (SELECT count(*) FILTER (WHERE acl.grantee = capability.oid) = 196 \
                  AND bool_and(acl.grantee = class.relowner \
                      OR (acl.grantee = capability.oid AND NOT acl.is_grantable AND ( \
                          (class.relname = 'organizations' AND acl.privilege_type IN \
@@ -1716,7 +1781,7 @@ async fn verify_acl_contract(
                          OR (class.relname IN ('platform_idempotency_records', \
                                  'organization_idempotency_records') \
                              AND acl.privilege_type IN ('SELECT', 'INSERT', 'DELETE')) \
-                         OR (class.relname IN ('codex_credential_heads', 'codex_credential_versions', 'codex_device_attempts') AND acl.privilege_type IN ('SELECT', 'INSERT')) \
+                         OR (class.relname IN ('codex_credential_heads', 'codex_credential_versions', 'codex_device_attempts', 'codex_execution_uses', 'codex_queue_reconciliation', 'codex_refresh_current', 'codex_use_state') AND acl.privilege_type IN ('SELECT', 'INSERT')) \
                          OR (class.relname = 'credential_key_write_gate' AND acl.privilege_type = 'SELECT') \
                          OR (class.relname = 'credential_key_rotations' AND acl.privilege_type IN ('SELECT', 'INSERT')) \
                          OR (class.relname = 'credential_key_references' AND acl.privilege_type IN ('INSERT', 'SELECT', 'DELETE')) \
@@ -1749,15 +1814,19 @@ async fn verify_acl_contract(
              WHERE namespace.nspname = 'linex' \
                  AND class.relkind IN ('r', 'v', 'm', 'p', 'f') \
                  AND capability.rolname = 'linex_runtime') \
-         AND (SELECT count(*) = 184 AND bool_and( \
+         AND (SELECT count(*) = 213 AND bool_and( \
                  ((class.relname = 'users' \
                        AND attribute.attname IN (\
                            'lifecycle_state', 'revision', 'updated_at', 'suspended_at')) \
                   OR (class.relname IN ('platform_idempotency_records', \
                           'organization_idempotency_records') \
                        AND attribute.attname = 'id') \
-                  OR (class.relname='codex_credential_heads' AND attribute.attname IN ('revision', 'active_version_id', 'kind', 'last_four', 'masked_identity', 'plan', 'health', 'checked_at')) \
+                  OR (class.relname='codex_credential_heads' AND attribute.attname IN ('revision', 'active_version_id', 'kind', 'last_four', 'masked_identity', 'plan', 'health', 'checked_at', 'revoked_before', 'tested_used_percent', 'tested_resets_at', 'tested_rate_limited', 'tested_after_use')) \
                   OR (class.relname='codex_credential_versions' AND attribute.attname IN ('key_version', 'nonce', 'ciphertext')) \
+                  OR (class.relname='codex_execution_uses' AND attribute.attname IN ('assignment_id', 'generation', 'serial', 'retry_used', 'reported', 'refresh_result')) \
+                  OR (class.relname='codex_queue_reconciliation' AND attribute.attname IN ('due_at', 'scan_started_at', 'after_task')) \
+                  OR (class.relname='codex_refresh_current' AND attribute.attname IN ('generation', 'material_id', 'key_version', 'nonce', 'ciphertext')) \
+                  OR (class.relname='codex_use_state' AND attribute.attname IN ('issued', 'observed', 'observed_at', 'health', 'last_success_at', 'used_percent', 'resets_at', 'rate_limited', 'refresh_conflicts', 'failure')) \
                   OR (class.relname='codex_device_attempts' AND attribute.attname IN ('lease_until', 'state', 'error_code', 'finished_at', 'algorithm', 'key_version', 'nonce', 'ciphertext', 'active_version_id')) \
                   OR (class.relname='credential_key_write_gate' AND attribute.attname='key_version') \
                   OR (class.relname='credential_key_rotations' AND attribute.attname IN ('state','after_organization_id','envelopes_rotated','error_code','live_verified_at','retired_at','backup_evidence_id','backup_evidence_kind','backup_covered_through')) \
@@ -1846,9 +1915,9 @@ async fn verify_acl_contract(
 async fn verify_structure(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let structure: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 399 AND bool_and( \
+         (SELECT count(*) = 415 AND bool_and( \
                  (class.relkind = 'r' AND class.relname IN (\
-                     '_sqlx_migrations', 'codex_credential_heads', 'codex_credential_versions', 'codex_device_attempts', 'credential_key_write_gate', 'credential_key_rotations', 'users', 'organizations', 'github_identities', \
+                     '_sqlx_migrations', 'codex_execution_uses', 'codex_queue_reconciliation', 'codex_refresh_current', 'codex_use_state', 'codex_credential_heads', 'codex_credential_versions', 'codex_device_attempts', 'credential_key_write_gate', 'credential_key_rotations', 'users', 'organizations', 'github_identities', \
                      'github_verified_emails', 'oauth_authorization_attempts', \
                      'oauth_completion_results', 'sessions', 'oauth_rate_limit_buckets', \
                      'organization_memberships', 'audit_events', \
@@ -1856,7 +1925,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                      'projects', 'project_role_assignments', 'project_task_git_bindings', \
                      'task_sync_health','credential_key_references', 'plane_connection_idempotency',                      'plane_connection_limits',                      'plane_connection_observations',                      'plane_connection_operations',                      'plane_connections',                      'plane_credential_versions',                      'plane_discovered_projects', 'github_app_user_budgets', 'github_connection_idempotency', 'github_connection_observations', 'github_connection_operations', 'github_connections', 'github_installation_budgets', 'github_installation_routes', 'github_lifecycle_deliveries', 'github_lifecycle_repository_removals', 'github_permission_observations', 'github_repositories', 'github_repository_selections', 'project_provider_mappings', 'project_lifecycle_records', 'project_creation_idempotency', 'project_settings_revisions', 'project_settings_heads', 'project_webhooks', 'project_webhook_routes', 'project_webhook_versions', 'project_setup_operations', 'project_setup_idempotency', 'project_setup_label_intents', 'project_setup_label_results', 'project_setup_observations', 'project_webhook_receipts', 'project_setup_provider_leases', 'project_setup_label_coordination', 'tasks','task_deliveries','task_commands','task_events','executions','execution_snapshots','execution_snapshot_items','execution_assignments','execution_events','execution_runtime','execution_stage_results','execution_results','execution_corrections','provider_delivery_identities','plane_ingested_deliveries','plane_ingestion_queue','task_git_observations','task_transition_intents','task_job_dispatch','task_jobs','provider_effects','provider_effect_attempts','provider_effect_dispatch','provider_reconciliation','provider_reconciliation_dispatch')) \
                  OR (class.relkind = 'i' AND class.relname IN (\
-                     'codex_credential_versions_pkey', 'codex_credential_versions_organization_id_id_kind_key', 'codex_credential_versions_key_version_nonce_key', 'codex_credential_versions_author', 'codex_credential_versions_rotation', 'codex_credential_heads_pkey', 'codex_device_attempts_pkey', 'codex_device_attempts_key_version_nonce_key', 'codex_device_attempts_actor', 'codex_device_attempts_latest', 'codex_device_attempts_version', 'codex_device_attempts_rotation', 'codex_device_attempts_active', 'codex_device_attempts_replay', 'credential_key_rotations_active', 'credential_key_rotations_actor', 'credential_key_rotations_pkey', 'credential_key_rotations_source', 'credential_key_write_gate_pkey', 'github_connection_operations_rotation', 'plane_credential_versions_rotation', 'project_webhook_versions_rotation', '_sqlx_migrations_pkey', 'users_pkey', 'organizations_pkey', \
+                     'codex_execution_uses_assignment', 'codex_execution_uses_pkey', 'codex_queue_reconciliation_due', 'codex_queue_reconciliation_pkey', 'codex_refresh_current_key_version_nonce_key', 'codex_refresh_current_material_id_key', 'codex_refresh_current_pkey', 'codex_refresh_current_rotation', 'codex_use_state_pkey', 'codex_versions_organization_id_unique', 'executions_codex_credential_pin', 'tasks_codex_queue', 'codex_credential_versions_pkey', 'codex_credential_versions_organization_id_id_kind_key', 'codex_credential_versions_key_version_nonce_key', 'codex_credential_versions_author', 'codex_credential_versions_rotation', 'codex_credential_heads_pkey', 'codex_device_attempts_pkey', 'codex_device_attempts_key_version_nonce_key', 'codex_device_attempts_actor', 'codex_device_attempts_latest', 'codex_device_attempts_version', 'codex_device_attempts_rotation', 'codex_device_attempts_active', 'codex_device_attempts_replay', 'credential_key_rotations_active', 'credential_key_rotations_actor', 'credential_key_rotations_pkey', 'credential_key_rotations_source', 'credential_key_write_gate_pkey', 'github_connection_operations_rotation', 'plane_credential_versions_rotation', 'project_webhook_versions_rotation', '_sqlx_migrations_pkey', 'users_pkey', 'organizations_pkey', \
                      'github_identities_pkey', 'github_identities_github_user_id_key', \
                      'github_verified_emails_pkey', 'github_verified_emails_one_primary', \
                      'github_verified_emails_normalized_email', \
@@ -1889,7 +1958,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 873 AND bool_and(attribute.atthasdef = ((class.relname='credential_key_rotations' AND attribute.attname='envelopes_rotated') OR (class.relname='provider_effects' AND attribute.attname IN ('fence','attempts','send_pending','reconciled')) OR (class.relname='provider_reconciliation' AND attribute.attname='fence') OR (class.relname='task_jobs' AND attribute.attname IN ('attempts','fence')) OR ((class.relname='plane_ingested_deliveries' AND attribute.attname IN ('provider','processing_status')) OR (class.relname='plane_ingestion_queue' AND attribute.attname='fence')) OR (class.relname='provider_delivery_identities' AND attribute.attname='connection_id') OR (class.relname='task_deliveries' AND attribute.attname IN ('provider_api_identity','source_version_identity')) OR (class.relname='execution_corrections' AND attribute.attname='target_id') OR (class.relname='task_commands' AND attribute.attname='identity_delivery_id') OR (class.relname='tasks' AND attribute.attname='work_item_priority_band') OR (class.relname='projects' AND attribute.attname='ordinary_access') OR (class.relname='projects' AND attribute.attname='enabled_mapping_id') OR (class.relname='project_role_assignments' AND attribute.attname='project_available') OR (class.relname='execution_runtime' AND attribute.attname='terminal_execution_id') OR (class.relname='project_settings_revisions' AND attribute.attname='retention_days') OR (class.relname='task_deliveries' AND attribute.attname='connection_id') OR (class.relname='execution_stage_results' AND attribute.attname='event_kind') OR (class.relname='execution_results' AND attribute.attname='event_kind'))) \
+         AND (SELECT count(*) = 913 AND bool_and(attribute.atthasdef = ((class.relname='codex_credential_heads' AND attribute.attname='tested_after_use') OR (class.relname='codex_refresh_current' AND attribute.attname='kind') OR (class.relname='codex_use_state' AND attribute.attname IN ('issued','observed','refresh_conflicts')) OR (class.relname='codex_execution_uses' AND attribute.attname IN ('retry_used','reported')) OR (class.relname='credential_key_rotations' AND attribute.attname='envelopes_rotated') OR (class.relname='provider_effects' AND attribute.attname IN ('fence','attempts','send_pending','reconciled')) OR (class.relname='provider_reconciliation' AND attribute.attname='fence') OR (class.relname='task_jobs' AND attribute.attname IN ('attempts','fence')) OR ((class.relname='plane_ingested_deliveries' AND attribute.attname IN ('provider','processing_status')) OR (class.relname='plane_ingestion_queue' AND attribute.attname='fence')) OR (class.relname='provider_delivery_identities' AND attribute.attname='connection_id') OR (class.relname='task_deliveries' AND attribute.attname IN ('provider_api_identity','source_version_identity')) OR (class.relname='execution_corrections' AND attribute.attname='target_id') OR (class.relname='task_commands' AND attribute.attname='identity_delivery_id') OR (class.relname='tasks' AND attribute.attname='work_item_priority_band') OR (class.relname='projects' AND attribute.attname='ordinary_access') OR (class.relname='projects' AND attribute.attname='enabled_mapping_id') OR (class.relname='project_role_assignments' AND attribute.attname='project_available') OR (class.relname='execution_runtime' AND attribute.attname='terminal_execution_id') OR (class.relname='project_settings_revisions' AND attribute.attname='retention_days') OR (class.relname='task_deliveries' AND attribute.attname='connection_id') OR (class.relname='execution_stage_results' AND attribute.attname='event_kind') OR (class.relname='execution_results' AND attribute.attname='event_kind'))) \
              FROM pg_catalog.pg_attribute attribute \
              JOIN pg_catalog.pg_class class ON class.oid = attribute.attrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -1938,7 +2007,7 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
                  ('project_role_assignments_membership_role_member', \
                     'CHECK ((membership_role = ''member''::text))') \
              ) expected(name, definition) ON expected.name = cst.conname) \
-         AND (SELECT count(*) = 316 AND bool_and(index.indisvalid AND index.indisready) \
+         AND (SELECT count(*) = 328 AND bool_and(index.indisvalid AND index.indisready) \
              FROM pg_catalog.pg_index index \
              JOIN pg_catalog.pg_class class ON class.oid = index.indrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
@@ -1980,11 +2049,11 @@ async fn verify_structure(connection: &mut PgConnection) -> Result<(), Persisten
 async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceError> {
     let rls: bool = sqlx::query_scalar(
         "SELECT \
-         (SELECT count(*) = 82 AND bool_and(class.relrowsecurity AND class.relforcerowsecurity) \
+         (SELECT count(*) = 86 AND bool_and(class.relrowsecurity AND class.relforcerowsecurity) \
              FROM pg_catalog.pg_class class \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex' AND class.relname IN ( \
-                 'codex_credential_heads', 'codex_credential_versions', 'codex_device_attempts', 'credential_key_write_gate', 'credential_key_rotations', 'credential_key_references', 'task_sync_health', 'project_task_git_bindings', 'users', 'organizations', 'github_identities', 'github_verified_emails', \
+                 'codex_execution_uses', 'codex_queue_reconciliation', 'codex_refresh_current', 'codex_use_state', 'codex_credential_heads', 'codex_credential_versions', 'codex_device_attempts', 'credential_key_write_gate', 'credential_key_rotations', 'credential_key_references', 'task_sync_health', 'project_task_git_bindings', 'users', 'organizations', 'github_identities', 'github_verified_emails', \
                  'oauth_authorization_attempts', 'oauth_completion_results', 'sessions', \
                  'oauth_rate_limit_buckets', 'organization_memberships', 'audit_events', \
                  'platform_idempotency_records', 'organization_idempotency_records', \
@@ -1995,11 +2064,11 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
              WHERE namespace.nspname = 'linex' AND class.relkind = 'r' \
                AND class.relname <> '_sqlx_migrations' \
                AND (NOT class.relrowsecurity OR NOT class.relforcerowsecurity)) \
-         AND (SELECT count(*) = 244 FROM pg_catalog.pg_policy policy \
+         AND (SELECT count(*) = 257 FROM pg_catalog.pg_policy policy \
              JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              WHERE namespace.nspname = 'linex') \
-         AND (SELECT count(*) = 244 AND bool_and( \
+         AND (SELECT count(*) = 257 AND bool_and( \
                  policy.polpermissive = (expected.policy_name NOT IN (\
                      'sessions_expired_delete_policy', \
                      'platform_idempotency_expired_delete_policy', \
@@ -2015,6 +2084,19 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
              JOIN pg_catalog.pg_class class ON class.oid = policy.polrelid \
              JOIN pg_catalog.pg_namespace namespace ON namespace.oid = class.relnamespace \
              JOIN (VALUES \
+                 ('audit_events', 'audit_codex_execution_use', 'a'::\"char\", true), \
+                 ('codex_credential_heads', 'codex_heads_manager_read', 'r'::\"char\", true), \
+                 ('codex_credential_versions', 'codex_versions_execution_read', 'r'::\"char\", true), \
+                 ('codex_execution_uses', 'codex_execution_uses_manager', '*'::\"char\", true), \
+                 ('codex_queue_reconciliation', 'codex_queue_dispatch', 'r'::\"char\", true), \
+                 ('codex_queue_reconciliation', 'codex_queue_tenant', '*'::\"char\", true), \
+                 ('codex_refresh_current', 'codex_refresh_execution_read', 'r'::\"char\", true), \
+                 ('codex_refresh_current', 'codex_refresh_insert', 'a'::\"char\", true), \
+                 ('codex_refresh_current', 'codex_refresh_owner_read', 'r'::\"char\", true), \
+                 ('codex_refresh_current', 'codex_refresh_rotation', 'w'::\"char\", true), \
+                 ('codex_refresh_current', 'codex_refresh_update', 'w'::\"char\", true), \
+                 ('codex_use_state', 'codex_state_manager', '*'::\"char\", true), \
+                 ('codex_use_state', 'codex_state_read', 'r'::\"char\", true), \
                  ('audit_events', 'audit_codex_attempt_cleanup', 'a'::\"char\", true), \
                  ('audit_events', 'audit_credential_rotation_denied', 'a'::\"char\", true), \
                  ('codex_credential_heads', 'codex_heads_operator', 'r'::\"char\", true), \
@@ -2276,6 +2358,7 @@ async fn verify_rls(connection: &mut PgConnection) -> Result<(), PersistenceErro
     crate::settings_catalog::verify(connection).await?;
     crate::setup_catalog::verify(connection).await?;
     crate::workflow_catalog::verify(connection).await?;
+    crate::codex_catalog::verify(connection).await?;
     crate::plane_ingestion_catalog::verify(connection).await?;
     crate::task_transition_catalog::verify(connection).await?;
     crate::outbox_catalog::verify(connection).await?;

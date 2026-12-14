@@ -3,9 +3,10 @@ use linex_application::{
     ViewProjectCredentialHealth,
     codex_credentials::{
         ActiveCredential, CodexCredentialKind, CodexCredentialRepository, CredentialCandidate,
-        CredentialMetadata, CredentialStatus, DEVICE_ATTEMPT_SECONDS, DEVICE_LEASE_SECONDS,
-        DEVICE_REQUEST_REPLAY_SECONDS, DeviceAdmission, DeviceAttempt, DeviceFailure, DeviceLease,
-        DeviceState,
+        CredentialCheck, CredentialMetadata, CredentialStatus, CredentialTestCheckout,
+        DEVICE_ATTEMPT_SECONDS, DEVICE_LEASE_SECONDS, DEVICE_REQUEST_REPLAY_SECONDS,
+        DeviceAdmission, DeviceAttempt, DeviceFailure, DeviceLease, DeviceState,
+        execution::{RateObservation, credential_pause},
     },
     connections::{ConnectionAuthority, ConnectionHealth, EncryptedCredential},
 };
@@ -83,23 +84,37 @@ pub(super) async fn project_credential_healthy(
 ) -> Result<bool, Failure> {
     // Workflow upgrade fixtures build projects on migration 15 before upgrading.
     #[cfg(test)]
-    if sqlx::query_scalar("SELECT pg_catalog.to_regclass('linex.codex_credential_heads') IS NULL")
+    if sqlx::query_scalar("SELECT pg_catalog.to_regclass('linex.codex_use_state') IS NULL")
         .fetch_one(&mut **tx)
         .await
         .map_err(db)?
     {
         return Ok(false);
     }
+    let now = database_now(tx).await?;
     Ok(head(tx, org)
         .await?
         .current
-        .is_some_and(|active| active.health == ConnectionHealth::Healthy))
+        .is_some_and(|active| credential_pause(active.health, active.rate, now).is_none()))
 }
 
-async fn head(tx: &mut Tx<'_>, org: OrganizationId) -> Result<CredentialStatus, Failure> {
+pub(crate) async fn head(
+    tx: &mut Tx<'_>,
+    org: OrganizationId,
+) -> Result<CredentialStatus, Failure> {
     let row = sqlx::query(
-        "SELECT revision, active_version_id, kind, last_four, masked_identity, plan, health, checked_at
-         FROM linex.codex_credential_heads WHERE organization_id = $1",
+        "SELECT head.revision, head.active_version_id, head.kind, head.last_four, head.masked_identity, head.plan,
+             CASE WHEN state.failure IS NOT NULL THEN 'denied'
+                  WHEN state.observed_at > head.checked_at THEN COALESCE(state.health, 'unchecked')
+                  ELSE head.health END AS health,
+             GREATEST(head.checked_at, state.observed_at) AS checked_at,
+             state.last_success_at,
+             CASE WHEN state.observed_at > head.checked_at THEN state.used_percent ELSE head.tested_used_percent END AS used_percent,
+             CASE WHEN state.observed_at > head.checked_at THEN state.resets_at ELSE head.tested_resets_at END AS resets_at,
+             CASE WHEN state.observed_at > head.checked_at THEN state.rate_limited ELSE head.tested_rate_limited END AS rate_limited
+         FROM linex.codex_credential_heads AS head LEFT JOIN linex.codex_use_state AS state
+           ON state.organization_id = head.organization_id AND state.version_id = head.active_version_id
+         WHERE head.organization_id = $1",
     )
     .bind(org.as_uuid())
     .fetch_optional(&mut **tx)
@@ -138,6 +153,25 @@ fn active_credential(row: &PgRow, version: Uuid) -> Result<ActiveCredential, Fai
         metadata,
         health: health(row.try_get("health").map_err(invalid)?)?,
         checked_at: timestamp(row.try_get("checked_at").map_err(invalid)?)?,
+        last_success_at: row
+            .try_get::<Option<OffsetDateTime>, _>("last_success_at")
+            .map_err(invalid)?
+            .map(timestamp)
+            .transpose()?,
+        rate: RateObservation {
+            used_percent: row
+                .try_get::<Option<i16>, _>("used_percent")
+                .map_err(invalid)?
+                .map(u8::try_from)
+                .transpose()
+                .map_err(invalid)?,
+            resets_at: row
+                .try_get::<Option<OffsetDateTime>, _>("resets_at")
+                .map_err(invalid)?
+                .map(timestamp)
+                .transpose()?,
+            limited: row.try_get("rate_limited").map_err(invalid)?,
+        },
     })
 }
 
@@ -195,7 +229,8 @@ async fn activate(
          ON CONFLICT (organization_id) DO UPDATE SET revision = EXCLUDED.revision,
              active_version_id = EXCLUDED.active_version_id, kind = EXCLUDED.kind, last_four = EXCLUDED.last_four,
              masked_identity = EXCLUDED.masked_identity, plan = EXCLUDED.plan, health = EXCLUDED.health,
-             checked_at = EXCLUDED.checked_at WHERE head.revision = $2",
+             checked_at = EXCLUDED.checked_at, tested_used_percent = NULL, tested_resets_at = NULL, tested_rate_limited = NULL, tested_after_use = 0
+             WHERE head.revision = $2",
     )
     .bind(org.as_uuid()).bind(expected).bind(candidate.version.as_uuid())
     .bind(kind).bind(last_four).bind(identity).bind(plan)
@@ -203,6 +238,9 @@ async fn activate(
     if updated.rows_affected() != 1 {
         return Err(Failure::RevisionConflict);
     }
+    crate::workflow::codex_queue::enqueue(tx, org)
+        .await
+        .map_err(db)?;
     audit(tx, authority, "codex_credential.activate").await?;
     head(tx, org).await
 }
@@ -444,7 +482,7 @@ impl CodexCredentialRepository for PostgresPersistence {
         &self,
         authority: ConnectionAuthority,
         expected_revision: i64,
-    ) -> BoxFuture<'_, Result<(ActiveCredential, EncryptedCredential), Failure>> {
+    ) -> BoxFuture<'_, Result<CredentialTestCheckout, Failure>> {
         Box::pin(async move {
             let mut tx = begin_authorized(self, &authority).await?;
             let org = authority.organization_id()?;
@@ -453,14 +491,44 @@ impl CodexCredentialRepository for PostgresPersistence {
                 .current
                 .ok_or(Failure::NotFound)?;
             let row = sqlx::query(
-                "SELECT algorithm, key_version, nonce, ciphertext FROM linex.codex_credential_versions
-                 WHERE organization_id = $1 AND id = $2",
-            )
-            .bind(org.as_uuid()).bind(active.version.as_uuid()).fetch_one(&mut *tx).await.map_err(db)?;
-            let sealed = envelope(&row)?;
+                "SELECT version.kind, COALESCE(refresh.generation, 0) AS generation,
+                    refresh.material_id, COALESCE(state.observed, 0) AS observed, COALESCE(state.issued, 0) AS issued,
+                    COALESCE(refresh.algorithm, version.algorithm) AS algorithm,
+                    COALESCE(refresh.key_version, version.key_version) AS key_version,
+                    COALESCE(refresh.nonce, version.nonce) AS nonce,
+                    COALESCE(refresh.ciphertext, version.ciphertext) AS ciphertext
+                 FROM linex.codex_credential_versions AS version
+                 LEFT JOIN linex.codex_refresh_current AS refresh ON (refresh.organization_id, refresh.version_id) = (version.organization_id, version.id)
+                 LEFT JOIN linex.codex_use_state AS state ON (state.organization_id, state.version_id) = (version.organization_id, version.id)
+                 WHERE version.organization_id = $1 AND version.id = $2",
+            ).bind(org.as_uuid()).bind(active.version.as_uuid()).fetch_one(&mut *tx).await.map_err(db)?;
+            let kind = active.metadata.kind();
+            let associated = match row
+                .try_get::<Option<Uuid>, _>("material_id")
+                .map_err(invalid)?
+            {
+                Some(material) => {
+                    crate::codex_execution::refresh_binding(org, active.version, material)
+                        .map_err(invalid)?
+                }
+                None => linex_application::codex_credentials::binding(
+                    org,
+                    active.version,
+                    kind.credential_type(),
+                )?,
+            };
+            let checkout = CredentialTestCheckout {
+                version: active.version,
+                kind,
+                binding: associated,
+                envelope: envelope(&row)?,
+                generation: row.try_get("generation").map_err(invalid)?,
+                observed: row.try_get("observed").map_err(invalid)?,
+                issued: row.try_get("issued").map_err(invalid)?,
+            };
             audit(&mut tx, &authority, "codex_credential.test_requested").await?;
             tx.commit().await.map_err(db)?;
-            Ok((active, sealed))
+            Ok(checkout)
         })
     }
 
@@ -468,26 +536,35 @@ impl CodexCredentialRepository for PostgresPersistence {
         &self,
         authority: ConnectionAuthority,
         expected_revision: i64,
-        version: CredentialVersionId,
-        health: ConnectionHealth,
+        checkout: CredentialTestCheckout,
+        check: CredentialCheck,
     ) -> BoxFuture<'_, Result<CredentialStatus, Failure>> {
         Box::pin(async move {
             let mut tx = begin_authorized(self, &authority).await?;
             let org = authority.organization_id()?;
-            let health = match health {
+            let health = match check.health {
                 ConnectionHealth::Missing => ConnectionHealth::Denied,
                 ConnectionHealth::Unchecked => ConnectionHealth::InvalidResponse,
                 other => other,
             };
             let updated = sqlx::query(
-                "UPDATE linex.codex_credential_heads SET health = $4, checked_at = clock_timestamp(),
-                    revision = revision + 1 WHERE organization_id = $1 AND revision = $2 AND active_version_id = $3",
+                "UPDATE linex.codex_credential_heads AS head SET health = $4, checked_at = clock_timestamp(),
+                    revision = revision + 1, tested_used_percent = $7, tested_resets_at = $8, tested_rate_limited = $9, tested_after_use = $10
+                 WHERE organization_id = $1 AND revision = $2 AND active_version_id = $3
+                   AND COALESCE((SELECT generation FROM linex.codex_refresh_current WHERE organization_id = $1 AND version_id = $3), 0) = $5
+                   AND COALESCE((SELECT observed FROM linex.codex_use_state WHERE organization_id = $1 AND version_id = $3), 0) = $6",
             )
-            .bind(org.as_uuid()).bind(expected_revision).bind(version.as_uuid()).bind(health.as_str())
+            .bind(org.as_uuid()).bind(expected_revision).bind(checkout.version.as_uuid()).bind(health.as_str())
+            .bind(checkout.generation).bind(checkout.observed)
+            .bind(check.rate.used_percent.filter(|percent| *percent <= 100).map(i16::from))
+            .bind(check.rate.resets_at.map(UtcTimestamp::as_offset_datetime)) .bind(check.rate.limited).bind(checkout.issued)
             .execute(&mut *tx).await.map_err(db)?;
             if updated.rows_affected() != 1 {
                 return Err(Failure::RevisionConflict);
             }
+            crate::workflow::codex_queue::enqueue(&mut tx, org)
+                .await
+                .map_err(db)?;
             audit(&mut tx, &authority, "codex_credential.test_completed").await?;
             let result = head(&mut tx, org).await?;
             tx.commit().await.map_err(db)?;
@@ -509,13 +586,17 @@ impl CodexCredentialRepository for PostgresPersistence {
             }
             let updated = sqlx::query(
                 "UPDATE linex.codex_credential_heads SET revision = revision + 1, active_version_id = NULL,
-                    kind = NULL, last_four = NULL, masked_identity = NULL, plan = NULL, health = NULL, checked_at = NULL
+                    kind = NULL, last_four = NULL, masked_identity = NULL, plan = NULL, health = NULL, checked_at = NULL, revoked_before = clock_timestamp(),
+                    tested_used_percent = NULL, tested_resets_at = NULL, tested_rate_limited = NULL
                  WHERE organization_id = $1 AND revision = $2",
             )
             .bind(org.as_uuid()).bind(expected_revision).execute(&mut *tx).await.map_err(db)?;
             if updated.rows_affected() != 1 {
                 return Err(Failure::RevisionConflict);
             }
+            crate::workflow::codex_queue::enqueue(&mut tx, org)
+                .await
+                .map_err(db)?;
             audit(&mut tx, &authority, "codex_credential.remove").await?;
             let result = head(&mut tx, org).await?;
             tx.commit().await.map_err(db)?;

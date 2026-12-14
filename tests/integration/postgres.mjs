@@ -28,6 +28,9 @@ canaries.push(
   'synthetic-codex-vertical-api-canary-XE78',
   'synthetic-codex-vertical-bundle-canary',
   'DEMO-5879',
+  'synthetic-initial-chatgpt-credential-canary',
+  'synthetic-refresh-material-a-canary',
+  'synthetic-refresh-material-b-canary',
 );
 const abandoned83647b5Checksums = [
   '127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb',
@@ -635,6 +638,35 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
     LINEX_DATABASE_MIGRATION_URL: migrationUrl,
   };
 
+  if (process.argv.includes('--codex-execution')) {
+    const result = run(
+      'cargo',
+      [
+        'test',
+        '--locked',
+        '-p',
+        'linex-persistence-postgres',
+        'credential_use::postgres_m5_3',
+        '--',
+        '--ignored',
+        '--test-threads=1',
+      ],
+      {
+        env: {
+          ...process.env,
+          LINEX_TEST_DATABASE_RUNTIME_URL: runtimeUrl,
+          LINEX_TEST_DATABASE_MIGRATION_URL: migrationUrl,
+        },
+        timeout: 300_000,
+      },
+    );
+    assertNoCanary(result, 'Codex execution credential contract');
+    if (!result.includes('test result: ok. 2 passed;'))
+      fail('Codex execution credential contracts did not execute');
+    console.log(result);
+    return;
+  }
+
   if (process.argv.includes('--key-lifecycle')) {
     const result = run(
       'cargo',
@@ -758,7 +790,7 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 25 ||
+    currentHistoryRows.length !== 26 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
@@ -1406,9 +1438,11 @@ ANALYZE linex.project_role_assignments;
   );
   const cases = inventory
     .split('\n')
-    .flatMap((line) => /^(\S+::postgres_m\d[\d_]*_contract): test$/u.exec(line)?.[1] ?? []);
-  if (cases.length !== 15)
-    fail(`expected exactly fifteen PostgreSQL contract entry points, found ${cases.length}`);
+    .flatMap(
+      (line) => /^(\S+::postgres_m\d[\d_]*(?:_upgrade)?_contract): test$/u.exec(line)?.[1] ?? [],
+    );
+  if (cases.length !== 17)
+    fail(`expected exactly seventeen PostgreSQL contract entry points, found ${cases.length}`);
 
   const managerArtifacts = run('cargo', [
     'test',

@@ -5,9 +5,9 @@ use std::{path::PathBuf, time::Duration};
 
 use linex_application::{
     BoxFuture, ProtocolSecret,
-    codex_credentials::ApiKey,
+    codex_credentials::{ApiKey, CredentialCheck},
     connections::ConnectionHealth as Health,
-    ports::providers::{CodexAuthProvider, StartedDeviceLogin},
+    ports::providers::{CodexAuthProvider, CodexRefreshValidator, StartedDeviceLogin},
 };
 use linex_domain::ConnectionOperationId;
 use reqwest::{
@@ -124,10 +124,10 @@ impl CodexAuthProvider for AuthAdapter {
         Box::pin(self.test_models(key))
     }
 
-    fn check_chatgpt<'a>(&'a self, bundle: &'a ProtocolSecret) -> BoxFuture<'a, Health> {
+    fn check_chatgpt<'a>(&'a self, bundle: &'a ProtocolSecret) -> BoxFuture<'a, CredentialCheck> {
         Box::pin(async move {
             let Some(executable) = &self.executable else {
-                return Health::Unavailable;
+                return Health::Unavailable.into();
             };
             app_server::check_saved_login(executable, bundle).await
         })
@@ -141,6 +141,12 @@ impl CodexAuthProvider for AuthAdapter {
             let executable = self.executable.as_ref().ok_or(Health::Unavailable)?;
             app_server::device_login(executable, attempt).await
         })
+    }
+}
+
+impl CodexRefreshValidator for AuthAdapter {
+    fn same_account(&self, current: &ProtocolSecret, candidate: &ProtocolSecret) -> bool {
+        app_server::same_saved_account(current, candidate)
     }
 }
 

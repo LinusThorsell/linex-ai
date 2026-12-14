@@ -264,8 +264,57 @@ async fn commit_transition(
     for intent in transition.intents {
         append_intent(tx, s, row, next, execution_id, intent, at).await?;
     }
+    if next.scheduling == linex_domain::workflow::TaskScheduling::ELIGIBLE
+        && matches!(
+            current.scheduling.reason,
+            Some(
+                linex_domain::workflow::PauseReason::CredentialRateLimited
+                    | linex_domain::workflow::PauseReason::CredentialUnhealthy
+            )
+        )
+        && let Some(prepared) = &locked.prepared
+    {
+        requeue_preparation(tx, s, next, prepared, at).await?;
+    }
     transition_audit(tx, s, current, next, event, reason, attribution).await?;
     Ok(next)
+}
+
+async fn requeue_preparation(
+    tx: &mut Tx<'_>,
+    s: Scope,
+    next: TaskStatus,
+    prepared: &PreparedAttempt,
+    at: UtcTimestamp,
+) -> Result<(), WorkflowFailure> {
+    let id = DomainEventId::generate();
+    sqlx::query(
+        "INSERT INTO linex.task_transition_intents
+          (id, organization_id, project_id, task_id, task_revision, kind, available_at,
+           attempt_type, settings_number, branch_lineage_id, superseded_lineage_id, execution_id)
+         SELECT $1, organization_id, project_id, task_id, $5, kind, GREATEST(available_at, $7),
+           attempt_type, settings_number, branch_lineage_id, superseded_lineage_id, execution_id
+         FROM linex.task_transition_intents
+         WHERE organization_id = $2 AND project_id = $3 AND task_id = $4
+           AND task_revision = $6 AND kind = 'prepare_attempt'",
+    )
+    .bind(id.as_uuid())
+    .bind(s.org.as_uuid())
+    .bind(s.project.as_uuid())
+    .bind(next.id.as_uuid())
+    .bind(next.revision.get())
+    .bind(prepared.revision)
+    .bind(at.as_offset_datetime())
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    enqueue(
+        tx,
+        s.org,
+        id,
+        linex_application::workflow::jobs::TaskJobKind::PrepareAttempt,
+    )
+    .await
 }
 
 struct AttemptIntent {

@@ -4,7 +4,7 @@
   "authority": "tooling/policies/postgres-boundary-policy.json",
   "catalog_references": [
     {
-      "line": 1248,
+      "line": 1313,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.can_access_organization(uuid)/function": 1
@@ -12,7 +12,7 @@
       "text_sha256": "5783f5add9dfecab0fcd9d2e206655564ac7a248a54e830d36b25741db89eb4c"
     },
     {
-      "line": 1252,
+      "line": 1317,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -20,7 +20,7 @@
       "text_sha256": "024aa42cde93148df257ec3eb4f4e1534d401be5fcaa2f8d22976bdbce14421e"
     },
     {
-      "line": 1256,
+      "line": 1321,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_can_access_user(uuid)/function": 1
@@ -28,7 +28,7 @@
       "text_sha256": "f4bf15b466ab7696c0e3be1c09df4f88c5a7509f12bff1d9bf72aa5a03a8afef"
     },
     {
-      "line": 1260,
+      "line": 1325,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_is_valid()/function": 1
@@ -36,7 +36,7 @@
       "text_sha256": "2654b870a920a8968590446ff891d5c8df2313b2262016a5fc5b683ea80ad36e"
     },
     {
-      "line": 1264,
+      "line": 1329,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_organization_id()/function": 1
@@ -44,7 +44,7 @@
       "text_sha256": "237023c279d1a6c317418fe4120c0ce297cbd4a828fbd6f53cb12264e90e324c"
     },
     {
-      "line": 1268,
+      "line": 1333,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_id()/function": 1
@@ -52,7 +52,7 @@
       "text_sha256": "c84df542b82d501a194d558b4e495dd4fa883cedad1b8d517a19b2bee1acaf9a"
     },
     {
-      "line": 1272,
+      "line": 1337,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 1
@@ -60,7 +60,7 @@
       "text_sha256": "3b942ab494740989eddb71cb99f856fd74b61425e6e68c888ef0cc0bfb3df25f"
     },
     {
-      "line": 1276,
+      "line": 1341,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_has_project_access(uuid,uuid)/function": 1
@@ -68,7 +68,7 @@
       "text_sha256": "86c13e278b21ba71649a89d5365f2b19da6efe5ee0e2af71e4f3bfb8e38c43b4"
     },
     {
-      "line": 1280,
+      "line": 1345,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_member(uuid)/function": 1
@@ -76,7 +76,7 @@
       "text_sha256": "4934ce26256dfadf412b2aa455b2794fb4bb2e5b8d75d6dbce0fc61587860296"
     },
     {
-      "line": 1284,
+      "line": 1349,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_owner(uuid)/function": 1
@@ -84,7 +84,7 @@
       "text_sha256": "78143e6f53284fbe8b7c8faf1f9b332c555a4e8b44ca90067ca3551fee8a7315"
     },
     {
-      "line": 1288,
+      "line": 1353,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1
@@ -92,7 +92,7 @@
       "text_sha256": "a862fe2d2a0e468ea07d3399708036a094aa97292676a8c09eee737057e48c4c"
     },
     {
-      "line": 1575,
+      "line": 1640,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -120,15 +120,15 @@
       "text_sha256": "4719d8425ea5a207fa23f406e6b68bb19a2ed9f78681aa43960be178457d7cdd"
     },
     {
-      "line": 1848,
+      "line": 1917,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 2
       },
-      "text_sha256": "f7861aede9ab29a6645878a2d71b4f8f4a7a925d3c03dcd29be8bbcdb3c77189"
+      "text_sha256": "183b49645b7b43ef168808012ea392ac84dd419fe48cc013add80181be296a09"
     },
     {
-      "line": 196,
+      "line": 199,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -146,7 +146,7 @@
       "text_sha256": "b0d2372228ba1a1c5b045d3a0d43c45bc7e98c5a407c8a91b402673906e85fd3"
     },
     {
-      "line": 976,
+      "line": 1008,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_organization_id()/function": 4,
@@ -157,7 +157,7 @@
       "text_sha256": "dc5e248f1ae15474a55593e3928f84202aead517ca5066df93a298e10b436e7b"
     },
     {
-      "line": 1020,
+      "line": 1052,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -165,7 +165,7 @@
       "text_sha256": "1e32e60860b08788bc6f4d1bdbc219cc1f5fc650ef26d8bfe45b7c6e1c831957"
     },
     {
-      "line": 1024,
+      "line": 1056,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -2747,6 +2747,120 @@
       "name": "audit_codex_attempt_cleanup",
       "table": "linex.audit_events",
       "version": 25
+    },
+    {
+      "definition_sha256": "7fa6677e69a86e956299292d023f6a2f987bbe95bf37e668b1748e1048f60239",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_heads_manager_read",
+      "table": "linex.codex_credential_heads",
+      "version": 26
+    },
+    {
+      "definition_sha256": "cfc079161eaf3fec5a2b231b89950df34dd14c6d160d1582d96d7e60b55cfd35",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_versions_execution_read",
+      "table": "linex.codex_credential_versions",
+      "version": 26
+    },
+    {
+      "definition_sha256": "269f9c6b0361f0d8f2459b19f31bc6d96dff8246a54771f6ad0d02b944d85d62",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_refresh_execution_read",
+      "table": "linex.codex_refresh_current",
+      "version": 26
+    },
+    {
+      "definition_sha256": "ac5ff53020e273dee3ff87cc59002e71c85dc2533507aa6e746e868c5d9a45a3",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_refresh_owner_read",
+      "table": "linex.codex_refresh_current",
+      "version": 26
+    },
+    {
+      "definition_sha256": "e1d4281554f68c94d8f955c1de29de86e3c957357a9598b3f7211b3bb93e41ec",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_refresh_insert",
+      "table": "linex.codex_refresh_current",
+      "version": 26
+    },
+    {
+      "definition_sha256": "efa4dc74635e6ed24028751072b5d662dba96e34ccf422b001042b1b5f518342",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_refresh_update",
+      "table": "linex.codex_refresh_current",
+      "version": 26
+    },
+    {
+      "definition_sha256": "d6a31b658f35ed82f2fcdee7806e33cc7aef1975d77d23598207b7df16ef273b",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_refresh_rotation",
+      "table": "linex.codex_refresh_current",
+      "version": 26
+    },
+    {
+      "definition_sha256": "95a3d562193c16406167e60ff84c4b7e3055532f3e6fe6457985ea1069353f54",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_state_read",
+      "table": "linex.codex_use_state",
+      "version": 26
+    },
+    {
+      "definition_sha256": "686e0f6ebe0bd4756805dd84e2ae288b979863802f24e6b4ec6e4dfc7105b52c",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_state_manager",
+      "table": "linex.codex_use_state",
+      "version": 26
+    },
+    {
+      "definition_sha256": "026160ddd872d80f5673913c02d9fc4e8538c4267a68ce55da3c648226b0d67b",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_execution_uses_manager",
+      "table": "linex.codex_execution_uses",
+      "version": 26
+    },
+    {
+      "definition_sha256": "a0bca6cb44f3b3fc6849139525185c34c224380231e763855ca5f4a1b7310e83",
+      "helpers": [],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_queue_dispatch",
+      "table": "linex.codex_queue_reconciliation",
+      "version": 26
+    },
+    {
+      "definition_sha256": "b4d3223718e433f2d98dd32b5789b18d91180634edc569ad715be19c8549d15b",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_queue_tenant",
+      "table": "linex.codex_queue_reconciliation",
+      "version": 26
+    },
+    {
+      "definition_sha256": "40053847bfc357f109d4f5faf3cf89d587e180504a3b3706c92c52bbb3c4e92f",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "audit_codex_execution_use",
+      "table": "linex.audit_events",
+      "version": 26
     }
   ],
   "routine_definitions": [
@@ -6766,6 +6880,120 @@
       "name": "audit_codex_attempt_cleanup",
       "table": "linex.audit_events",
       "version": 25
+    },
+    {
+      "definition_sha256": "7fa6677e69a86e956299292d023f6a2f987bbe95bf37e668b1748e1048f60239",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_heads_manager_read",
+      "table": "linex.codex_credential_heads",
+      "version": 26
+    },
+    {
+      "definition_sha256": "cfc079161eaf3fec5a2b231b89950df34dd14c6d160d1582d96d7e60b55cfd35",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_versions_execution_read",
+      "table": "linex.codex_credential_versions",
+      "version": 26
+    },
+    {
+      "definition_sha256": "269f9c6b0361f0d8f2459b19f31bc6d96dff8246a54771f6ad0d02b944d85d62",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_refresh_execution_read",
+      "table": "linex.codex_refresh_current",
+      "version": 26
+    },
+    {
+      "definition_sha256": "ac5ff53020e273dee3ff87cc59002e71c85dc2533507aa6e746e868c5d9a45a3",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_refresh_owner_read",
+      "table": "linex.codex_refresh_current",
+      "version": 26
+    },
+    {
+      "definition_sha256": "e1d4281554f68c94d8f955c1de29de86e3c957357a9598b3f7211b3bb93e41ec",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_refresh_insert",
+      "table": "linex.codex_refresh_current",
+      "version": 26
+    },
+    {
+      "definition_sha256": "efa4dc74635e6ed24028751072b5d662dba96e34ccf422b001042b1b5f518342",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_refresh_update",
+      "table": "linex.codex_refresh_current",
+      "version": 26
+    },
+    {
+      "definition_sha256": "d6a31b658f35ed82f2fcdee7806e33cc7aef1975d77d23598207b7df16ef273b",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_refresh_rotation",
+      "table": "linex.codex_refresh_current",
+      "version": 26
+    },
+    {
+      "definition_sha256": "95a3d562193c16406167e60ff84c4b7e3055532f3e6fe6457985ea1069353f54",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_state_read",
+      "table": "linex.codex_use_state",
+      "version": 26
+    },
+    {
+      "definition_sha256": "686e0f6ebe0bd4756805dd84e2ae288b979863802f24e6b4ec6e4dfc7105b52c",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_state_manager",
+      "table": "linex.codex_use_state",
+      "version": 26
+    },
+    {
+      "definition_sha256": "026160ddd872d80f5673913c02d9fc4e8538c4267a68ce55da3c648226b0d67b",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_execution_uses_manager",
+      "table": "linex.codex_execution_uses",
+      "version": 26
+    },
+    {
+      "definition_sha256": "a0bca6cb44f3b3fc6849139525185c34c224380231e763855ca5f4a1b7310e83",
+      "helpers": [],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_queue_dispatch",
+      "table": "linex.codex_queue_reconciliation",
+      "version": 26
+    },
+    {
+      "definition_sha256": "b4d3223718e433f2d98dd32b5789b18d91180634edc569ad715be19c8549d15b",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "codex_queue_tenant",
+      "table": "linex.codex_queue_reconciliation",
+      "version": 26
+    },
+    {
+      "definition_sha256": "40053847bfc357f109d4f5faf3cf89d587e180504a3b3706c92c52bbb3c4e92f",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000026_codex_execution_credentials.sql",
+      "name": "audit_codex_execution_use",
+      "table": "linex.audit_events",
+      "version": 26
     }
   ],
   "rust_call_sites": [],

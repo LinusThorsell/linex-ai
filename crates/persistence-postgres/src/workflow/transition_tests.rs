@@ -240,7 +240,7 @@ pub(super) fn work_item(f: &Fixture, key: &str, trigger: &ExternalId) -> WorkIte
     }
 }
 
-async fn observe(
+pub(super) async fn observe(
     f: &Fixture,
     task: TaskStatus,
     signal: VerifiedTaskSignal<'_>,
@@ -262,7 +262,7 @@ async fn observe(
     .unwrap()
 }
 
-fn applied(outcome: ObservationOutcome) -> TaskStatus {
+pub(super) fn applied(outcome: ObservationOutcome) -> TaskStatus {
     let ObservationOutcome::Applied(task) = outcome else {
         panic!("expected applied transition");
     };
@@ -481,7 +481,7 @@ async fn verified_claim_and_fenced_cancel(f: &Fixture) {
     );
 }
 
-async fn project_revision(f: &Fixture, project: ProjectId) -> Revision {
+pub(super) async fn project_revision(f: &Fixture, project: ProjectId) -> Revision {
     let mut tx = crate::context::begin_active_tenant(&f.first.pool, f.grant.tenant_context())
         .await
         .unwrap();
@@ -510,7 +510,7 @@ async fn preparation(f: &Fixture, task: TaskId) -> (i64, uuid::Uuid, Option<uuid
     .unwrap()
 }
 
-async fn new_task(f: &Fixture, key: &str) -> TaskStatus {
+pub(super) async fn new_task(f: &Fixture, key: &str) -> TaskStatus {
     let head = ProjectSettingsRepository::current(f.first.as_ref(), f.config)
         .await
         .unwrap()
@@ -657,7 +657,7 @@ async fn retry_and_restart_pins(f: &Fixture) {
     assert_eq!(pin, new_head.id.as_uuid());
 }
 
-async fn apply_execution_fact(
+pub(super) async fn apply_execution_fact(
     f: &Fixture,
     task: TaskStatus,
     execution: ExecutionId,

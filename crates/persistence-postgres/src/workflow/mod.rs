@@ -1,4 +1,5 @@
-//! Explicit workflow transactions. No worker credentials or provider I/O.
+//! Explicit workflow transactions.
+pub(crate) mod codex_queue;
 use linex_application::workflow::require_workflow_access;
 mod execution;
 mod jobs;

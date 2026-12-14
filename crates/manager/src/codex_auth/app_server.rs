@@ -9,11 +9,14 @@ use std::{
 
 use linex_application::{
     BoxFuture, ProtocolSecret,
-    codex_credentials::{ChatGptAccount, DeviceCode, MAX_AUTH_BUNDLE_BYTES},
+    codex_credentials::{
+        ChatGptAccount, CredentialCheck, DeviceCode, MAX_AUTH_BUNDLE_BYTES,
+        execution::RateObservation,
+    },
     connections::ConnectionHealth as Health,
     ports::providers::{CodexDeviceProcess, CompletedDeviceLogin, StartedDeviceLogin},
 };
-use linex_domain::ConnectionOperationId;
+use linex_domain::{ConnectionOperationId, UtcTimestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{
@@ -447,7 +450,7 @@ pub(super) async fn device_login(
 pub(super) async fn check_saved_login(
     executable: &CodexExecutable,
     bundle: &ProtocolSecret,
-) -> Health {
+) -> CredentialCheck {
     let outcome = timeout(IO_TIMEOUT, async {
         let access = saved_access(bundle)?;
         let home = AuthHome::create(
@@ -463,9 +466,16 @@ pub(super) async fn check_saved_login(
     })
     .await;
     match outcome {
-        Ok(Ok(())) => Health::Healthy,
-        Ok(Err(failure)) => failure,
-        Err(_) => Health::Unavailable,
+        Ok(Ok(rate)) => CredentialCheck {
+            health: if rate.limited == Some(true) {
+                Health::RateLimited
+            } else {
+                Health::Healthy
+            },
+            rate,
+        },
+        Ok(Err(failure)) => failure.into(),
+        Err(_) => Health::Unavailable.into(),
     }
 }
 
@@ -500,10 +510,17 @@ fn saved_access(bundle: &ProtocolSecret) -> Result<Access<'_>, Health> {
     Ok(access)
 }
 
+pub(super) fn same_saved_account(current: &ProtocolSecret, candidate: &ProtocolSecret) -> bool {
+    match (saved_access(current), saved_access(candidate)) {
+        (Ok(previous), Ok(refreshed)) => previous.account_id == refreshed.account_id,
+        _ => false,
+    }
+}
+
 impl AppServer {
     /// Validate the stored access grant without giving the subprocess a refresh
     /// token. Managed Codex auth can refresh proactively even on a read.
-    async fn check_access(&mut self, access: Access<'_>) -> Result<(), Health> {
+    async fn check_access(&mut self, access: Access<'_>) -> Result<RateObservation, Health> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct ExternalLogin<'a> {
@@ -528,17 +545,123 @@ impl AppServer {
                 json!({"excludeResetCreditDetails": true}),
             )
             .await?;
-        if !result["rateLimits"].is_object() {
-            return Err(Health::InvalidResponse);
-        }
-        Ok(())
+        rate_observation(&result["rateLimits"])
     }
+}
+
+// 0.174.0 publishes a primary and secondary window on the default Codex
+// bucket. Keep the highest utilization and the latest reset of any
+// exhausted window. A missing reset on a blocking window stays unknown.
+fn rate_observation(snapshot: &Value) -> Result<RateObservation, Health> {
+    let snapshot = snapshot.as_object().ok_or(Health::InvalidResponse)?;
+    let windows = ["primary", "secondary"]
+        .into_iter()
+        .filter_map(|kind| {
+            let window = snapshot.get(kind)?.as_object()?;
+            let used = window.get("usedPercent")?.as_u64()?;
+            let reset = window
+                .get("resetsAt")
+                .and_then(Value::as_i64)
+                .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
+                .and_then(|time| UtcTimestamp::from_offset_datetime(time).ok());
+            Some((used, reset))
+        })
+        .collect::<Vec<_>>();
+    let used = windows.iter().map(|(used, _)| *used).max();
+    let reached = snapshot
+        .get("rateLimitReachedType")
+        .filter(|kind| !kind.is_null());
+    let limited = reached.is_some() || used.is_some_and(|used| used >= 100);
+    let resets_at = if reached.is_some_and(|kind| kind != "rate_limit_reached") {
+        // Workspace credits and spend controls have distinct recovery rules.
+        None
+    } else if limited {
+        windows
+            .iter()
+            .filter(|(used, _)| *used >= 100)
+            .map(|(_, reset)| *reset)
+            .try_fold(None, |latest, reset| {
+                reset.map(|reset| latest.max(Some(reset)))
+            })
+            .flatten()
+    } else {
+        windows.iter().filter_map(|(_, reset)| *reset).min()
+    };
+    Ok(RateObservation {
+        used_percent: used.and_then(|used| u8::try_from(used.min(100)).ok()),
+        resets_at,
+        limited: if limited {
+            Some(true)
+        } else {
+            used.map(|_| false)
+        },
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn codex_0174_rate_windows_keep_unknown_resets_and_choose_the_blocking_window() {
+        let limits = rate_observation(&json!({
+            "primary": {"usedPercent": 100, "resetsAt": 1_730_947_200},
+            "secondary": {"usedPercent": 25, "resetsAt": 1_730_948_200}
+        }))
+        .unwrap();
+        assert_eq!(limits.limited, Some(true));
+        assert_eq!(limits.used_percent, Some(100));
+        assert_eq!(
+            limits
+                .resets_at
+                .unwrap()
+                .as_offset_datetime()
+                .unix_timestamp(),
+            1_730_947_200
+        );
+        let incomplete = rate_observation(&json!({
+            "primary": {"usedPercent": 100, "resetsAt": 1_730_947_200},
+            "secondary": {"usedPercent": 100, "resetsAt": null}
+        }))
+        .unwrap();
+        assert_eq!(incomplete.limited, Some(true));
+        assert_eq!(incomplete.resets_at, None);
+        let credits = rate_observation(&json!({
+            "rateLimitReachedType": "workspace_owner_credits_depleted",
+            "primary": {"usedPercent": 100, "resetsAt": 1_730_947_200}
+        }))
+        .unwrap();
+        assert_eq!(credits.limited, Some(true));
+        assert_eq!(credits.resets_at, None);
+        assert_eq!(
+            rate_observation(&json!({})).unwrap(),
+            RateObservation::default()
+        );
+        assert_eq!(
+            rate_observation(&json!("synthetic-provider-echo")),
+            Err(Health::InvalidResponse)
+        );
+    }
+
+    #[test]
+    fn codex_refresh_requires_a_valid_cache_for_the_same_account() {
+        let bundle = |account: &str| {
+            ProtocolSecret::new(
+                serde_json::to_vec(&json!({"tokens":{
+                    "access_token":"synthetic-safe-codex-access", "account_id":account
+                }}))
+                .unwrap(),
+            )
+        };
+        let original = bundle("original-account");
+        assert!(same_saved_account(&original, &bundle("original-account")));
+        assert!(!same_saved_account(&original, &bundle("another-account")));
+        assert!(!same_saved_account(
+            &original,
+            &ProtocolSecret::new(b"{}".to_vec())
+        ));
+    }
 
     struct Fixture {
         root: PathBuf,
@@ -639,7 +762,9 @@ done
         assert_eq!(completed.bundle.expose(), BUNDLE);
         assert!(fixture.empty());
         assert_eq!(
-            check_saved_login(&fixture.executable, &completed.bundle).await,
+            check_saved_login(&fixture.executable, &completed.bundle)
+                .await
+                .health,
             Health::Healthy
         );
         assert!(fixture.empty());

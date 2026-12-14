@@ -9,6 +9,7 @@ use super::{
 };
 use linex_application::ViewProjectSourceContent;
 use sha2::{Digest, Sha256};
+use sqlx::Acquire;
 fn projection(row: &PgRow) -> Result<ExecutionProjection, WorkflowFailure> {
     Ok(ExecutionProjection {
         revision: row.try_get("revision").map_err(internal)?,
@@ -262,20 +263,51 @@ pub(super) fn validate_seed(seed: &ExecutionSeed) -> Result<(), WorkflowFailure>
 
     Ok(())
 }
+/// Reads only the pin from a Manager tenant scope, then rolls back the
+/// savepoint to restore the command actor's RLS context before any writes.
+pub(super) async fn credential_pin(
+    tx: &mut Tx<'_>,
+    s: Scope,
+) -> Result<Option<uuid::Uuid>, WorkflowFailure> {
+    #[cfg(test)]
+    if sqlx::query_scalar("SELECT pg_catalog.to_regclass('linex.codex_credential_heads') IS NULL")
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db)?
+    {
+        return Ok(None);
+    }
+    let mut system = tx.begin().await.map_err(db)?;
+    crate::context::enter_merge_settings_read(&mut system, s.org, s.correlation)
+        .await
+        .map_err(crate::connections::context_error)?;
+    let pin = sqlx::query_scalar::<_, Option<uuid::Uuid>>(
+        "SELECT active_version_id FROM linex.codex_credential_heads WHERE organization_id = $1",
+    )
+    .bind(s.org.as_uuid())
+    .fetch_optional(&mut *system)
+    .await
+    .map_err(db)?
+    .flatten();
+    system.rollback().await.map_err(db)?;
+    Ok(pin)
+}
+
 pub(super) async fn insert_execution(
     tx: &mut Tx<'_>,
     s: Scope,
     seed: ExecutionSeed,
     at: UtcTimestamp,
 ) -> Result<ExecutionProjection, WorkflowFailure> {
+    let credential_version = credential_pin(tx, s).await?;
     let number=sqlx::query_scalar::<_,i64>("SELECT COALESCE(max(attempt_number),0)+1 FROM linex.executions WHERE organization_id=$1 AND project_id=$2 AND task_id=$3").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).fetch_one(&mut **tx).await.map_err(db)?;
     sqlx::query("INSERT INTO linex.execution_snapshots(id,organization_id,project_id,task_id,settings_revision_id,created_at) VALUES($1,$2,$3,$4,$5,$6)").bind(seed.snapshot_id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(seed.settings_revision.as_uuid()).bind(at.as_offset_datetime()).execute(&mut **tx).await.map_err(db)?;
     for (index, item) in seed.items.into_iter().enumerate() {
         sqlx::query("INSERT INTO linex.execution_snapshot_items(id,organization_id,project_id,task_id,snapshot_id,ordinal,kind,source_identity,source_version,content_sha256,content) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
                 .bind(DomainEventId::generate().as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(seed.snapshot_id.as_uuid()).bind(i32::try_from(index+1).map_err(internal)?).bind(item.kind.as_str()).bind(item.source_identity).bind(item.source_version).bind(item.content_sha256.as_slice()).bind(item.content).execute(&mut **tx).await.map_err(db)?;
     }
-    sqlx::query("INSERT INTO linex.executions(id,organization_id,project_id,task_id,attempt_number,attempt_type,origin,command_id,snapshot_id,settings_revision_id,requested_cli,requested_model,requested_reasoning,created_at,retention_days,settings_number) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)")
-            .bind(seed.id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(number).bind(seed.attempt_type.as_str()).bind(seed.origin.as_str()).bind(seed.command_id.map(DomainEventId::as_uuid)).bind(seed.snapshot_id.as_uuid()).bind(seed.settings_revision.as_uuid()).bind(seed.requested_cli).bind(seed.requested_model).bind(seed.requested_reasoning).bind(at.as_offset_datetime()).bind(i32::from(seed.retention_days)).bind(seed.settings_number.get()).execute(&mut **tx).await.map_err(db)?;
+    sqlx::query("INSERT INTO linex.executions(id,organization_id,project_id,task_id,attempt_number,attempt_type,origin,command_id,snapshot_id,settings_revision_id,requested_cli,requested_model,requested_reasoning,created_at,retention_days,settings_number,credential_version_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)")
+            .bind(seed.id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(number).bind(seed.attempt_type.as_str()).bind(seed.origin.as_str()).bind(seed.command_id.map(DomainEventId::as_uuid)).bind(seed.snapshot_id.as_uuid()).bind(seed.settings_revision.as_uuid()).bind(seed.requested_cli).bind(seed.requested_model).bind(seed.requested_reasoning).bind(at.as_offset_datetime()).bind(i32::from(seed.retention_days)).bind(seed.settings_number.get()).bind(credential_version).execute(&mut **tx).await.map_err(db)?;
     let initial = ExecutionProjection::initial(at);
     event(
         tx,

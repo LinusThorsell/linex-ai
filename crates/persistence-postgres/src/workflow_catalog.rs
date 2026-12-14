@@ -22,8 +22,8 @@ const TABLES: &[&str] = &[
     "execution_corrections",
 ];
 const COLUMN_DIGEST: &str = "4fce5234a747ad360edb7e1fbeb8c6659a03714454cc7c65534b684e125f84a70337e3a4c4a3e0fc976779759566c9b0";
-const CONSTRAINT_DIGEST: &str = "8c3127b4a001b6012dfd56c2f3d2edce47fb20060afd365f61f6b480edcded3642603e073b2ee58d74e481ae578b96c4";
-const INDEX_DIGEST: &str = "3f31dbc55939d02b4e02afd4fcd569c38b78b68a901e0f7fe3eb11166b84b510f935cfcbfc9d2793d1bbbe8821f743c0";
+const CONSTRAINT_DIGEST: &str = "8f66cebd9503ba26ecf2f55f8fa4f2f12b0d8ef610602549329a48c12ec75c687c6233e44a61b33d28446e32ddbc09a7";
+const INDEX_DIGEST: &str = "c3ca7ae3564e95ec1bea5b1aa580d334f63e9215ae085ec69fcdbfa00a754e6eb7edd6c511e47897890c4f52da2392c9";
 
 fn failure() -> PersistenceError {
     PersistenceError::new(PersistenceErrorKind::InsecureStructure)

@@ -207,6 +207,16 @@ pub struct TenantContext {
 }
 
 impl TenantContext {
+    pub(crate) const fn manager(
+        organization_id: OrganizationId,
+        correlation_id: CorrelationId,
+    ) -> Self {
+        Self::new(
+            organization_id,
+            Actor::System(linex_domain::SystemActor::Manager),
+            correlation_id,
+        )
+    }
     #[allow(
         dead_code,
         reason = "tenant-job operations call this after authorization"

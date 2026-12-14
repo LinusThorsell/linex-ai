@@ -728,24 +728,25 @@ async fn remove_live_catalog_reference(
     sqlx::query(
         "LOCK TABLE linex.credential_key_references, linex.plane_credential_versions,
              linex.project_webhook_versions, linex.github_connection_operations,
-             linex.codex_credential_versions, linex.codex_device_attempts IN ACCESS SHARE MODE",
+             linex.codex_credential_versions, linex.codex_device_attempts,
+             linex.codex_refresh_current IN ACCESS SHARE MODE",
     )
     .execute(&mut **tx)
     .await
     .map_err(db)?;
     let inventory_intact: bool = sqlx::query_scalar(
-        "SELECT count(*) = 5 AND count(DISTINCT fk.conrelid) = 5 AND count(*) FILTER (WHERE
+        "SELECT count(*) = 6 AND count(DISTINCT fk.conrelid) = 6 AND count(*) FILTER (WHERE
             fk.convalidated AND fk.conenforced AND NOT fk.condeferrable AND fk.confdeltype = 'a'
             AND source.attname = 'key_version' AND target.attname = 'key_version'
             AND (SELECT count(*) = 4 AND bool_and(t.tgisinternal AND t.tgenabled IN ('O', 'A'))
                  FROM pg_catalog.pg_trigger t WHERE t.tgconstraint = fk.oid)
-         ) = 5 FROM pg_catalog.pg_constraint fk
+         ) = 6 FROM pg_catalog.pg_constraint fk
          LEFT JOIN pg_catalog.pg_attribute source ON (source.attrelid, ARRAY[source.attnum]) = (fk.conrelid, fk.conkey)
          LEFT JOIN pg_catalog.pg_attribute target ON (target.attrelid, ARRAY[target.attnum]) = (fk.confrelid, fk.confkey)
          WHERE fk.contype = 'f' AND fk.confrelid = 'linex.credential_key_references'::regclass
            AND fk.conrelid IN ('linex.plane_credential_versions'::regclass,
                'linex.project_webhook_versions'::regclass, 'linex.github_connection_operations'::regclass,
-               'linex.codex_credential_versions'::regclass, 'linex.codex_device_attempts'::regclass)",
+               'linex.codex_credential_versions'::regclass, 'linex.codex_device_attempts'::regclass, 'linex.codex_refresh_current'::regclass)",
     )
     .fetch_one(&mut **tx)
     .await
@@ -773,6 +774,7 @@ enum Family {
     GitHub,
     Codex,
     CodexDevice,
+    CodexRefresh,
 }
 
 struct StoredEnvelope {
@@ -782,12 +784,13 @@ struct StoredEnvelope {
 }
 
 impl Family {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Plane,
         Self::Webhook,
         Self::GitHub,
         Self::Codex,
         Self::CodexDevice,
+        Self::CodexRefresh,
     ];
 
     const fn table(self) -> &'static str {
@@ -797,6 +800,7 @@ impl Family {
             Self::GitHub => "github_connection_operations",
             Self::Codex => "codex_credential_versions",
             Self::CodexDevice => "codex_device_attempts",
+            Self::CodexRefresh => "codex_refresh_current",
         }
     }
 
@@ -811,6 +815,7 @@ impl Family {
             .ok_or(Failure::Unavailable)?
             .credential_type(),
             Self::CodexDevice => CredentialType::CodexDeviceChallenge,
+            Self::CodexRefresh => CredentialType::CodexChatGptRefresh,
         })
     }
 
@@ -830,6 +835,8 @@ impl Family {
                 FROM linex.github_connection_operations WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
             Self::Codex => sqlx::query_as("SELECT id, organization_id, id, algorithm, nonce, ciphertext, kind
                 FROM linex.codex_credential_versions WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
+            Self::CodexRefresh => sqlx::query_as("SELECT version_id, version_id, material_id, algorithm, nonce, ciphertext, NULL::text
+                FROM linex.codex_refresh_current WHERE key_version = $1 AND organization_id = $2 ORDER BY version_id LIMIT $3"),
             Self::CodexDevice => sqlx::query_as("SELECT id, organization_id, id, algorithm, nonce, ciphertext, NULL::text
                 FROM linex.codex_device_attempts WHERE key_version = $1 AND organization_id = $2 ORDER BY id LIMIT $3"),
         };
@@ -887,6 +894,9 @@ impl Family {
             Self::Codex => sqlx::query("UPDATE linex.codex_credential_versions SET key_version = $8, nonce = $9, ciphertext = $10
                 WHERE organization_id = $1 AND organization_id = $2 AND id = $3 AND algorithm = $4
                   AND key_version = $5 AND nonce = $6 AND ciphertext = $7 AND id = $11"),
+            Self::CodexRefresh => sqlx::query("UPDATE linex.codex_refresh_current SET key_version = $8, nonce = $9, ciphertext = $10
+                WHERE organization_id = $1 AND version_id = $2 AND version_id = $3 AND algorithm = $4
+                  AND key_version = $5 AND nonce = $6 AND ciphertext = $7 AND material_id = $11"),
             Self::CodexDevice => sqlx::query("UPDATE linex.codex_device_attempts SET key_version = $8, nonce = $9, ciphertext = $10
                 WHERE organization_id = $1 AND organization_id = $2 AND id = $3 AND algorithm = $4
                   AND key_version = $5 AND nonce = $6 AND ciphertext = $7 AND id = $11"),

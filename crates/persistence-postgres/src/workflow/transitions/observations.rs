@@ -11,6 +11,7 @@ use super::{
 };
 use linex_application::{
     AuthorizationGrant, BoxFuture, TenancyFailure,
+    codex_credentials::execution::queued_scheduling,
     workflow::{
         ExecutionSeed, TaskStatus, WorkflowFailure,
         jobs::{ClaimedTaskJob, ExecutionJobInput},
@@ -124,8 +125,20 @@ async fn apply_observation(
             validate_claim(tx, row, locked, &mut candidate).await?;
             facts.requested_attempt = candidate.attempt_type;
             command = candidate.command_id;
-            seed = Some(candidate);
-            TaskInput::Claim
+            if matches!(
+                locked.status.lifecycle,
+                TaskLifecycle::Queued | TaskLifecycle::RevisionQueued
+            ) && let Some(pause) = super::super::codex_queue::gate(tx, s).await?
+            {
+                TaskInput::SetScheduling(queued_scheduling(
+                    locked.status.scheduling,
+                    facts.prerequisites_current,
+                    Some(pause),
+                ))
+            } else {
+                seed = Some(candidate);
+                TaskInput::Claim
+            }
         }
         VerifiedTaskSignal::Execution { binding, fact } => {
             let Some((id, runtime)) = locked.execution else {
@@ -251,6 +264,19 @@ async fn apply_observation(
         }
         VerifiedTaskSignal::Scheduling(scheduling) => {
             facts.prerequisites_current = project_is_enabled(tx, s).await?;
+            if scheduling == linex_domain::workflow::TaskScheduling::ELIGIBLE
+                && matches!(
+                    locked.status.scheduling.reason,
+                    Some(
+                        linex_domain::workflow::PauseReason::CredentialRateLimited
+                            | linex_domain::workflow::PauseReason::CredentialUnhealthy
+                    )
+                )
+                && let Some(prepared) = &locked.prepared
+            {
+                command = prepared.command;
+                origin = prepared.origin;
+            }
             TaskInput::SetScheduling(scheduling)
         }
     };
@@ -295,7 +321,10 @@ async fn apply_observation(
     Ok(ObservationOutcome::Applied(next))
 }
 
-pub(super) async fn project_is_enabled(tx: &mut Tx<'_>, s: Scope) -> Result<bool, WorkflowFailure> {
+pub(in crate::workflow) async fn project_is_enabled(
+    tx: &mut Tx<'_>,
+    s: Scope,
+) -> Result<bool, WorkflowFailure> {
     sqlx::query_scalar(
         "SELECT lifecycle_state='enabled' FROM linex.projects WHERE organization_id=$1 AND id=$2",
     )
