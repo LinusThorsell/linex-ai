@@ -96,8 +96,6 @@ limit. The
 run, and how to reproduce a shard. PostgreSQL command deadlines apply to the
 whole test process group, including nested fixtures. The isolated GitHub HTTP
 vertical and walking skeleton each have seven minutes for their full scenario.
-Plane admission uses GitHub's Ubuntu 24.04 ARM runner after repeated x64 runner
-shutdowns. It uses the same pinned PostgreSQL image index and Nix shell.
 CI runs three browser shards
 with one isolated stack each. The browser harness allows 10 minutes for
 Playwright after stack readiness.

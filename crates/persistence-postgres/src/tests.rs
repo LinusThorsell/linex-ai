@@ -10,7 +10,6 @@ mod project_contract;
 struct PlaneConnectionFixture {
     first: Arc<PostgresPersistence>,
     second: Arc<PostgresPersistence>,
-    runtime_url: String,
     migration_url: String,
     owner: OrganizationOwnerContext,
     other: OrganizationOwnerContext,
@@ -18,22 +17,35 @@ struct PlaneConnectionFixture {
     admin_identity: linex_application::AuthenticatedIdentity,
 }
 
+fn plane_runtime_pool(runtime_url: &str, connections: u32) -> Arc<PostgresPersistence> {
+    Arc::new(
+        PostgresPersistence::connect_lazy(
+            runtime_options(runtime_url),
+            RuntimePoolConfig::new(connections).unwrap(),
+        )
+        .unwrap(),
+    )
+}
+
+async fn plane_owner(
+    persistence: &PostgresPersistence,
+    user: AuthenticatedUserContext,
+    org: OrganizationId,
+) -> OrganizationOwnerContext {
+    let basis = persistence
+        .membership_authorization(user, org)
+        .await
+        .unwrap();
+    authorize_organization_owner(authorize_organization_member(user, org, basis).unwrap()).unwrap()
+}
+
 async fn plane_connection_fixture(pool_connections: u32) -> PlaneConnectionFixture {
     let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
     let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
     reset_schema(&migration_url).await;
     migrate(&runtime_url, &migration_url).await;
-    let pool = || {
-        Arc::new(
-            PostgresPersistence::connect_lazy(
-                runtime_options(&runtime_url),
-                RuntimePoolConfig::new(pool_connections).unwrap(),
-            )
-            .unwrap(),
-        )
-    };
-    let first = pool();
-    let second = pool();
+    let first = plane_runtime_pool(&runtime_url, pool_connections);
+    let second = plane_runtime_pool(&runtime_url, pool_connections);
     let mut identities = Vec::new();
     for (id, login, email) in [
         (30_001, "plane-admin", "plane-admin@example.invalid"),
@@ -87,18 +99,12 @@ async fn plane_connection_fixture(pool_connections: u32) -> PlaneConnectionFixtu
         identities[2].user_id,
         CorrelationId::generate(),
     );
-    let scoped_owner = async |user, org| {
-        let basis = first.membership_authorization(user, org).await.unwrap();
-        authorize_organization_owner(authorize_organization_member(user, org, basis).unwrap())
-            .unwrap()
-    };
-    let owner = scoped_owner(owner_user, alpha).await;
-    let other = scoped_owner(other_user, beta).await;
+    let owner = plane_owner(&first, owner_user, alpha).await;
+    let other = plane_owner(&first, other_user, beta).await;
     let admin_identity = identities.remove(0);
     PlaneConnectionFixture {
         first,
         second,
-        runtime_url,
         migration_url,
         owner,
         other,
@@ -701,15 +707,15 @@ async fn postgres_m3_2_admission_contract() {
     };
     use linex_domain::{CredentialVersionId, ProviderConnectionId};
 
-    // Give each rate-limit contender a connection to exercise database admission.
-    const CONTENDERS_PER_POOL: u32 = 6;
-    let PlaneConnectionFixture {
-        first,
-        second,
-        runtime_url,
-        owner,
-        ..
-    } = plane_connection_fixture(CONTENDERS_PER_POOL).await;
+    // Both pools can submit a request concurrently for each of the eight
+    // contenders, exceeding the six-token routine budget.
+    const CONTENDERS_PER_POOL: u32 = 4;
+    let runtime_url = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
+    let migration_url = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
+    migrate(&runtime_url, &migration_url).await;
+    let first = plane_runtime_pool(&runtime_url, CONTENDERS_PER_POOL);
+    let second = plane_runtime_pool(&runtime_url, CONTENDERS_PER_POOL);
+    let owner = plane_admission_owner(&first, &second).await;
     let authority = ConnectionAuthority::Owner(owner);
     let id = ProviderConnectionId::generate();
     let created = ConnectionRepository::create(
@@ -848,6 +854,55 @@ async fn postgres_m3_2_admission_contract() {
     restarted.close().await;
     first.close().await;
     second.close().await;
+}
+
+async fn plane_admission_owner(
+    first: &PostgresPersistence,
+    second: &PostgresPersistence,
+) -> OrganizationOwnerContext {
+    let (admin, owner) = tokio::try_join!(
+        first.resolve_and_refresh(provider_identity(30_011, "plane-admission-admin", None)),
+        second.resolve_and_refresh(provider_identity(
+            30_012,
+            "plane-admission-owner",
+            Some(("plane-admission-owner@example.invalid", true)),
+        )),
+    )
+    .unwrap();
+    let administrator = authorize_platform_administrator(
+        AuthenticatedUserContext::from_authenticated_session(
+            admin.user_id,
+            CorrelationId::generate(),
+        ),
+        &admin,
+        &BTreeSet::from([30_011]),
+        PlatformScope::Global,
+    )
+    .unwrap();
+    let org = OrganizationId::generate();
+    first
+        .create_organization(
+            administrator,
+            CreateOrganizationCommand {
+                organization_id: org,
+                display_name: OrganizationName::new("Plane admission fixture").unwrap(),
+                first_membership_id: MembershipId::generate(),
+                first_owner_email: NormalizedEmail::new("plane-admission-owner@example.invalid")
+                    .unwrap(),
+                idempotency: test_idempotency(221),
+            },
+        )
+        .await
+        .unwrap();
+    plane_owner(
+        first,
+        AuthenticatedUserContext::from_authenticated_session(
+            owner.user_id,
+            CorrelationId::generate(),
+        ),
+        org,
+    )
+    .await
 }
 
 async fn plane_fixture_with_connection()

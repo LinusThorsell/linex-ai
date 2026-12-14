@@ -39,8 +39,6 @@ test('CI runs all PostgreSQL shards independently and gives the walking skeleton
     'workflow-http',
   ]);
   assert.match(postgresJob, /fail-fast: false/);
-  assert.match(postgresJob, /runs-on: \$\{\{ matrix\.runner \|\| 'ubuntu-24\.04' \}\}/);
-  assert.match(postgresJob, /shard: plane-admission\n\s*runner: ubuntu-24\.04-arm/);
   assert.match(
     postgresJob,
     /make test-integration'\n\s*if: \$\{\{ matrix\.shard != 'walking' \}\}\n\s*env:\n\s*POSTGRES_TEST_SHARD: \$\{\{ matrix\.shard \}\}/,
