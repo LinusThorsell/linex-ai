@@ -1506,6 +1506,7 @@ ANALYZE linex.project_role_assignments;
       fail('M4.6 task-command HTTP contract did not execute');
     console.log(`PostgreSQL contract ${name} passed.`);
   }
+  console.log('Running the Plane HTTP vertical contract.');
   const planeVertical = run(
     'cargo',
     ['test', '-p', 'linex-manager', '--test', 'plane_vertical', '--', '--ignored', '--nocapture'],
@@ -1520,6 +1521,7 @@ ANALYZE linex.project_role_assignments;
   );
   if (!discoveryHttp.includes('1 passed'))
     fail('GitHub installation discovery HTTP contract did not execute');
+  console.log('Running the GitHub HTTP vertical contract.');
   const gitVertical = run(
     'cargo',
     [
@@ -1534,11 +1536,13 @@ ANALYZE linex.project_role_assignments;
       '--ignored',
       '--nocapture',
     ],
-    { env: testEnvironment, timeout: 180_000 },
+    // This fixture also exercises Plane ingestion through the same HTTP and database paths.
+    { env: testEnvironment, timeout: 300_000 },
   );
   if (!gitVertical.includes('1 passed'))
     fail('GitHub HTTP/session/application/PostgreSQL vertical contract did not execute');
   assertPersistedCredentialConfidentiality(database);
+  console.log('Running the credential key lifecycle vertical contract.');
   runKeyLifecycleVertical(
     testEnvironment.LINEX_TEST_DATABASE_RUNTIME_URL,
     testEnvironment.LINEX_TEST_DATABASE_MIGRATION_URL,

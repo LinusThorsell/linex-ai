@@ -90,8 +90,10 @@ The workflow is safe for fork pull requests: top-level permissions are only `con
 
 The PostgreSQL job has a 40-minute budget for the cold build, database contracts,
 and walking skeleton. It omits Rust debug symbols to reduce build time and logs
-each database contract before starting it. The browser harness allows 10 minutes
-for Playwright after stack readiness and reports when that suite deadline expires.
+each database contract before starting it. The GitHub HTTP vertical has five
+minutes for its GitHub and Plane ingestion scenarios. The browser harness
+allows 10 minutes for Playwright after stack readiness and reports when that
+suite deadline expires.
 
 ## Environment files
 
