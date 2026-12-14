@@ -88,6 +88,11 @@ Stop without data loss using `make stop`. Read [the local stack guide](local-sta
 
 The workflow is safe for fork pull requests: top-level permissions are only `contents: read`, job-level overrides are forbidden, checkout persistence is disabled, no job reads repository/provider secrets, `pull_request_target` is prohibited, and every nonlocal action must exactly match a reviewed source and commit in `tooling/pins.json`. Every job has a timeout, and concurrency cancels obsolete runs. It cannot publish/login to a registry, push commits, mutate a PR, or access production/provider credentials. Repository tests reject dot/bracket secret access, unrecorded full-SHA actions, persisted checkout credentials, and permission regressions. The Compose job uses only generated synthetic values and unique project resources.
 
+The PostgreSQL job has a 40-minute budget for the cold build, database contracts,
+and walking skeleton. It omits Rust debug symbols to reduce build time and logs
+each database contract before starting it. The browser harness allows 10 minutes
+for Playwright after stack readiness and reports when that suite deadline expires.
+
 ## Environment files
 
 `linex-manager` reads its typed `LINEX_` settings from the process environment; it does not implicitly load `.env`. `.env.example` exactly lists the schema with secret values and secret-file paths blank. Compose uses separately generated, local-only mounted files under ignored `.local/compose/`; it never interpolates those values into the YAML, image layers, or command line. See [Manager configuration](configuration.md) for requiredness, validation, and file-secret behavior.

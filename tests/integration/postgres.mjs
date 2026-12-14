@@ -545,10 +545,10 @@ async function main() {
   if (!image || !/@sha256:[0-9a-f]{64}$/.test(image)) {
     fail('the PostgreSQL integration image must be pinned by digest');
   }
-  // A cold CI job has fetched Cargo sources but has not compiled the Manager.
-  // Keep compilation outside the service-start deadline so that the liveness
-  // contract measures process startup rather than runner build performance.
+  // Build separately so the liveness deadline measures startup only.
+  console.log('Building Manager for the PostgreSQL contracts.');
   run('cargo', ['build', '--locked', '-p', 'linex-manager'], { timeout: 300_000 });
+  console.log('Starting isolated PostgreSQL with TLS.');
   const certificates = generateCertificates();
   const envFile = join(temporary, 'postgres.env');
   writeFileSync(envFile, `POSTGRES_PASSWORD=${adminPassword}\nPGDATA=/var/lib/postgresql/data\n`);
@@ -1466,6 +1466,7 @@ ANALYZE linex.project_role_assignments;
 
   // Keep the fixtures sequential and give each its own bounded test window.
   for (const name of cases) {
+    console.log(`Running PostgreSQL contract ${name}.`);
     const setupAndRefresh = name.endsWith('::postgres_m3_6_contract');
     const taskHttp = setupAndRefresh || /::postgres_m4_[56]_contract$/u.test(name);
     const output = run(

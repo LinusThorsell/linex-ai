@@ -10,16 +10,19 @@ const suffix = randomBytes(6).toString('hex');
 const project = `linex-e2e-${suffix}`;
 
 function run(program, args, options = {}) {
+  const timeout = options.timeout ?? 1_200_000;
   const result = spawnSync(program, args, {
     cwd: options.cwd ?? root,
     env: options.env ?? process.env,
     encoding: 'utf8',
-    timeout: options.timeout ?? 1_200_000,
+    timeout,
     maxBuffer: 32 * 1024 * 1024,
   });
   if (result.status !== 0) {
+    const failure =
+      result.error?.code === 'ETIMEDOUT' ? `timed out after ${timeout / 1000}s` : 'failed';
     throw new Error(
-      `${program} ${args[0] ?? ''} failed: ${`${result.stdout}${result.stderr}`.slice(-6000)}`,
+      `${program} ${args[0] ?? ''} ${failure}: ${`${result.stdout ?? ''}${result.stderr ?? ''}`.slice(-6000)}`,
     );
   }
   return result.stdout.trim();
@@ -171,9 +174,10 @@ try {
     LINEX_E2E_PROVIDER_URL: `http://github-oauth.localhost:${providerPort}`,
   };
   try {
+    process.stdout.write('Running the Playwright browser suite against the isolated stack.\n');
     run('corepack', ['pnpm', '--filter', '@linex/manager-ui', 'test:e2e'], {
       env: browserEnvironment,
-      timeout: 300_000,
+      timeout: 600_000,
     });
   } catch (error) {
     // Keep bounded server-side evidence before isolated cleanup removes the
