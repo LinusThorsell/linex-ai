@@ -75,7 +75,7 @@ jobs:
 
   postgres-integration:
     name: ${{ matrix.job }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -87,6 +87,7 @@ jobs:
             shard: plane
           - job: PostgreSQL Plane admission
             shard: plane-admission
+            runner: ubuntu-24.04-arm
           - job: PostgreSQL Plane recovery
             shard: plane-recovery
           - job: PostgreSQL Plane query plans
