@@ -2,6 +2,7 @@
 mod authorization;
 mod budget;
 mod checks;
+mod discovery;
 mod lifecycle;
 #[cfg(test)]
 pub(crate) use lifecycle::ROUTE_QUERY;

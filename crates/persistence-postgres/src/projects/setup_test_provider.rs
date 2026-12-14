@@ -248,6 +248,7 @@ impl CredentialEncryption for Encryption {
                 b"synthetic-setup-webhook-secret".to_vec()
             }
             linex_application::connections::CredentialType::GitAppAuthorizationMaterial
+            | linex_application::connections::CredentialType::GitAppDiscoveryMaterial
             | linex_application::connections::CredentialType::CodexApiKey
             | linex_application::connections::CredentialType::CodexChatGpt
             | linex_application::connections::CredentialType::CodexChatGptRefresh

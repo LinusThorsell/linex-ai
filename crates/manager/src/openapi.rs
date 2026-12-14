@@ -1,5 +1,9 @@
 //! Deterministic `OpenAPI` emission from Rust transport contracts.
 
+use crate::http::github_connections::authorization::discovery::{
+    GitDiscoveryResponse, GitInstallationChoice, StartGitDiscoveryRequest,
+    StartGitDiscoveryResponse,
+};
 use crate::http::github_connections::{
     ConnectGitInstallationRequest, GitAuthorizationResponse, GitCheckRequest,
     GitConnectionPageResponse, GitConnectionResponse, GitOperationResponse, GitPermissionResponse,
@@ -100,6 +104,8 @@ use crate::http::{
         ,crate::http::github_connections::authorization::connect
         ,crate::http::github_connections::authorization::refresh
         ,crate::http::github_connections::authorization::callback
+        ,crate::http::github_connections::authorization::discovery::start
+        ,crate::http::github_connections::authorization::discovery::read
         ,crate::http::plane_connections::list_plane_connections
         ,crate::http::plane_connections::create_plane_connection
         ,crate::http::plane_connections::read_plane_connection
@@ -206,6 +212,10 @@ use crate::http::{
         ,GitPermissionResponse
         ,GitOperationResponse
         ,GitAuthorizationResponse
+        ,GitDiscoveryResponse
+        ,GitInstallationChoice
+        ,StartGitDiscoveryRequest
+        ,StartGitDiscoveryResponse
         ,ConnectGitInstallationRequest
         ,RefreshGitInstallationRequest
         ,GitCheckRequest

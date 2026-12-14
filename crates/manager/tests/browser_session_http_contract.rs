@@ -110,6 +110,7 @@ impl BrowserBackend {
             platform_projects: None,
             plane_connections: None,
             github_connections: None,
+            github_discovery: None,
             github_repository: None,
             platform_admin_allowlist_fingerprint: Arc::from("test-fingerprint"),
             user_self_tenancy: None,

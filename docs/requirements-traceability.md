@@ -306,6 +306,21 @@ the implementation/regression/verification mapping for every self-review finding
 M3.3 is complete with no unresolved acceptance gap. Live-provider tests were not
 run; they are explicitly optional and no live-provider qualification is claimed.
 
+### GitHub installation discovery follow-up
+
+[ADR-0039](adr/0039-github-installation-discovery-before-selection.md) proposes
+listing eligible installations after GitHub consent. The selected installation
+continues through the M3.3 verification path before Linex creates a connection.
+
+| Requirement         | Implementation and verification                                                                                                                                                                                        |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GH-01 / AUTH-01     | GitHub App adapter tests verify the exact actor, configured App, selected-repository grant and repository administration. Run `make test-unit`.                                                                        |
+| AUTH-02–05 / SEC-01 | HTTP browser-proof tests cover discovery attempt binding and the existing callback issuer check. Runtime-role actor and organization isolation, expiry, replay and key lifecycle checks require the forward migration. |
+| API / UI / TEST-01  | Generated API and browser tests cover exact installation IDs, choosing by account, and delayed results after an organization switch. Run `make generate-check test-e2e`.                                               |
+
+Runtime wiring and clean and upgrade database verification follow the Codex
+execution credential migration. The proposal has no applied SQL.
+
 ## M3.5 acceptance and review corrections
 
 M3.5 is implemented under [ADR-0020](adr/0020-immutable-project-settings.md),

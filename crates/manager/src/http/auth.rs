@@ -15,6 +15,7 @@ use linex_application::{
     ProtocolSecret, SessionFailure,
 };
 use linex_domain::{CorrelationId, ErrorCode, OAuthAttemptId, SessionId, VerifiedEmailStatus};
+use linex_provider_github::GITHUB_OAUTH_ISSUER;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -198,7 +199,7 @@ fn parse_callback_query(raw: Option<String>) -> Result<CallbackQuery, AuthFailur
     for (name, value) in url::form_urlencoded::parse(raw.as_bytes()) {
         if !matches!(
             name.as_ref(),
-            "code" | "state" | "error" | "error_description" | "error_uri"
+            "code" | "state" | "iss" | "error" | "error_description" | "error_uri"
         ) || values
             .insert(name.into_owned(), value.into_owned())
             .is_some()
@@ -209,7 +210,10 @@ fn parse_callback_query(raw: Option<String>) -> Result<CallbackQuery, AuthFailur
     let code = values.remove("code");
     let state = values.remove("state");
     let denied = values.contains_key("error");
-    if code.is_some() == denied
+    if values
+        .get("iss")
+        .is_some_and(|issuer| issuer != GITHUB_OAUTH_ISSUER)
+        || code.is_some() == denied
         || state.as_ref().is_none_or(|value| {
             value.len() != 43
                 || !value
@@ -938,6 +942,13 @@ mod tests {
             Some(String::new()),
             Some(format!("code=a&state={STATE}&state={STATE}")),
             Some(format!("code=a&state={STATE}&unexpected=value")),
+            Some(format!(
+                "code=a&state={STATE}&iss=https%3A%2F%2Fexample.invalid"
+            )),
+            Some(format!("code=a&state={STATE}&iss=")),
+            Some(format!(
+                "code=a&state={STATE}&iss=https://github.com/login/oauth&iss=https://github.com/login/oauth"
+            )),
             Some(format!("code=a&error=denied&state={STATE}")),
             Some("code=a&state=short".to_owned()),
             Some(format!("code={}&state={STATE}", "a".repeat(513))),
@@ -948,6 +959,14 @@ mod tests {
         ] {
             assert!(parse_callback_query(query).is_err());
         }
+
+        let github = parse_callback_query(Some(format!(
+            "code=synthetic-code&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth&state={STATE}"
+        )))
+        .unwrap();
+        assert_eq!(github.code.as_deref(), Some("synthetic-code"));
+        assert_eq!(github.state.as_deref(), Some(STATE));
+        assert!(!github.denied);
 
         let denial = parse_callback_query(Some(format!(
             "error=access_denied&error_description=provider-controlled&error_uri=https%3A%2F%2Fevil.invalid&state={STATE}"

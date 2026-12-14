@@ -248,12 +248,165 @@ test('Connect sends exact string identifiers and only navigates to the fixed Git
     route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>GitHub authorization</h1>' }),
   );
   await page.goto(path());
+  await expect(page.getByLabel('Installation ID', { exact: true })).toHaveAccessibleDescription(
+    /Configure.*Settings → GitHub Apps.*installations\/123456/,
+  );
+  const installationHelp = page.getByRole('link', {
+    name: 'Installed GitHub Apps (opens in a new tab)',
+  });
+  await expect(installationHelp).toHaveAttribute(
+    'href',
+    'https://github.com/settings/installations',
+  );
+  await expect(installationHelp).toHaveAttribute('target', '_blank');
   await form(page);
   await page.getByRole('button', { name: 'Continue with GitHub', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/github\.com\/login\/oauth\/authorize\?/);
   expect(submitted).toBe(true);
   expect(messages.join('\n')).not.toContain(canary);
 });
+
+function discoveredInstallations(state = 'succeeded') {
+  return {
+    discovery_id: operationId,
+    state,
+    health: 'ready',
+    expires_at: timestamp,
+    installations: [
+      { installation_id: repositoryId, account_name: 'Shared account' },
+      { installation_id: secondRepository, account_name: 'Shared account' },
+    ],
+    next_cursor: null,
+  };
+}
+
+test('Owner authorizes GitHub, chooses an installation by account, and sends its exact ID for verification', async ({
+  page,
+}) => {
+  await common(page);
+  let discoveryStarted = false;
+  let connected = false;
+  const providerAuthorization = 'https://github.com/login/oauth/authorize?client_id=example';
+  await page.route(`${api()}**`, async (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return json(route, undefined, 204);
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/discoveries')) {
+      expect(request.method()).toBe('POST');
+      expect(request.postDataJSON()).toEqual({});
+      expect(request.headers()['x-csrf-token']).toBeTruthy();
+      discoveryStarted = true;
+      return json(
+        route,
+        { discovery: discoveredInstallations('pending'), authorization_url: providerAuthorization },
+        202,
+      );
+    }
+    if (url.pathname.endsWith(`/discoveries/${operationId}`))
+      return json(route, discoveredInstallations());
+    if (request.method() === 'POST') {
+      expect(request.postDataJSON()).toEqual({
+        installation_id: secondRepository,
+        display_name: 'Shared account',
+      });
+      connected = true;
+      return json(route, authorization(providerAuthorization), 202);
+    }
+    return json(route, {
+      items: [],
+      next_cursor: null,
+      authorization_available: true,
+      discovery_available: true,
+    });
+  });
+  await page.route('https://github.com/login/oauth/authorize**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>GitHub authorization</h1>' }),
+  );
+
+  await page.goto(path());
+  await expect(page.getByLabel('Installation ID', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Find installations with GitHub' }).click();
+  await expect(page).toHaveURL(providerAuthorization);
+  expect(discoveryStarted).toBe(true);
+
+  await page.goto(`${path()}?discovery=${operationId}`);
+  const picker = page.getByLabel('GitHub installation', { exact: true });
+  await expect(
+    picker.getByRole('option', { name: `Shared account · ${repositoryId}` }),
+  ).toHaveCount(1);
+  await picker.focus();
+  await page.keyboard.press('End');
+  await expect(picker).toHaveValue(secondRepository);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole('button', { name: 'Connect selected installation' }).click();
+  await expect(page).toHaveURL(providerAuthorization);
+  expect(connected).toBe(true);
+});
+
+for (const delay of ['read', 'start'] as const) {
+  test(`Late installation discovery ${delay} cannot change another organization or redirect it`, async ({
+    page,
+  }) => {
+    await common(page);
+    let release!: () => void;
+    let entered!: () => void;
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    const waiting = new Promise<void>((resolve) => (entered = resolve));
+    const list = {
+      items: [],
+      next_cursor: null,
+      authorization_available: true,
+      discovery_available: true,
+    };
+    await page.route(`${api(otherOrg)}**`, (route) =>
+      route.request().method() === 'OPTIONS' ? json(route, undefined, 204) : json(route, list),
+    );
+    await page.route(`${api()}**`, async (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return json(route, undefined, 204);
+      if (request.url().includes('/discoveries')) {
+        entered();
+        await hold;
+        return request.method() === 'POST'
+          ? json(
+              route,
+              {
+                discovery: discoveredInstallations('pending'),
+                authorization_url: 'https://github.com/login/oauth/authorize?client_id=old-route',
+              },
+              202,
+            )
+          : json(route, discoveredInstallations());
+      }
+      return json(route, list);
+    });
+    let redirects = 0;
+    await page.route('https://github.com/login/oauth/authorize**', (route) => {
+      redirects += 1;
+      return route.fulfill({ status: 200, body: 'Unexpected authorization' });
+    });
+
+    await page.goto(delay === 'read' ? `${path()}?discovery=${operationId}` : path());
+    if (delay === 'start') {
+      await page.getByRole('button', { name: 'Find installations with GitHub' }).click();
+    }
+    await waiting;
+    const completed = page.waitForResponse(
+      (response) =>
+        response.url().includes('/discoveries') &&
+        response.request().method() === (delay === 'start' ? 'POST' : 'GET'),
+    );
+    await page.getByLabel('Organization', { exact: true }).selectOption(otherOrg);
+    await expect(page).toHaveURL(new RegExp(`${otherOrg}/connections/github$`));
+    release();
+    await (await completed).finished();
+    await expect(
+      page.getByRole('button', { name: 'Find installations with GitHub' }),
+    ).toBeVisible();
+    await expect(page.getByLabel('GitHub installation', { exact: true })).toHaveCount(0);
+    expect(redirects).toBe(0);
+  });
+}
 
 test('Untrusted authorization URLs are rejected without rendering or navigating them', async ({
   page,

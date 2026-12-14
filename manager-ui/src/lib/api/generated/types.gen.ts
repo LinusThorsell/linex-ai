@@ -239,6 +239,7 @@ export type GitCheckRequest = {
 
 export type GitConnectionPageResponse = {
   authorization_available: boolean;
+  discovery_available: boolean;
   items: Array<GitConnectionResponse>;
   next_cursor?: string | null;
 };
@@ -253,6 +254,20 @@ export type GitConnectionResponse = {
   revision: number;
   state: string;
   verified_at?: string | null;
+};
+
+export type GitDiscoveryResponse = {
+  discovery_id: string;
+  expires_at: string;
+  health: string;
+  installations: Array<GitInstallationChoice>;
+  next_cursor?: string | null;
+  state: string;
+};
+
+export type GitInstallationChoice = {
+  account_name: string;
+  installation_id: string;
 };
 
 export type GitOperationResponse = {
@@ -761,6 +776,15 @@ export type SetupStateResponse = {
   name: string;
 };
 
+export type StartGitDiscoveryRequest = {
+  [key: string]: never;
+};
+
+export type StartGitDiscoveryResponse = {
+  authorization_url?: string | null;
+  discovery: GitDiscoveryResponse;
+};
+
 export type StartProjectSetupRequest = {
   [key: string]: never;
 };
@@ -1220,6 +1244,110 @@ export type AdminConnectGitInstallationResponses = {
 
 export type AdminConnectGitInstallationResponse =
   AdminConnectGitInstallationResponses[keyof AdminConnectGitInstallationResponses];
+
+export type AdminStartGitInstallationDiscoveryData = {
+  body: StartGitDiscoveryRequest;
+  headers: {
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/connections/github/discoveries';
+};
+
+export type AdminStartGitInstallationDiscoveryErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminStartGitInstallationDiscoveryError =
+  AdminStartGitInstallationDiscoveryErrors[keyof AdminStartGitInstallationDiscoveryErrors];
+
+export type AdminStartGitInstallationDiscoveryResponses = {
+  202: StartGitDiscoveryResponse;
+};
+
+export type AdminStartGitInstallationDiscoveryResponse =
+  AdminStartGitInstallationDiscoveryResponses[keyof AdminStartGitInstallationDiscoveryResponses];
+
+export type AdminReadGitInstallationDiscoveryData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    discovery_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/connections/github/discoveries/{discovery_id}';
+};
+
+export type AdminReadGitInstallationDiscoveryErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReadGitInstallationDiscoveryError =
+  AdminReadGitInstallationDiscoveryErrors[keyof AdminReadGitInstallationDiscoveryErrors];
+
+export type AdminReadGitInstallationDiscoveryResponses = {
+  200: GitDiscoveryResponse;
+};
+
+export type AdminReadGitInstallationDiscoveryResponse =
+  AdminReadGitInstallationDiscoveryResponses[keyof AdminReadGitInstallationDiscoveryResponses];
 
 export type AdminRemoveGitConnectionData = {
   body?: never;
@@ -4520,6 +4648,106 @@ export type ConnectGitInstallationResponses = {
 
 export type ConnectGitInstallationResponse =
   ConnectGitInstallationResponses[keyof ConnectGitInstallationResponses];
+
+export type StartGitInstallationDiscoveryData = {
+  body: StartGitDiscoveryRequest;
+  headers: {
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/connections/github/discoveries';
+};
+
+export type StartGitInstallationDiscoveryErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type StartGitInstallationDiscoveryError =
+  StartGitInstallationDiscoveryErrors[keyof StartGitInstallationDiscoveryErrors];
+
+export type StartGitInstallationDiscoveryResponses = {
+  202: StartGitDiscoveryResponse;
+};
+
+export type StartGitInstallationDiscoveryResponse =
+  StartGitInstallationDiscoveryResponses[keyof StartGitInstallationDiscoveryResponses];
+
+export type ReadGitInstallationDiscoveryData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    discovery_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/organizations/{organization_id}/connections/github/discoveries/{discovery_id}';
+};
+
+export type ReadGitInstallationDiscoveryErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReadGitInstallationDiscoveryError =
+  ReadGitInstallationDiscoveryErrors[keyof ReadGitInstallationDiscoveryErrors];
+
+export type ReadGitInstallationDiscoveryResponses = {
+  200: GitDiscoveryResponse;
+};
+
+export type ReadGitInstallationDiscoveryResponse =
+  ReadGitInstallationDiscoveryResponses[keyof ReadGitInstallationDiscoveryResponses];
 
 export type RemoveGitConnectionData = {
   body?: never;

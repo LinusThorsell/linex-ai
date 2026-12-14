@@ -1,4 +1,5 @@
 //! GitHub App protocol. No token, response body or signing key crosses a port.
+mod discovery;
 mod dto;
 mod factory;
 mod setup;
@@ -14,15 +15,18 @@ mod tests;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use linex_application::{
     BoxFuture, Clock, ProtocolSecret, TenantContext,
+    connections::limiter::Reservation,
     git_connections::{
         PermissionLevel, PermissionRequirement, RepositoryAccessOperation, RepositoryPermission,
     },
     ports::providers::{
-        EffectCertainty, ExternalId, FailureKind, GitInstallationAccess, GitInstallationProvider,
-        InstallationAuthorization, InstallationRequestTarget, InstallationSnapshot,
-        InstalledRepository, Observation, Operation, ProviderFailure, ProviderKind,
-        ProviderMetadata, ProviderResult, RateObservation, RefName, RepositoryInspection,
-        RepositorySelection, Resource, ResourceScope, UntrustedText, VersionLabel,
+        EffectCertainty, ExternalId, FailureKind, GitInstallationAccess,
+        GitInstallationDiscoveryAccess, GitInstallationProvider, InstallationAuthorization,
+        InstallationCandidate, InstallationDiscoveryScope, InstallationRequestTarget,
+        InstallationSnapshot, InstalledRepository, Observation, Operation, ProviderFailure,
+        ProviderKind, ProviderMetadata, ProviderResult, RateObservation, RefName,
+        RepositoryInspection, RepositorySelection, Resource, ResourceScope, UntrustedText,
+        VersionLabel,
     },
 };
 use linex_domain::UtcTimestamp;
@@ -58,6 +62,68 @@ pub struct GitHubAppAdapter {
 impl core::fmt::Debug for GitHubAppAdapter {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("GitHubAppAdapter(<redacted>)")
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RequestAdmission<'a> {
+    Installation {
+        scope: &'a ResourceScope,
+        target: &'a InstallationRequestTarget,
+    },
+    Discovery {
+        scope: InstallationDiscoveryScope,
+        access: &'a dyn GitInstallationDiscoveryAccess,
+    },
+}
+
+impl RequestAdmission<'_> {
+    async fn reserve(
+        self,
+        adapter: &GitHubAppAdapter,
+        context: TenantContext,
+        operation: Operation,
+    ) -> Result<Reservation, ProviderFailure> {
+        match self {
+            Self::Installation { scope, target } => {
+                validate_scope(context, scope, operation)?;
+                adapter.access.authorize(context, scope, target).await
+            }
+            Self::Discovery { scope, access } => {
+                if scope.organization_id != context.organization_id() {
+                    return Err(failure(operation, FailureKind::Denied));
+                }
+                access.authorize(context, scope).await
+            }
+        }
+    }
+
+    async fn recheck(
+        self,
+        adapter: &GitHubAppAdapter,
+        context: TenantContext,
+    ) -> Result<(), ProviderFailure> {
+        match self {
+            Self::Installation { scope, target } => {
+                adapter.access.recheck(context, scope, target).await
+            }
+            Self::Discovery { scope, access } => access.recheck(context, scope).await,
+        }
+    }
+
+    async fn observe(
+        self,
+        adapter: &GitHubAppAdapter,
+        reservation: Reservation,
+        rate: RateObservation,
+        throttled: bool,
+    ) -> Result<(), ProviderFailure> {
+        match self {
+            Self::Installation { .. } => adapter.access.observe(reservation, rate, throttled).await,
+            Self::Discovery { scope, access } => {
+                access.observe(scope, reservation, rate, throttled).await
+            }
+        }
     }
 }
 
@@ -140,13 +206,31 @@ impl GitHubAppAdapter {
         request: reqwest::RequestBuilder,
         operation: Operation,
     ) -> ProviderResult<T> {
-        validate_scope(context, scope, operation)?;
-        let reservation = self.access.authorize(context, scope, &target).await?;
+        self.send_request(
+            context,
+            RequestAdmission::Installation {
+                scope,
+                target: &target,
+            },
+            request,
+            operation,
+        )
+        .await
+    }
+
+    async fn send_request<T: DeserializeOwned>(
+        &self,
+        context: TenantContext,
+        admission: RequestAdmission<'_>,
+        request: reqwest::RequestBuilder,
+        operation: Operation,
+    ) -> ProviderResult<T> {
+        let reservation = admission.reserve(self, context, operation).await?;
         let request = request
             .build()
             .map_err(|_| failure(operation, FailureKind::InvalidInput))?;
         let secrets = self.request_secrets(&request);
-        self.access.recheck(context, scope, &target).await?;
+        admission.recheck(self, context).await?;
         let response = self
             .client
             .execute(request)
@@ -167,10 +251,10 @@ impl GitHubAppAdapter {
                     message.contains("secondary rate limit")
                         || message.contains("rate limit exceeded")
                 });
-            self.access
-                .observe(reservation, metadata.rate.clone(), throttled)
+            admission
+                .observe(self, reservation, metadata.rate.clone(), throttled)
                 .await?;
-            self.access.recheck(context, scope, &target).await?;
+            admission.recheck(self, context).await?;
             return Err(ProviderFailure {
                 kind: if throttled {
                     FailureKind::Throttled
@@ -185,11 +269,11 @@ impl GitHubAppAdapter {
             || (response.status() == StatusCode::FORBIDDEN
                 && (metadata.rate.remaining == Some(0)
                     || metadata.rate.retry_after_seconds.is_some()));
-        self.access
-            .observe(reservation, metadata.rate.clone(), throttled)
+        admission
+            .observe(self, reservation, metadata.rate.clone(), throttled)
             .await?;
         // Revocation during an HTTP request must also stop returned data use.
-        self.access.recheck(context, scope, &target).await?;
+        admission.recheck(self, context).await?;
         if !response.status().is_success() {
             let kind = match response.status() {
                 _ if throttled => FailureKind::Throttled,
@@ -206,7 +290,7 @@ impl GitHubAppAdapter {
             });
         }
         let value = decode(response, operation).await?;
-        self.access.recheck(context, scope, &target).await?;
+        admission.recheck(self, context).await?;
         Ok(Observation { value, metadata })
     }
 
@@ -258,8 +342,12 @@ impl GitHubAppAdapter {
         let op = Operation::GitInstallationAuthorization;
         validate_scope(context, scope, op)?;
         numeric_id(scope.namespace.as_str(), op)?;
+        let admission = RequestAdmission::Installation {
+            scope,
+            target: &InstallationRequestTarget::VerifyInstallation,
+        };
         let tokens = self
-            .exchange_user_token(context, scope, &authorization)
+            .exchange_user_token(context, admission, &authorization)
             .await?;
         let mut result = self
             .verify_with_user_token(context, scope, &authorization, &tokens)
@@ -371,7 +459,7 @@ impl GitHubAppAdapter {
     async fn exchange_user_token(
         &self,
         context: TenantContext,
-        scope: &ResourceScope,
+        admission: RequestAdmission<'_>,
         authorization: &InstallationAuthorization,
     ) -> Result<UserTokens, ProviderFailure> {
         let op = Operation::GitInstallationAuthorization;
@@ -405,7 +493,10 @@ impl GitHubAppAdapter {
                 ("redirect_uri", authorization.callback_url.as_str()),
                 ("code_verifier", verifier),
             ]);
-        let mut token: dto::UserToken = self.request(context, scope, exchange, op).await?.value;
+        let mut token: dto::UserToken = self
+            .send_request(context, admission, exchange, op)
+            .await?
+            .value;
         if !token.token_type.eq_ignore_ascii_case("bearer")
             || !token.scope.is_empty()
             || !valid_token(token.access_token.as_bytes())
@@ -428,15 +519,35 @@ impl GitHubAppAdapter {
         id: i64,
         token: &str,
     ) -> Result<dto::Installation, ProviderFailure> {
+        self.accessible_installations(
+            context,
+            RequestAdmission::Installation {
+                scope,
+                target: &InstallationRequestTarget::VerifyInstallation,
+            },
+            token,
+        )
+        .await?
+        .into_iter()
+        .find(|installation| installation.id == id)
+        .ok_or_else(|| failure(Operation::GitInstallationAuthorization, FailureKind::Denied))
+    }
+
+    async fn accessible_installations(
+        &self,
+        context: TenantContext,
+        admission: RequestAdmission<'_>,
+        token: &str,
+    ) -> Result<Vec<dto::Installation>, ProviderFailure> {
         let op = Operation::GitInstallationAuthorization;
-        let mut found = None;
+        let mut found = Vec::new();
         let mut seen = BTreeSet::new();
         let mut expected_count = None;
         for page in 1..=MAX_ITEMS / PAGE_SIZE {
             let result: dto::Installations = self
-                .request(
+                .send_request(
                     context,
-                    scope,
+                    admission,
                     self.get(
                         &format!("user/installations?per_page={PAGE_SIZE}&page={page}"),
                         token,
@@ -456,9 +567,7 @@ impl GitHubAppAdapter {
                 if installation.id <= 0 || !seen.insert(installation.id) {
                     return Err(failure(op, FailureKind::InvalidData));
                 }
-                if installation.id == id {
-                    found = Some(installation);
-                }
+                found.push(installation);
             }
             if seen.len() == result.total_count {
                 break;
@@ -467,7 +576,7 @@ impl GitHubAppAdapter {
         if seen.len() != expected_count.unwrap_or_default() {
             return Err(failure(op, FailureKind::InvalidData));
         }
-        found.ok_or_else(|| failure(op, FailureKind::Denied))
+        Ok(found)
     }
 
     async fn inspect_inner(
@@ -610,6 +719,28 @@ impl GitInstallationProvider for GitHubAppAdapter {
             .append_pair("code_challenge", pkce_challenge)
             .append_pair("code_challenge_method", "S256");
         Ok(url.into())
+    }
+
+    fn discover_installations<'a>(
+        &'a self,
+        context: TenantContext,
+        scope: InstallationDiscoveryScope,
+        authorization: InstallationAuthorization,
+        access: &'a dyn GitInstallationDiscoveryAccess,
+    ) -> BoxFuture<'a, ProviderResult<Vec<InstallationCandidate>>> {
+        Box::pin(async move {
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                self.discover_installations_inner(context, scope, authorization, access),
+            )
+            .await
+            .map_err(|_| {
+                failure(
+                    Operation::GitInstallationAuthorization,
+                    FailureKind::Transient,
+                )
+            })?
+        })
     }
 
     fn verify_installation<'a>(

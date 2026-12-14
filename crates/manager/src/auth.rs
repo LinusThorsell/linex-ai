@@ -30,6 +30,8 @@ pub struct AuthState {
     pub plane_connections: Option<Arc<linex_application::connections::service::ConnectionService>>,
     pub github_connections:
         Option<Arc<linex_application::git_connections::service::GitConnectionService>>,
+    pub github_discovery:
+        Option<Arc<linex_application::git_connections::discovery::GitDiscoveryService>>,
     pub github_repository:
         Option<Arc<dyn linex_application::git_connections::state::GitConnectionRepository>>,
     pub attempts: Arc<dyn OAuthAttemptStore>,
@@ -112,6 +114,7 @@ impl AuthState {
             platform_projects: Some(persistence.clone()),
             plane_connections: None,
             github_connections: None,
+            github_discovery: None,
             github_repository: Some(persistence.clone()),
             attempts: persistence.clone(),
             callback_finalizer: persistence.clone(),

@@ -91,6 +91,7 @@ impl FakeBackend {
             platform_projects: None,
             plane_connections: None,
             github_connections: None,
+            github_discovery: None,
             github_repository: None,
             platform_admin_allowlist_fingerprint: Arc::from("test-fingerprint"),
             user_self_tenancy: None,
@@ -394,7 +395,9 @@ async fn callback_storage_failure_still_returns_only_the_fixed_clean_redirect() 
 #[tokio::test]
 async fn callback_context_failures_cannot_leave_protocol_values_in_the_address_bar() {
     let backend = Arc::new(FakeBackend::new());
-    let uri = format!("/api/v1/auth/github/callback?code=secret-code&state={STATE}");
+    let uri = format!(
+        "/api/v1/auth/github/callback?code=secret-code&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth&state={STATE}"
+    );
     let no_peer = Request::builder()
         .method("GET")
         .uri(&uri)

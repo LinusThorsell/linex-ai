@@ -85,6 +85,9 @@ import type {
   AdminReadGitConnectionData,
   AdminReadGitConnectionErrors,
   AdminReadGitConnectionResponses,
+  AdminReadGitInstallationDiscoveryData,
+  AdminReadGitInstallationDiscoveryErrors,
+  AdminReadGitInstallationDiscoveryResponses,
   AdminReadGitOperationData,
   AdminReadGitOperationErrors,
   AdminReadGitOperationResponses,
@@ -148,6 +151,9 @@ import type {
   AdminStartCodexDeviceAttemptData,
   AdminStartCodexDeviceAttemptErrors,
   AdminStartCodexDeviceAttemptResponses,
+  AdminStartGitInstallationDiscoveryData,
+  AdminStartGitInstallationDiscoveryErrors,
+  AdminStartGitInstallationDiscoveryResponses,
   AdminStartProjectSetupData,
   AdminStartProjectSetupErrors,
   AdminStartProjectSetupResponses,
@@ -323,6 +329,9 @@ import type {
   ReadGitConnectionData,
   ReadGitConnectionErrors,
   ReadGitConnectionResponses,
+  ReadGitInstallationDiscoveryData,
+  ReadGitInstallationDiscoveryErrors,
+  ReadGitInstallationDiscoveryResponses,
   ReadGitOperationData,
   ReadGitOperationErrors,
   ReadGitOperationResponses,
@@ -407,6 +416,9 @@ import type {
   StartCodexDeviceAttemptData,
   StartCodexDeviceAttemptErrors,
   StartCodexDeviceAttemptResponses,
+  StartGitInstallationDiscoveryData,
+  StartGitInstallationDiscoveryErrors,
+  StartGitInstallationDiscoveryResponses,
   StartProjectSetupData,
   StartProjectSetupErrors,
   StartProjectSetupResponses,
@@ -566,6 +578,50 @@ export const adminConnectGitInstallation = <ThrowOnError extends boolean = false
       'Content-Type': 'application/json',
       ...options.headers,
     },
+  });
+
+/**
+ * # Errors
+ * Invalid actor scope, protocol material or idempotency input fails closed.
+ */
+export const adminStartGitInstallationDiscovery = <ThrowOnError extends boolean = false>(
+  options: Options<AdminStartGitInstallationDiscoveryData, ThrowOnError>,
+): RequestResult<
+  AdminStartGitInstallationDiscoveryResponses,
+  AdminStartGitInstallationDiscoveryErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AdminStartGitInstallationDiscoveryResponses,
+    AdminStartGitInstallationDiscoveryErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/github/discoveries',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * A discovery attempt and its pages belong to the initiating actor and organization.
+ */
+export const adminReadGitInstallationDiscovery = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReadGitInstallationDiscoveryData, ThrowOnError>,
+): RequestResult<
+  AdminReadGitInstallationDiscoveryResponses,
+  AdminReadGitInstallationDiscoveryErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    AdminReadGitInstallationDiscoveryResponses,
+    AdminReadGitInstallationDiscoveryErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/connections/github/discoveries/{discovery_id}',
+    ...options,
   });
 
 /**
@@ -1659,6 +1715,50 @@ export const connectGitInstallation = <ThrowOnError extends boolean = false>(
       'Content-Type': 'application/json',
       ...options.headers,
     },
+  });
+
+/**
+ * # Errors
+ * Invalid actor scope, protocol material or idempotency input fails closed.
+ */
+export const startGitInstallationDiscovery = <ThrowOnError extends boolean = false>(
+  options: Options<StartGitInstallationDiscoveryData, ThrowOnError>,
+): RequestResult<
+  StartGitInstallationDiscoveryResponses,
+  StartGitInstallationDiscoveryErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    StartGitInstallationDiscoveryResponses,
+    StartGitInstallationDiscoveryErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/connections/github/discoveries',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * # Errors
+ * A discovery attempt and its pages belong to the initiating actor and organization.
+ */
+export const readGitInstallationDiscovery = <ThrowOnError extends boolean = false>(
+  options: Options<ReadGitInstallationDiscoveryData, ThrowOnError>,
+): RequestResult<
+  ReadGitInstallationDiscoveryResponses,
+  ReadGitInstallationDiscoveryErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ReadGitInstallationDiscoveryResponses,
+    ReadGitInstallationDiscoveryErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/connections/github/discoveries/{discovery_id}',
+    ...options,
   });
 
 /**

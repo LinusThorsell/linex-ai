@@ -146,6 +146,7 @@ pub async fn list(
         items: page.items.into_iter().map(Into::into).collect(),
         next_cursor,
         authorization_available: state.github_connections.is_some(),
+        discovery_available: state.github_discovery.is_some(),
     })
     .into_response())
 }

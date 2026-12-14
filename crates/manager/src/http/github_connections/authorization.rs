@@ -1,4 +1,6 @@
 //! Browser-bound App consent. Provider codes are consumed only in memory.
+#[path = "discovery.rs"]
+pub mod discovery;
 use super::{
     AccessPath, ApiError, Arc, AuthState, AuthenticatedBrowser, ConnectGitInstallationRequest,
     ConnectionAuthority, ConnectionOperationId, CorrelationId, ErrorCode, Extension,
@@ -21,6 +23,7 @@ use linex_application::{
     },
 };
 use linex_domain::CredentialVersionId;
+use linex_provider_github::GITHUB_OAUTH_ISSUER;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use zeroize::{Zeroize, Zeroizing};
@@ -192,27 +195,7 @@ async fn start(
     let c = match &mode {
         GitAuthorizationMode::Connect { id, .. } | GitAuthorizationMode::Refresh { id, .. } => *id,
     };
-    let material = GitProtocolMaterial::new(
-        encode_secret(
-            &state
-                .random
-                .bytes(32)
-                .map_err(|_| ApiError::new(ErrorCode::InternalError, id))?,
-        ),
-        encode_secret(
-            &state
-                .random
-                .bytes(32)
-                .map_err(|_| ApiError::new(ErrorCode::InternalError, id))?,
-        ),
-        encode_secret(
-            &state
-                .random
-                .bytes(32)
-                .map_err(|_| ApiError::new(ErrorCode::InternalError, id))?,
-        ),
-    )
-    .map_err(|e| tenancy_error(e, id))?;
+    let material = new_material(state, id)?;
     let op = ConnectionOperationId::generate();
     let version = CredentialVersionId::generate();
     let encoded = encode(&proof(org, c, op, &material, &auth).map_err(|e| tenancy_error(e, id))?)
@@ -250,6 +233,30 @@ async fn start(
         .await
         .map_err(|e| tenancy_error(e, id))?;
     authorization_response(state, service, auth, connection, operation, id).await
+}
+
+fn new_material(state: &AuthState, id: CorrelationId) -> Result<GitProtocolMaterial, ApiError> {
+    GitProtocolMaterial::new(
+        encode_secret(
+            &state
+                .random
+                .bytes(32)
+                .map_err(|_| ApiError::new(ErrorCode::InternalError, id))?,
+        ),
+        encode_secret(
+            &state
+                .random
+                .bytes(32)
+                .map_err(|_| ApiError::new(ErrorCode::InternalError, id))?,
+        ),
+        encode_secret(
+            &state
+                .random
+                .bytes(32)
+                .map_err(|_| ApiError::new(ErrorCode::InternalError, id))?,
+        ),
+    )
+    .map_err(|e| tenancy_error(e, id))
 }
 
 async fn authorization_response(
@@ -321,7 +328,7 @@ fn callback_query(raw: Option<String>) -> Result<Callback, ()> {
     for (key, value) in url::form_urlencoded::parse(raw.as_bytes()) {
         if !matches!(
             key.as_ref(),
-            "state" | "code" | "error" | "error_description" | "error_uri"
+            "state" | "code" | "iss" | "error" | "error_description" | "error_uri"
         ) || values
             .insert(key.into_owned(), Zeroizing::new(value.into_owned()))
             .is_some()
@@ -333,7 +340,10 @@ fn callback_query(raw: Option<String>) -> Result<Callback, ()> {
     crate::auth::decode_cookie_secret(&state).map_err(|_| ())?;
     let code = values.remove("code");
     let denied = values.contains_key("error");
-    if code.is_some() == denied
+    if values
+        .get("iss")
+        .is_some_and(|issuer| issuer.as_str() != GITHUB_OAUTH_ISSUER)
+        || code.is_some() == denied
         || code.as_ref().is_some_and(|s| {
             s.is_empty() || s.len() > 512 || !s.bytes().all(|b| (33..=126).contains(&b))
         })
@@ -378,7 +388,10 @@ fn browser_proof(
         return Err(());
     }
     let proof: BrowserProof = serde_json::from_slice(&bytes).map_err(|_| ())?;
-    if proof.v != 1 || crate::auth::decode_cookie_secret(&proof.browser_binding).is_err() {
+    if !matches!(proof.v, 1 | 2)
+        || (proof.v == 2 && proof.connection_id.as_uuid() != proof.operation_id.as_uuid())
+        || crate::auth::decode_cookie_secret(&proof.browser_binding).is_err()
+    {
         return Err(());
     }
     Ok((proof, value))
@@ -435,6 +448,10 @@ async fn callback_inner(
     )
     .await
     .map_err(|_| ())?;
+    if proof.v == 2 {
+        discovery::claim(state, auth, &proof, encoded.as_str(), query).await?;
+        return Ok(proof);
+    }
     let service = service(state, id).map_err(|_| ())?;
     let hashes = GitProtocolHashes {
         state: hash_secret(b"github-app-state-v1", query.state.expose()),
@@ -473,7 +490,19 @@ async fn callback_inner(
 }
 fn completion_redirect(state: &AuthState, proof: Option<&BrowserProof>) -> Response {
     let mut location = format!("{}/connections/github/complete", state.ui_origin);
-    if let Some(proof) = proof {
+    if let Some(proof) = proof.filter(|proof| proof.v == 2) {
+        location = format!(
+            "{}{}/{}/connections/github?discovery={}",
+            state.ui_origin,
+            if proof.administrative_reason.is_some() {
+                "/admin/organizations"
+            } else {
+                "/organizations"
+            },
+            proof.organization_id,
+            proof.operation_id,
+        );
+    } else if let Some(proof) = proof {
         let _ = write!(
             location,
             "?organization_id={}&connection_id={}&operation_id={}&administrative={}",
@@ -494,4 +523,62 @@ fn completion_redirect(state: &AuthState, proof: Option<&BrowserProof>) -> Respo
 }
 pub(crate) fn context_failure_response(state: &AuthState) -> Response {
     completion_redirect(state, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        BrowserProof, COOKIE, ConnectionOperationId, HeaderMap, OrganizationId,
+        ProviderConnectionId, browser_proof, callback_query, encode, header,
+    };
+
+    #[test]
+    fn authorization_callback_validates_github_issuer() {
+        let state = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA";
+        let base = format!("state={state}&code=synthetic-code");
+        let issuer = "https%3A%2F%2Fgithub.com%2Flogin%2Foauth";
+
+        let callback = callback_query(Some(format!("{base}&iss={issuer}"))).unwrap();
+        assert_eq!(callback.state.expose(), state.as_bytes());
+        assert_eq!(callback.code.unwrap().expose(), b"synthetic-code");
+        assert!(callback_query(Some(base.clone())).is_ok());
+
+        for invalid in [
+            format!("{base}&iss="),
+            format!("{base}&iss=https%3A%2F%2Fexample.invalid"),
+            format!("{base}&iss={issuer}&iss={issuer}"),
+        ] {
+            assert!(callback_query(Some(invalid)).is_err());
+        }
+    }
+
+    #[test]
+    fn discovery_browser_proof_must_bind_the_same_attempt() {
+        let operation_id = ConnectionOperationId::generate();
+        let mut proof = BrowserProof {
+            v: 1,
+            organization_id: OrganizationId::generate(),
+            connection_id: ProviderConnectionId::generate(),
+            operation_id,
+            browser_binding: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA".into(),
+            administrative_reason: None,
+        };
+        let cookie = |proof: &BrowserProof| {
+            let encoded = encode(proof).unwrap();
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::COOKIE,
+                format!("{COOKIE}={}", encoded.as_str()).parse().unwrap(),
+            );
+            headers
+        };
+
+        assert!(browser_proof(&cookie(&proof), false).is_ok());
+        proof.v = 2;
+        assert!(browser_proof(&cookie(&proof), false).is_err());
+        proof.connection_id = ProviderConnectionId::from_uuid(operation_id.as_uuid()).unwrap();
+        assert!(browser_proof(&cookie(&proof), false).is_ok());
+        proof.v = 3;
+        assert!(browser_proof(&cookie(&proof), false).is_err());
+    }
 }

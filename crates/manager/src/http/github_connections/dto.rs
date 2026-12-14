@@ -42,6 +42,7 @@ pub struct GitConnectionPageResponse {
     pub items: Vec<GitConnectionResponse>,
     pub next_cursor: Option<String>,
     pub authorization_available: bool,
+    pub discovery_available: bool,
 }
 #[derive(Serialize, ToSchema)]
 pub struct GitPermissionResponse {
