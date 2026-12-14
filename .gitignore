@@ -10,6 +10,7 @@
 
 # Tool and dependency state
 .cache/
+/.playwright-mcp/
 node_modules/
 **/node_modules/
 target/
