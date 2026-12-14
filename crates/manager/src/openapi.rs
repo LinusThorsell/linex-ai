@@ -106,6 +106,14 @@ use crate::http::{
         ,crate::http::plane_connections::remove_plane_connection
         ,crate::http::plane_connections::request_plane_operation
         ,crate::http::plane_connections::read_plane_operation
+        ,crate::http::codex_credentials::read
+        ,crate::http::codex_credentials::connect_key
+        ,crate::http::codex_credentials::remove
+        ,crate::http::codex_credentials::test_credential
+        ,crate::http::codex_credentials::start_device
+        ,crate::http::codex_credentials::latest_attempt
+        ,crate::http::codex_credentials::read_attempt
+        ,crate::http::codex_credentials::project_health
         ,crate::http::project_management::list
         ,crate::http::project_management::create
         ,crate::http::project_management::read
@@ -243,7 +251,8 @@ fn add_plane_administration_contract(document: &mut serde_json::Value) {
             p.starts_with("/api/v1/organizations/")
                 && (p.contains("/connections/plane")
                     || p.contains("/connections/github")
-                    || p.contains("/projects")
+                    || p.contains("/credentials/codex")
+                    || (p.contains("/projects") && !p.ends_with("/codex-health"))
                     || (p.contains("/tasks/{task_id}/")
                         && (p.contains("/commands/") || p.contains("/operations/"))))
         })
@@ -336,6 +345,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                             || path.ends_with("/state")
                             || path.ends_with("/restore")
                             || path.ends_with("/setup/operations")
+                            || path.contains("/credentials/codex")
                             || path.contains("/connections/github")
                                 && (path.ends_with("/checks")
                                     || path.ends_with("/authorizations"))));
@@ -348,6 +358,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                         || path.ends_with("/members")
                         || path.ends_with("/roles")
                         || path.contains("/connections/github")
+                        || path.contains("/credentials/codex")
                         || path.ends_with("/suspend")
                         || path.ends_with("/reactivate")
                         || path.contains("/projects")))
@@ -404,6 +415,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                         || path.ends_with("/state")
                         || path.ends_with("/restore")
                         || path.contains("/tasks/") && path.contains("/commands/")
+                        || path.contains("/credentials/codex")
                         || path.contains("/connections/github")
                             && (path.ends_with("/checks") || path.ends_with("/authorizations"))));
             if conditional {
@@ -422,6 +434,7 @@ fn enrich_browser_contract(document: &mut serde_json::Value) {
                     || path.ends_with("/roles")
                     || path.ends_with("/projects")
                     || path.ends_with("/setup/operations")
+                    || path.ends_with("/credentials/codex/device-attempts")
                     || path.contains("/tasks/") && path.contains("/commands/")
                     || path.contains("/connections/github"));
             if idempotent_create {

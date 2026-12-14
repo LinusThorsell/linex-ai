@@ -99,24 +99,31 @@
           : []),
         ...(projectRoute[4] ? [{ label: 'Settings' }] : []),
       ];
-    const gitConnections = pathname.match(
-      /^\/(admin\/)?organizations\/([^/]+)\/connections\/github$/,
+    const managedIntegration = pathname.match(
+      /^\/(admin\/)?organizations\/([^/]+)\/(connections\/github|credentials\/codex)$/,
     );
-    if (gitConnections)
+    if (managedIntegration)
       return [
         { label: 'Your organizations', href: resolve('/organizations') },
-        ...(gitConnections[1]
+        ...(managedIntegration[1]
           ? [{ label: 'Platform administration', href: resolve('/admin/organizations') }]
           : []),
         {
           label: breadcrumbLabels.get(pathname) ?? 'Organization',
-          href: gitConnections[1]
+          href: managedIntegration[1]
             ? resolve('/admin/organizations/[organization_id]', {
-                organization_id: gitConnections[2],
+                organization_id: managedIntegration[2],
               })
-            : resolve('/organizations/[organization_id]', { organization_id: gitConnections[2] }),
+            : resolve('/organizations/[organization_id]', {
+                organization_id: managedIntegration[2],
+              }),
         },
-        { label: 'GitHub connections' },
+        {
+          label:
+            managedIntegration[3] === 'credentials/codex'
+              ? 'Codex credentials'
+              : 'GitHub connections',
+        },
       ];
     const planeConnections = pathname.match(/^\/organizations\/([^/]+)\/connections\/plane$/);
     if (planeConnections) {

@@ -24,6 +24,11 @@ canaries.push('synthetic-plane-vertical-key-canary');
 canaries.push('synthetic-github-vertical-code-canary', 'synthetic-restricted-completion-receipt');
 canaries.push('synthetic-plane-ingress-discovery-key', 'synthetic-plane-vertical-signing-secret');
 canaries.push('synthetic-key-lifecycle-old-writer-canary');
+canaries.push(
+  'synthetic-codex-vertical-api-canary-XE78',
+  'synthetic-codex-vertical-bundle-canary',
+  'DEMO-5879',
+);
 const abandoned83647b5Checksums = [
   '127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb',
   '9d86200c98bae16e33737c87d1fbace0c10202b31ef9fdb9259cd482a69edef356b96e0f91b13dbd1b1f3937141ca924',
@@ -453,7 +458,8 @@ DECLARE relation record; exposed boolean; canary text;
 BEGIN
   FOR relation IN SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='linex' LOOP
     FOREACH canary IN ARRAY ARRAY['synthetic-plane-vertical-key-canary','synthetic-github-vertical-code-canary',
-        'synthetic-plane-ingress-discovery-key','synthetic-plane-vertical-signing-secret','synthetic-key-lifecycle-old-writer-canary'] LOOP
+        'synthetic-plane-ingress-discovery-key','synthetic-plane-vertical-signing-secret','synthetic-key-lifecycle-old-writer-canary',
+        'synthetic-codex-vertical-api-canary-XE78', 'synthetic-codex-vertical-bundle-canary', 'DEMO-5879'] LOOP
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM linex.%I r WHERE strpos(to_jsonb(r)::text,$1)>0 OR strpos(to_jsonb(r)::text,$2)>0)', relation.tablename)
         INTO exposed USING canary, encode(convert_to(canary,'UTF8'),'hex');
       IF exposed THEN RAISE EXCEPTION 'plaintext credential persisted in fixture'; END IF;
@@ -463,6 +469,9 @@ BEGIN
     OR NOT EXISTS (SELECT 1 FROM linex.audit_events WHERE action='connection.create')
     OR NOT EXISTS (SELECT 1 FROM linex.github_connection_operations WHERE kind='authorize' AND state='succeeded')
   THEN RAISE EXCEPTION 'credential confidentiality fixture was not exercised'; END IF;
+  IF EXISTS (SELECT 1 FROM linex.codex_credential_versions)
+    AND NOT EXISTS (SELECT 1 FROM linex.audit_events WHERE action='codex_credential.device_forbidden')
+  THEN RAISE EXCEPTION 'revoked Codex device intent did not leave audit evidence'; END IF;
 END
 $fixture$;
 `,
@@ -749,13 +758,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 24 ||
+    currentHistoryRows.length !== 25 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain twenty-four SHA-384 checksums');
+    fail('current migration history did not contain twenty-five SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(

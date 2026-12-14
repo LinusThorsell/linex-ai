@@ -16,9 +16,9 @@ use linex_application::{
     projects::{
         CreateProjectCommand, EditProjectCommand, PlatformProjectRepository, ProjectChoiceKind,
         ProjectChoicePosition, ProjectConfiguration, ProjectCreation, ProjectFailure,
-        ProjectMappings, ProjectPagePosition, ProjectProviderChoice, ProjectRepository,
-        ProjectSummary, ProjectWorkInterlock, RecoverableProject, TransitionProjectCommand,
-        project_readiness, require_project_manager,
+        ProjectMappings, ProjectPagePosition, ProjectProviderChoice, ProjectReadinessBlocker,
+        ProjectRepository, ProjectSummary, ProjectWorkInterlock, RecoverableProject,
+        TransitionProjectCommand, project_readiness, require_project_manager,
     },
 };
 use linex_domain::{
@@ -293,9 +293,12 @@ async fn configuration(
     if settings_head.as_ref().is_some_and(|head| {
         linex_application::project_settings::settings_validation_complete(head, mappings.as_ref())
     }) {
-        blockers.retain(|blocker| *blocker != linex_application::projects::ProjectReadinessBlocker::SettingsValidationPending);
+        blockers.retain(|blocker| *blocker != ProjectReadinessBlocker::SettingsValidationPending);
     }
     setup::enrich_readiness(tx, &project, &mut blockers, ingestion_available).await?;
+    if crate::codex_credentials::project_credential_healthy(tx, project.organization_id).await? {
+        blockers.retain(|blocker| *blocker != ProjectReadinessBlocker::CodexCredentialPending);
+    }
     Ok(ProjectConfiguration {
         project,
         blockers,

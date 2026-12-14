@@ -100,6 +100,9 @@ async fn inventory(org: OrganizationId) -> Vec<InventoryItem> {
         "ALTER TABLE linex.project_webhook_versions NO FORCE ROW LEVEL SECURITY",
         "ALTER TABLE linex.project_webhooks NO FORCE ROW LEVEL SECURITY",
         "ALTER TABLE linex.github_connection_operations NO FORCE ROW LEVEL SECURITY",
+        "ALTER TABLE linex.codex_credential_versions NO FORCE ROW LEVEL SECURITY",
+        "ALTER TABLE linex.codex_credential_heads NO FORCE ROW LEVEL SECURITY",
+        "ALTER TABLE linex.codex_device_attempts NO FORCE ROW LEVEL SECURITY",
     ] {
         sqlx::query(statement).execute(&mut *tx).await.unwrap();
     }
@@ -123,6 +126,23 @@ async fn inventory(org: OrganizationId) -> Vec<InventoryItem> {
             algorithm, key_version, nonce, ciphertext,
             ARRAY[state,fence::text,created_at::text,expires_at::text] AS pins
           FROM linex.github_connection_operations WHERE organization_id=$1 AND key_version IS NOT NULL ORDER BY id"),
+        (CredentialType::CodexApiKey,
+         "SELECT v.id::text, v.organization_id::text AS resource, v.id::text AS record,
+            v.algorithm, v.key_version, v.nonce, v.ciphertext,
+            ARRAY[v.kind,v.created_at::text,h.active_version_id::text,h.revision::text] AS pins
+          FROM linex.codex_credential_versions v JOIN linex.codex_credential_heads h USING (organization_id)
+          WHERE v.organization_id=$1 AND v.kind='api_key' ORDER BY v.id"),
+        (CredentialType::CodexChatGpt,
+         "SELECT v.id::text, v.organization_id::text AS resource, v.id::text AS record,
+            v.algorithm, v.key_version, v.nonce, v.ciphertext,
+            ARRAY[v.kind,v.created_at::text,h.active_version_id::text,h.revision::text] AS pins
+          FROM linex.codex_credential_versions v JOIN linex.codex_credential_heads h USING (organization_id)
+          WHERE v.organization_id=$1 AND v.kind='chatgpt' ORDER BY v.id"),
+        (CredentialType::CodexDeviceChallenge,
+         "SELECT id::text, organization_id::text AS resource, id::text AS record,
+            algorithm, key_version, nonce, ciphertext,
+            ARRAY[state,expected_revision::text,lease_owner::text,expires_at::text] AS pins
+          FROM linex.codex_device_attempts WHERE organization_id=$1 AND key_version IS NOT NULL ORDER BY id"),
     ];
     let mut results = Vec::new();
     for (family, query) in queries {
@@ -448,6 +468,9 @@ pub(super) async fn rotation_preserves_all_families_and_stable_pins(f: &Fixture)
         CredentialType::TicketApiKey,
         CredentialType::TicketWebhookSecret,
         CredentialType::GitAppAuthorizationMaterial,
+        CredentialType::CodexApiKey,
+        CredentialType::CodexChatGpt,
+        CredentialType::CodexDeviceChallenge,
     ] {
         assert!(before.iter().any(|item| item.family == family));
     }
@@ -493,7 +516,7 @@ pub(super) async fn rotation_preserves_all_families_and_stable_pins(f: &Fixture)
     );
     assert!(usize::try_from(complete.envelopes_rotated).unwrap() >= before.len());
     let verified = complete.live_verified_at.unwrap();
-    retire_after_backup_proof(peer, admin, id, verified).await;
+    retire_after_backup_proof(peer, admin, id, verified, &before).await;
     deny_old_writer(f, "rotation-old-write-2").await;
     let after = inventory(f.org).await;
     assert_rotated_inventory(&before, after, &staged, &new_only);
@@ -504,6 +527,7 @@ async fn retire_after_backup_proof(
     admin: KeyLifecycleAuthority,
     id: CredentialKeyRotationId,
     verified: linex_domain::UtcTimestamp,
+    inventory: &[InventoryItem],
 ) {
     use linex_manager::{
         database::PostgresReadinessProbe,
@@ -532,17 +556,26 @@ async fn retire_after_backup_proof(
             .iter()
             .any(|version| version == SOURCE)
     );
-    peer.retire_credential_key(
-        admin,
-        id,
-        BackupEvidence {
-            kind: BackupEvidenceKind::SeparateRecovery,
-            ..evidence
-        },
-        REASON,
-    )
-    .await
-    .unwrap();
+    let separate_recovery = BackupEvidence {
+        kind: BackupEvidenceKind::SeparateRecovery,
+        ..evidence
+    };
+    for family in [
+        CredentialType::CodexChatGpt,
+        CredentialType::CodexDeviceChallenge,
+    ] {
+        let row = inventory.iter().find(|row| row.family == family).unwrap();
+        inject_key_reference(family, &row.row_id, SOURCE).await;
+        assert_eq!(
+            peer.retire_credential_key(admin, id, separate_recovery, REASON)
+                .await,
+            Err(KeyLifecycleFailure::LiveReference)
+        );
+        inject_key_reference(family, &row.row_id, DESTINATION).await;
+    }
+    peer.retire_credential_key(admin, id, separate_recovery, REASON)
+        .await
+        .unwrap();
     assert!(
         !peer
             .required_key_versions()
@@ -552,6 +585,35 @@ async fn retire_after_backup_proof(
             .any(|version| version == SOURCE)
     );
     assert_eq!(probe.check().await, ProbeStatus::Healthy);
+}
+
+async fn inject_key_reference(family: CredentialType, row: &str, version: &str) {
+    let (bypass, update, restore) = match family {
+        CredentialType::CodexChatGpt => (
+            "ALTER TABLE linex.codex_credential_versions NO FORCE ROW LEVEL SECURITY",
+            "UPDATE linex.codex_credential_versions SET key_version=$2 WHERE id=$1::uuid",
+            "ALTER TABLE linex.codex_credential_versions FORCE ROW LEVEL SECURITY",
+        ),
+        CredentialType::CodexDeviceChallenge => (
+            "ALTER TABLE linex.codex_device_attempts NO FORCE ROW LEVEL SECURITY",
+            "UPDATE linex.codex_device_attempts SET key_version=$2 WHERE id=$1::uuid",
+            "ALTER TABLE linex.codex_device_attempts FORCE ROW LEVEL SECURITY",
+        ),
+        _ => panic!("expected a Codex envelope family"),
+    };
+    let url = std::env::var("LINEX_TEST_DATABASE_MIGRATION_URL").unwrap();
+    let mut connection = PgConnection::connect(&url).await.unwrap();
+    let mut tx = connection.begin().await.unwrap();
+    sqlx::query(bypass).execute(&mut *tx).await.unwrap();
+    let result = sqlx::query(update)
+        .bind(row)
+        .bind(version)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(result.rows_affected(), 1);
+    sqlx::query(restore).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 fn assert_rotated_inventory(

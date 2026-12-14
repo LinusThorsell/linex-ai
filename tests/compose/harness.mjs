@@ -609,8 +609,8 @@ async function main() {
     "SELECT count(*)::text||':'||max(version)::text||':'||bool_and(success)::text FROM linex._sqlx_migrations;",
   );
   assert(
-    migrationState.trim() === '24:24:true',
-    'Compose did not apply the complete schema-24 history',
+    migrationState.trim() === '25:25:true',
+    'Compose did not apply the complete schema-25 history',
   );
   await waitFor(`http://127.0.0.1:${uiPort}/@vite/client`);
   await waitFor(`http://127.0.0.1:${githubOAuthPort}/health`);
@@ -802,7 +802,7 @@ async function main() {
   assertNoCanary(logs, 'Compose logs');
   assertNoCanariesOutsideSecrets(workspace);
   console.log(
-    `Compose smoke passed for ${project}: migration v24, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
+    `Compose smoke passed for ${project}: migration v25, readiness, hot reload, HMR, private S3, fakes, proxy, and persistence`,
   );
 }
 

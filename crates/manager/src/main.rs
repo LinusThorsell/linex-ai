@@ -534,6 +534,12 @@ fn authentication_state(
             )
             .map_err(|_| StartupError::Authentication)?;
             if let (Some(encryption), Some(keyring)) = (config.encryption.as_ref(), keyring) {
+                auth.codex_credentials = Some(codex_api(
+                    config,
+                    persistence.clone(),
+                    keyring,
+                    stopped.clone(),
+                )?);
                 let mut tasks = linex_manager::http::tasks::TaskApi::new(persistence, encryption);
                 tasks.close_streams_when(stopped);
                 tasks.configure_plane_refresh(Arc::new(
@@ -552,6 +558,34 @@ fn authentication_state(
         }
         _ => None,
     })
+}
+
+fn codex_api(
+    config: &ManagerConfig,
+    repository: Arc<PostgresPersistence>,
+    encryption: &Arc<linex_manager::encryption::Keyring>,
+    stopped: tokio::sync::watch::Receiver<bool>,
+) -> Result<linex_manager::http::codex_credentials::CodexApi, StartupError> {
+    let executable = config.codex.as_ref().and_then(|codex| {
+        Some(linex_manager::codex_auth::CodexExecutable {
+            path: codex.auth_executable.clone()?,
+            auth_directory: codex.auth_directory.clone()?,
+            version: codex.cli_version.clone(),
+        })
+    });
+    let device_available = executable.is_some();
+    let provider = linex_manager::codex_auth::AuthAdapter::new(executable)
+        .map_err(|_| StartupError::Authentication)?;
+    provider.start_directory_cleanup(stopped.clone());
+    Ok(linex_manager::http::codex_credentials::CodexApi::new(
+        linex_application::codex_credentials::service::CodexCredentialService {
+            repository,
+            provider: Arc::new(provider),
+            encryption: encryption.clone(),
+        },
+        stopped,
+        device_available,
+    ))
 }
 
 async fn migrate() -> Result<(), StartupError> {

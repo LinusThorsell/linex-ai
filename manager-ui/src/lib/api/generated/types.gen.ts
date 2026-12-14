@@ -65,6 +65,36 @@ export type ChangeProjectStateRequest = {
 
 export type ClassicSignaturePolicy = 'unknown';
 
+export type CodexApiKeyRequest = {
+  api_key: string;
+};
+
+export type CodexCredentialResponse = {
+  credential?: null | CodexHealthResponse;
+  device_login_available: boolean;
+  revision: number;
+};
+
+export type CodexDeviceAttemptResponse = {
+  credential_url?: string | null;
+  error_code?: string | null;
+  expires_at: string;
+  finished_at?: string | null;
+  id: string;
+  state: string;
+  user_code?: string | null;
+  verification_url?: string | null;
+};
+
+export type CodexHealthResponse = {
+  checked_at: string;
+  health: string;
+  kind: string;
+  last_four?: string | null;
+  masked_identity?: string | null;
+  plan?: string | null;
+};
+
 export type ConnectGitInstallationRequest = {
   display_name: string;
   installation_id: string;
@@ -1791,6 +1821,373 @@ export type AdminReadPlaneOperationResponses = {
 
 export type AdminReadPlaneOperationResponse =
   AdminReadPlaneOperationResponses[keyof AdminReadPlaneOperationResponses];
+
+export type AdminRemoveCodexCredentialData = {
+  body?: never;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/credentials/codex';
+};
+
+export type AdminRemoveCodexCredentialErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRemoveCodexCredentialError =
+  AdminRemoveCodexCredentialErrors[keyof AdminRemoveCodexCredentialErrors];
+
+export type AdminRemoveCodexCredentialResponses = {
+  200: CodexCredentialResponse;
+};
+
+export type AdminRemoveCodexCredentialResponse =
+  AdminRemoveCodexCredentialResponses[keyof AdminRemoveCodexCredentialResponses];
+
+export type AdminReadCodexCredentialData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/credentials/codex';
+};
+
+export type AdminReadCodexCredentialErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReadCodexCredentialError =
+  AdminReadCodexCredentialErrors[keyof AdminReadCodexCredentialErrors];
+
+export type AdminReadCodexCredentialResponses = {
+  200: CodexCredentialResponse;
+};
+
+export type AdminReadCodexCredentialResponse =
+  AdminReadCodexCredentialResponses[keyof AdminReadCodexCredentialResponses];
+
+export type AdminConnectCodexApiKeyData = {
+  body: CodexApiKeyRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/credentials/codex';
+};
+
+export type AdminConnectCodexApiKeyErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminConnectCodexApiKeyError =
+  AdminConnectCodexApiKeyErrors[keyof AdminConnectCodexApiKeyErrors];
+
+export type AdminConnectCodexApiKeyResponses = {
+  200: CodexCredentialResponse;
+};
+
+export type AdminConnectCodexApiKeyResponse =
+  AdminConnectCodexApiKeyResponses[keyof AdminConnectCodexApiKeyResponses];
+
+export type AdminLatestCodexDeviceAttemptData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/credentials/codex/device-attempts';
+};
+
+export type AdminLatestCodexDeviceAttemptErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminLatestCodexDeviceAttemptError =
+  AdminLatestCodexDeviceAttemptErrors[keyof AdminLatestCodexDeviceAttemptErrors];
+
+export type AdminLatestCodexDeviceAttemptResponses = {
+  200: null | CodexDeviceAttemptResponse;
+};
+
+export type AdminLatestCodexDeviceAttemptResponse =
+  AdminLatestCodexDeviceAttemptResponses[keyof AdminLatestCodexDeviceAttemptResponses];
+
+export type AdminStartCodexDeviceAttemptData = {
+  body?: never;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'Idempotency-Key': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/credentials/codex/device-attempts';
+};
+
+export type AdminStartCodexDeviceAttemptErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminStartCodexDeviceAttemptError =
+  AdminStartCodexDeviceAttemptErrors[keyof AdminStartCodexDeviceAttemptErrors];
+
+export type AdminStartCodexDeviceAttemptResponses = {
+  202: CodexDeviceAttemptResponse;
+};
+
+export type AdminStartCodexDeviceAttemptResponse =
+  AdminStartCodexDeviceAttemptResponses[keyof AdminStartCodexDeviceAttemptResponses];
+
+export type AdminReadCodexDeviceAttemptData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    attempt_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/credentials/codex/device-attempts/{attempt_id}';
+};
+
+export type AdminReadCodexDeviceAttemptErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReadCodexDeviceAttemptError =
+  AdminReadCodexDeviceAttemptErrors[keyof AdminReadCodexDeviceAttemptErrors];
+
+export type AdminReadCodexDeviceAttemptResponses = {
+  200: CodexDeviceAttemptResponse;
+};
+
+export type AdminReadCodexDeviceAttemptResponse =
+  AdminReadCodexDeviceAttemptResponses[keyof AdminReadCodexDeviceAttemptResponses];
+
+export type AdminTestCodexCredentialData = {
+  body?: never;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/credentials/codex/test';
+};
+
+export type AdminTestCodexCredentialErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminTestCodexCredentialError =
+  AdminTestCodexCredentialErrors[keyof AdminTestCodexCredentialErrors];
+
+export type AdminTestCodexCredentialResponses = {
+  200: CodexCredentialResponse;
+};
+
+export type AdminTestCodexCredentialResponse =
+  AdminTestCodexCredentialResponses[keyof AdminTestCodexCredentialResponses];
 
 export type ListAdminMembersData = {
   body?: never;
@@ -4692,6 +5089,357 @@ export type ReadPlaneOperationResponses = {
 export type ReadPlaneOperationResponse =
   ReadPlaneOperationResponses[keyof ReadPlaneOperationResponses];
 
+export type RemoveCodexCredentialData = {
+  body?: never;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/credentials/codex';
+};
+
+export type RemoveCodexCredentialErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RemoveCodexCredentialError =
+  RemoveCodexCredentialErrors[keyof RemoveCodexCredentialErrors];
+
+export type RemoveCodexCredentialResponses = {
+  200: CodexCredentialResponse;
+};
+
+export type RemoveCodexCredentialResponse =
+  RemoveCodexCredentialResponses[keyof RemoveCodexCredentialResponses];
+
+export type ReadCodexCredentialData = {
+  body?: never;
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/credentials/codex';
+};
+
+export type ReadCodexCredentialErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReadCodexCredentialError = ReadCodexCredentialErrors[keyof ReadCodexCredentialErrors];
+
+export type ReadCodexCredentialResponses = {
+  200: CodexCredentialResponse;
+};
+
+export type ReadCodexCredentialResponse =
+  ReadCodexCredentialResponses[keyof ReadCodexCredentialResponses];
+
+export type ConnectCodexApiKeyData = {
+  body: CodexApiKeyRequest;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/credentials/codex';
+};
+
+export type ConnectCodexApiKeyErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  429: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ConnectCodexApiKeyError = ConnectCodexApiKeyErrors[keyof ConnectCodexApiKeyErrors];
+
+export type ConnectCodexApiKeyResponses = {
+  200: CodexCredentialResponse;
+};
+
+export type ConnectCodexApiKeyResponse =
+  ConnectCodexApiKeyResponses[keyof ConnectCodexApiKeyResponses];
+
+export type LatestCodexDeviceAttemptData = {
+  body?: never;
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/credentials/codex/device-attempts';
+};
+
+export type LatestCodexDeviceAttemptErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type LatestCodexDeviceAttemptError =
+  LatestCodexDeviceAttemptErrors[keyof LatestCodexDeviceAttemptErrors];
+
+export type LatestCodexDeviceAttemptResponses = {
+  200: null | CodexDeviceAttemptResponse;
+};
+
+export type LatestCodexDeviceAttemptResponse =
+  LatestCodexDeviceAttemptResponses[keyof LatestCodexDeviceAttemptResponses];
+
+export type StartCodexDeviceAttemptData = {
+  body?: never;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+    'Idempotency-Key': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/credentials/codex/device-attempts';
+};
+
+export type StartCodexDeviceAttemptErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type StartCodexDeviceAttemptError =
+  StartCodexDeviceAttemptErrors[keyof StartCodexDeviceAttemptErrors];
+
+export type StartCodexDeviceAttemptResponses = {
+  202: CodexDeviceAttemptResponse;
+};
+
+export type StartCodexDeviceAttemptResponse =
+  StartCodexDeviceAttemptResponses[keyof StartCodexDeviceAttemptResponses];
+
+export type ReadCodexDeviceAttemptData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    attempt_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/credentials/codex/device-attempts/{attempt_id}';
+};
+
+export type ReadCodexDeviceAttemptErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReadCodexDeviceAttemptError =
+  ReadCodexDeviceAttemptErrors[keyof ReadCodexDeviceAttemptErrors];
+
+export type ReadCodexDeviceAttemptResponses = {
+  200: CodexDeviceAttemptResponse;
+};
+
+export type ReadCodexDeviceAttemptResponse =
+  ReadCodexDeviceAttemptResponses[keyof ReadCodexDeviceAttemptResponses];
+
+export type TestCodexCredentialData = {
+  body?: never;
+  headers: {
+    'X-CSRF-Token': string;
+    'If-Match': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/credentials/codex/test';
+};
+
+export type TestCodexCredentialErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  /**
+   * The supplied revision is stale
+   */
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type TestCodexCredentialError = TestCodexCredentialErrors[keyof TestCodexCredentialErrors];
+
+export type TestCodexCredentialResponses = {
+  200: CodexCredentialResponse;
+};
+
+export type TestCodexCredentialResponse =
+  TestCodexCredentialResponses[keyof TestCodexCredentialResponses];
+
 export type ListMembersData = {
   body?: never;
   path: {
@@ -5135,6 +5883,49 @@ export type EditProjectConfigurationResponses = {
 
 export type EditProjectConfigurationResponse =
   EditProjectConfigurationResponses[keyof EditProjectConfigurationResponses];
+
+export type ReadProjectCodexHealthData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/projects/{project_id}/codex-health';
+};
+
+export type ReadProjectCodexHealthErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReadProjectCodexHealthError =
+  ReadProjectCodexHealthErrors[keyof ReadProjectCodexHealthErrors];
+
+export type ReadProjectCodexHealthResponses = {
+  200: null | CodexHealthResponse;
+};
+
+export type ReadProjectCodexHealthResponse =
+  ReadProjectCodexHealthResponses[keyof ReadProjectCodexHealthResponses];
 
 export type ListProjectProviderChoicesData = {
   body?: never;

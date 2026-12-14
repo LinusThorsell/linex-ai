@@ -194,6 +194,12 @@ async fn check_bounded_inventory_plans(
         ("github_connection_operations_rotation", sqlx::query_scalar(
             "EXPLAIN (COSTS OFF) SELECT id,connection_id,material_id,algorithm,nonce,ciphertext
             FROM linex.github_connection_operations WHERE key_version=$1 AND organization_id=$2 ORDER BY id LIMIT 16")),
+        ("codex_credential_versions_rotation", sqlx::query_scalar(
+            "EXPLAIN (COSTS OFF) SELECT id,organization_id,id,algorithm,nonce,ciphertext,kind
+            FROM linex.codex_credential_versions WHERE key_version=$1 AND organization_id=$2 ORDER BY id LIMIT 16")),
+        ("codex_device_attempts_rotation", sqlx::query_scalar(
+            "EXPLAIN (COSTS OFF) SELECT id,organization_id,id,algorithm,nonce,ciphertext
+            FROM linex.codex_device_attempts WHERE key_version=$1 AND organization_id=$2 ORDER BY id LIMIT 16")),
     ];
     for (index, query) in plans {
         let plan: Vec<String> = query
@@ -348,8 +354,27 @@ async fn postgres_m5_1_contract() {
     let first = pool(&runtime_url);
     let second = pool(&runtime_url);
     let (admin, owner, version) = provision_legacy(&first, &migration_url).await;
+    let mut migration = migration_connection(&migration_url).await;
+    embedded_migrator()
+        .run_to(24, &mut migration)
+        .await
+        .unwrap();
+    drop(migration);
+    check_pre_codex_writer_gate(&first, admin).await;
     migrate(&runtime_url, &migration_url).await;
     assert_eq!(first.readiness().await, ReadinessState::Ready);
+    let mut gate =
+        crate::context::begin_platform(first.test_pool(), admin.scope(PlatformScope::Global))
+            .await
+            .unwrap();
+    let active: String = sqlx::query_scalar(
+        "SELECT key_version FROM linex.credential_key_write_gate WHERE singleton",
+    )
+    .fetch_one(&mut *gate)
+    .await
+    .unwrap();
+    assert_eq!(active, OLD);
+    gate.rollback().await.unwrap();
     assert_eq!(first.required_key_versions().await.unwrap(), vec![OLD]);
     check_tenant_scope(&first, admin, owner).await;
     check_bounded_inventory_plans(&first, admin, owner.organization_id()).await;
@@ -419,4 +444,20 @@ async fn postgres_m5_1_contract() {
     second.close().await;
     reset_schema(&migration_url).await;
     migrate(&runtime_url, &migration_url).await;
+}
+
+async fn check_pre_codex_writer_gate(
+    repository: &PostgresPersistence,
+    admin: KeyLifecycleAuthority,
+) {
+    let mut tx =
+        crate::context::begin_platform(repository.test_pool(), admin.scope(PlatformScope::Global))
+            .await
+            .unwrap();
+    sqlx::query("UPDATE linex.credential_key_write_gate SET key_version=$1 WHERE singleton")
+        .bind(OLD)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
 }

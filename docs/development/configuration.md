@@ -53,8 +53,10 @@
 | `LINEX_ENCRYPTION_PREVIOUS_KEY_FILES`      | Staged and retained keyring      | Up to 32 `version=path` entries, each exactly 32 bytes; retained referenced versions remain required |
 | `LINEX_PLANE_CRITICAL_RESERVE`             | Active M3.2 limiter              | Default 3, range 1–10; routine Plane discovery cannot consume this shared reserve                    |
 | `LINEX_PLATFORM_ADMIN_GITHUB_IDS`          | Active M2.3 authority            | 1–32 unique positive signed-64-bit GitHub IDs; production requires at least one                      |
-| `LINEX_CODEX_CLI_VERSION`                  | Typed, deferred                  | Complete with update source; M3/M6                                                                   |
+| `LINEX_CODEX_CLI_VERSION`                  | Exact deployment pin             | App-server verifies it before authenticating a ChatGPT account                                       |
 | `LINEX_CODEX_CLI_UPDATE_SOURCE`            | Typed, deferred                  | HTTP(S) URL, HTTPS in production; complete with CLI version                                          |
+| `LINEX_CODEX_CLI_PATH`                     | Optional device-login runtime    | Absolute path to the exact protected executable                                                      |
+| `LINEX_CODEX_AUTH_DIRECTORY`               | Required with CLI path           | Manager-owned mode-0700 directory on a replica-local tmpfs                                           |
 | `LINEX_WORKER_PROTOCOL_VERSION`            | Typed, deferred                  | Positive integer; complete with image version; M6                                                    |
 | `LINEX_WORKER_IMAGE_VERSION`               | Typed, deferred                  | Bounded identifier; complete with protocol version                                                   |
 | `LINEX_SESSION_COOKIE_NAME`                | Active M2.2 policy               | Default `linex_session` locally and `__Host-linex_session` in production                             |

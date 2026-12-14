@@ -38,7 +38,9 @@ const INSTALL_CONTEXT: &str = "SELECT \
     pg_catalog.set_config('linex.provider_effect_enqueue', '', true), \
     pg_catalog.set_config('linex.provider_effect_id', '', true), \
     pg_catalog.set_config('linex.provider_checkpoint_id', '', true), \
-    pg_catalog.set_config('linex.credential_rotation', '', true)";
+    pg_catalog.set_config('linex.credential_rotation', '', true), \
+    pg_catalog.set_config('linex.codex_cleanup_attempt', '', true), \
+    pg_catalog.set_config('linex.codex_cleanup_owner', '', true)";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum IdentityOperation {
@@ -676,6 +678,33 @@ pub(crate) async fn begin_key_dispatch(
     values.bootstrap_operation = "";
     values.system_actor = "manager";
     begin_with_context(pool, values).await
+}
+
+pub(crate) async fn begin_codex_device_cleanup(
+    pool: &PgPool,
+    organization: OrganizationId,
+    actor: UserId,
+    correlation: CorrelationId,
+    lease: linex_application::codex_credentials::DeviceLease,
+) -> Result<Transaction<'_, Postgres>, PersistenceError> {
+    let mut values = ContextValues::identity(IdentityOperation::SessionProtocol);
+    values.mode = "codex_device_cleanup";
+    values.system_actor = "manager";
+    values.organization_id = organization.to_string();
+    values.user_id = actor.to_string();
+    values.correlation_id = correlation.to_string();
+    values.bootstrap_operation = "";
+    let mut tx = begin_with_context(pool, values).await?;
+    sqlx::query(
+        "SELECT pg_catalog.set_config('linex.codex_cleanup_attempt',$1,true),
+        pg_catalog.set_config('linex.codex_cleanup_owner',$2,true)",
+    )
+    .bind(lease.attempt.to_string())
+    .bind(lease.owner.to_string())
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::Unavailable))?;
+    Ok(tx)
 }
 
 #[cfg(test)]

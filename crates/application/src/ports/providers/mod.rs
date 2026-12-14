@@ -16,6 +16,7 @@
 //! ```
 
 mod agent;
+mod codex_auth;
 mod compute;
 mod git;
 mod git_installation;
@@ -27,6 +28,7 @@ mod ticket_webhook;
 mod values;
 
 pub use agent::*;
+pub use codex_auth::*;
 pub use compute::*;
 pub use git::*;
 pub use git_installation::*;

@@ -440,6 +440,12 @@
     {#if isOwner}
       <nav aria-label="Organization integrations" class="flex flex-wrap gap-3">
         <Button
+          href={resolve('/organizations/[organization_id]/credentials/codex', {
+            organization_id: organization.id,
+          })}
+          variant="outline">Codex credentials</Button
+        >
+        <Button
           href={resolve('/organizations/[organization_id]/connections/github', {
             organization_id: organization.id,
           })}

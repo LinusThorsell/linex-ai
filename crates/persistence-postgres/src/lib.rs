@@ -4,6 +4,7 @@
 //! Callers receive opaque options and safe, value-free result classifications.
 
 mod authorization;
+mod codex_credentials;
 mod compatibility;
 mod connection_catalog;
 mod connections;

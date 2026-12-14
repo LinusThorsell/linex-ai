@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProjectCodexHealth from '$lib/components/ProjectCodexHealth.svelte';
   import { onDestroy } from 'svelte';
   import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
   import { resolve } from '$app/paths';
@@ -843,6 +844,9 @@
         >
       </div>
       {#if configuration && canConfigure}
+        {#if !administrative}
+          <ProjectCodexHealth {organizationId} projectId={project.id} />
+        {/if}
         <form onsubmit={save}>
           <Card.Root
             ><Card.Header

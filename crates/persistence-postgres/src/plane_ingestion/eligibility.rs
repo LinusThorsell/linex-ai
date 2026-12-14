@@ -154,7 +154,7 @@ async fn current_target(
         create_trigger
     {
         // The enabled lifecycle is granted only by the project's readiness gate.
-        // Its unimplemented Codex, machine and secret validators remain blockers.
+        // The machine and secret validators remain blockers until implemented.
         let pin = pin_latest_settings(
             ProjectLifecycle::Enabled,
             true,
