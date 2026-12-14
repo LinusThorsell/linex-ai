@@ -236,6 +236,9 @@ the compiled contract inventory against the shard assignments and logs each
 contract before execution. The [browser harness](../tests/e2e/local-stack.mjs)
 reports Playwright deadline failures. Verification uses `make lint check-targets`,
 `make test-integration`, `make test-walking-skeleton`, and `make test-e2e`.
+The M3.6 database fixture checks GitHub request admission and rate accounting
+under the production setup lease. The GitHub adapter's protocol tests check the
+full request sequence.
 
 ## M2R.1 qualification evidence
 

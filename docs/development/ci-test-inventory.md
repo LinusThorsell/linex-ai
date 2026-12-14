@@ -46,7 +46,9 @@ keeping each PostgreSQL gate.
 
 The setup and workflow shards build the nested Manager HTTP test binary for
 their shared-database contracts. The provider and project persistence jobs can
-run earlier and finish independently without that build.
+run earlier and finish independently without that build. The setup database
+fixture checks GitHub authorization and rate accounting with one observed
+request. The GitHub adapter's protocol tests exercise the full HTTP sequence.
 
 ## Other CI jobs
 

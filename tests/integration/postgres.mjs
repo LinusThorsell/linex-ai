@@ -77,36 +77,45 @@ function failWithServeOutput(message, output) {
   fail(detail ? `${message}: ${detail}` : message);
 }
 
-function run(program, args, options = {}) {
-  const result = spawnSync(program, args, {
+function runBounded(program, args, options) {
+  const seconds = (options.timeout ?? 120_000) / 1000;
+  // Cargo can leave a test binary holding the output pipes after Cargo exits.
+  // Give the whole process group the same deadline, including nested fixtures.
+  return spawnSync('timeout', ['--kill-after=5s', `${seconds}s`, program, ...args], {
     cwd: root,
     encoding: 'utf8',
     input: options.input,
     env: options.env ?? process.env,
-    timeout: options.timeout ?? 120_000,
     maxBuffer: 16 * 1024 * 1024,
   });
+}
+
+function exceededDeadline(result) {
+  return result.status === 124 || result.signal === 'SIGKILL';
+}
+
+function run(program, args, options = {}) {
+  const result = runBounded(program, args, options);
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
   assertNoCanary(output, `${program} ${args[0] ?? ''}`);
   if (result.error || result.status !== 0) {
     const detail = options.sensitive ? '' : `: ${cleanOutput(output).trim().slice(-4000)}`;
-    const failure = result.error?.code === 'ETIMEDOUT' ? 'timed out' : 'failed';
+    const failure = exceededDeadline(result) ? 'timed out' : 'failed';
     fail(`${program} ${args[0] ?? ''} ${failure}${detail}`);
   }
   return result.stdout.trim();
 }
 
 function runExpectFailure(program, args, options = {}) {
-  const result = spawnSync(program, args, {
-    cwd: root,
-    encoding: 'utf8',
-    env: options.env ?? process.env,
-    timeout: options.timeout ?? 120_000,
-    maxBuffer: 16 * 1024 * 1024,
-  });
+  const result = runBounded(program, args, options);
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
   assertNoCanary(output, `${program} ${args[0] ?? ''} failure`);
-  if (result.error || result.status === 0) {
+  if (
+    result.error ||
+    result.status === null ||
+    result.status === 0 ||
+    (result.status >= 124 && result.status <= 127)
+  ) {
     fail(`${program} ${args[0] ?? ''} unexpectedly succeeded or could not run`);
   }
   return output;

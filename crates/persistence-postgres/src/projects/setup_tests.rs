@@ -356,10 +356,16 @@ async fn postgres_m3_6_contract() {
     // Separate read resolves the uncertain intent; all other labels are created.
     external.lock().unwrap().names.push("linex".into());
     let op = start(&second, operator, 12).await;
+    let started = std::time::Instant::now();
     service(second.clone(), external.clone())
         .run(authority.clone(), op.id)
         .await
-        .unwrap();
+        .unwrap_or_else(|error| {
+            panic!(
+                "setup attempt failed after {:?}: {error:?}",
+                started.elapsed()
+            )
+        });
     let overview = ProjectSetupRepository::overview(first.as_ref(), grant)
         .await
         .unwrap();

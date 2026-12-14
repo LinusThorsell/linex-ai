@@ -94,8 +94,9 @@ project lifecycle and settings, project setup, workflow persistence, Manager
 HTTP verticals, and the walking skeleton. Each gets a disposable database and
 a 40-minute job limit. The
 [CI test inventory](ci-test-inventory.md) records the cases in each job, why they
-run, and how to reproduce a shard. The browser harness allows 10 minutes for
-Playwright after stack readiness.
+run, and how to reproduce a shard. PostgreSQL command deadlines apply to the
+whole test process group, including nested fixtures. The browser harness allows
+10 minutes for Playwright after stack readiness.
 
 ## Environment files
 
