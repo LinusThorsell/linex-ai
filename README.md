@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/linex-mark.svg" width="80" height="80" alt="">
+  <img src="docs/assets/linex-codex-avatar.png" width="80" height="80" alt="">
 </p>
 
 <h1 align="center">Linex AI</h1>
