@@ -1,48 +1,51 @@
 # CI test inventory
 
 The [CI workflow](../../.github/workflows/ci.yml) gives each PostgreSQL job a
-fresh pinned database. Its seventeen matrix jobs run in parallel and report
+fresh pinned database. Its eighteen matrix jobs run in parallel and report
 failures independently. The [database harness](../../tests/integration/postgres.mjs)
 checks that every compiled PostgreSQL contract belongs to exactly one shard.
 Run `nix-shell --run 'make test-integration'` for all database contracts and
 HTTP verticals locally, or set `POSTGRES_TEST_SHARD` inside the Nix shell to
 `schema`, `plane`, `plane-admission`, `plane-recovery`, `plane-plans`, `providers`,
-`projects`, `setup`, `ingestion`, `refresh`, `credentials`, `workflow`,
+`github-discovery`, `projects`, `setup`, `ingestion`, `refresh`, `credentials`, `workflow`,
 `workflow-http`, `plane-vertical`, `verticals` for the GitHub vertical, or
 `key-vertical`.
 The walking skeleton uses `make test-walking-skeleton`.
 
 ## PostgreSQL and Manager
 
-| Job              | Case                                    | What it proves                                                                                                                                     |
-| ---------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Schema           | Startup and migration harness           | Empty and upgraded databases, readiness and liveness, safe role configuration, TLS, frozen history, and query plans on a real server               |
-| Schema           | M2.2                                    | All supported migration prefixes, incompatible or corrupt history, migrator concurrency, and OAuth/session persistence                             |
-| Schema           | M2.3                                    | Organization membership, audit, idempotency, cursor and revision handling, and final-Owner protection                                              |
-| Schema           | M2.4                                    | Project role changes and concurrent membership, promotion, and suspension                                                                          |
-| Schema           | M2.5                                    | Catalog grants and policies plus runtime-role RLS and isolation                                                                                    |
-| Plane            | M3.2                                    | Plane credential and operation persistence, stale completion ordering, lease fencing, and revocation                                               |
-| Plane admission  | M3.2 admission                          | Concurrent rate reservations, stale throttling observations, and replica restart                                                                   |
-| Plane recovery   | M3.2 recovery                           | Abandoned-check recovery, stale lease rejection, and workspace-scoped health                                                                       |
-| Plane plans      | M3.2 query plans                        | Bounded connection, health, and limiter queries with representative data under the runtime role                                                    |
-| Providers        | M3.3                                    | GitHub installation, repository, authorization, and operation persistence                                                                          |
-| Providers        | M5.1                                    | Concurrent key rotation, retirement, retained references, and scoped access                                                                        |
-| Projects         | M3.4                                    | Project mappings, lifecycle, deletion and recovery, and access                                                                                     |
-| Projects         | M3.5                                    | Immutable settings revisions, conflicts, and inheritance                                                                                           |
-| Setup            | M3.6                                    | Setup, webhook verification, concurrent reconciliation, and recovery                                                                               |
-| Ingestion        | M3.6 ingestion                          | Signed Plane ingestion, deduplication, lease recovery, task eligibility, and cancellation                                                          |
-| Browser refresh  | M3.6 refresh                            | Three Manager HTTP refresh scenarios across independent pools using a fresh setup observation                                                      |
-| Credentials      | M5.3                                    | Pinned credential checkout, refresh conflicts and generations, queue throttling, and isolation across executions                                   |
-| Credentials      | M5.3 upgrade                            | Migration 26 preserves the active credential and leaves existing executions unpinned                                                               |
-| Workflow         | M4.1                                    | Execution persistence, immutable records, assignment identities, and scoped references                                                             |
-| Workflow         | M4.3                                    | Transactional state transitions, revisions, and task and execution fencing                                                                         |
-| Workflow         | M4.4                                    | Durable jobs, retry and lease behavior, competing claims, and stale fences                                                                         |
-| Workflow HTTP    | M4.5                                    | Outbox intent and effect reconciliation, provider state, and HTTP completion health                                                                |
-| Workflow HTTP    | M4.6                                    | Task queries, ordering, Viewer-safe projections, HTTP command and removal paths, and isolation                                                     |
-| Plane vertical   | Plane connection                        | Real HTTP session, authorization, connection operations, and persisted credential confidentiality                                                  |
-| GitHub vertical  | GitHub connection                       | OAuth callback, repository and admin operations, Plane ingestion, and task reads through Manager                                                   |
-| Key vertical     | Credential connection and key lifecycle | Codex API-key and device-login scoping and leases, key rotation across retained envelope families and pins, and a plaintext scan of persisted rows |
-| Walking skeleton | Fake-backed lifecycle                   | Signed ingress through durable jobs, verification, review and merge, and Plane outbox completion, with production fake rejection                   |
+| Job                           | Case                                    | What it proves                                                                                                                                     |
+| ----------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Schema                        | Startup and migration harness           | Empty and upgraded databases, readiness and liveness, safe role configuration, TLS, frozen history, and query plans on a real server               |
+| Schema                        | M2.2                                    | All supported migration prefixes, incompatible or corrupt history, migrator concurrency, and OAuth/session persistence                             |
+| Schema                        | M2.3                                    | Organization membership, audit, idempotency, cursor and revision handling, and final-Owner protection                                              |
+| Schema                        | M2.4                                    | Project role changes and concurrent membership, promotion, and suspension                                                                          |
+| Schema                        | M2.5                                    | Catalog grants and policies plus runtime-role RLS and isolation                                                                                    |
+| Plane                         | M3.2                                    | Plane credential and operation persistence, stale completion ordering, lease fencing, and revocation                                               |
+| Plane admission               | M3.2 admission                          | Concurrent rate reservations, stale throttling observations, and replica restart                                                                   |
+| Plane recovery                | M3.2 recovery                           | Abandoned-check recovery, stale lease rejection, and workspace-scoped health                                                                       |
+| Plane plans                   | M3.2 query plans                        | Bounded connection, health, and limiter queries with representative data under the runtime role                                                    |
+| Providers                     | M3.3                                    | GitHub installation, repository, authorization, and operation persistence                                                                          |
+| Providers                     | M5.1                                    | Concurrent key rotation, retirement, retained references, and scoped access                                                                        |
+| GitHub installation discovery | M3.3.1                                  | Runtime-role scope, installation selection, stale completion and claims                                                                            |
+| GitHub installation discovery | M3.3.1 upgrade                          | Migration 27 preserves existing authorization state and enables discovery                                                                          |
+| GitHub installation discovery | Manager HTTP                            | Consent completion, candidate selection, replay safety, and session authorization                                                                  |
+| Projects                      | M3.4                                    | Project mappings, lifecycle, deletion and recovery, and access                                                                                     |
+| Projects                      | M3.5                                    | Immutable settings revisions, conflicts, and inheritance                                                                                           |
+| Setup                         | M3.6                                    | Setup, webhook verification, concurrent reconciliation, and recovery                                                                               |
+| Ingestion                     | M3.6 ingestion                          | Signed Plane ingestion, deduplication, lease recovery, task eligibility, and cancellation                                                          |
+| Browser refresh               | M3.6 refresh                            | Three Manager HTTP refresh scenarios across independent pools using a fresh setup observation                                                      |
+| Credentials                   | M5.3                                    | Pinned credential checkout, refresh conflicts and generations, queue throttling, and isolation across executions                                   |
+| Credentials                   | M5.3 upgrade                            | Migration 26 preserves the active credential and leaves existing executions unpinned                                                               |
+| Workflow                      | M4.1                                    | Execution persistence, immutable records, assignment identities, and scoped references                                                             |
+| Workflow                      | M4.3                                    | Transactional state transitions, revisions, and task and execution fencing                                                                         |
+| Workflow                      | M4.4                                    | Durable jobs, retry and lease behavior, competing claims, and stale fences                                                                         |
+| Workflow HTTP                 | M4.5                                    | Outbox intent and effect reconciliation, provider state, and HTTP completion health                                                                |
+| Workflow HTTP                 | M4.6                                    | Task queries, ordering, Viewer-safe projections, HTTP command and removal paths, and isolation                                                     |
+| Plane vertical                | Plane connection                        | Real HTTP session, authorization, connection operations, and persisted credential confidentiality                                                  |
+| GitHub vertical               | GitHub connection                       | OAuth callback, repository and admin operations, Plane ingestion, and task reads through Manager                                                   |
+| Key vertical                  | Credential connection and key lifecycle | Codex API-key and device-login scoping and leases, key rotation across retained envelope families and pins, and a plaintext scan of persisted rows |
+| Walking skeleton              | Fake-backed lifecycle                   | Signed ingress through durable jobs, verification, review and merge, and Plane outbox completion, with production fake rejection                   |
 
 The migration harness and M2.2 overlap on clean installation. The harness
 also verifies the deployed command, process readiness, and runtime role.
@@ -55,8 +58,8 @@ checks the ordering of effects across components. Those differences justify
 keeping each PostgreSQL gate.
 
 The browser refresh and workflow HTTP shards build the nested Manager HTTP test binary
-for their shared-database contracts. The other database contracts can run
-independently without that build. The setup database
+for their shared-database contracts. The GitHub installation discovery shard builds the same binary and runs its
+HTTP contract before the database contracts reset the schema. The setup database
 fixture checks GitHub authorization and rate accounting with one observed
 request. The GitHub adapter's protocol tests exercise the full HTTP sequence.
 The setup database fixture creates one missing label within the real lease and

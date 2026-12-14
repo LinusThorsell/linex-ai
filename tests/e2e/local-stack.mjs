@@ -174,8 +174,11 @@ try {
     LINEX_E2E_PROVIDER_URL: `http://github-oauth.localhost:${providerPort}`,
   };
   try {
+    const shard = process.env.PLAYWRIGHT_TEST_SHARD;
+    const args = ['pnpm', '--filter', '@linex/manager-ui', 'test:e2e'];
+    if (shard) args.push(`--shard=${shard}`);
     process.stdout.write('Running the Playwright browser suite against the isolated stack.\n');
-    run('corepack', ['pnpm', '--filter', '@linex/manager-ui', 'test:e2e'], {
+    run('corepack', args, {
       env: browserEnvironment,
       timeout: 600_000,
     });

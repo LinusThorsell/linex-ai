@@ -16,6 +16,7 @@ const contractShards = {
   'plane-recovery': ['3_2_recovery'],
   'plane-plans': ['3_2_plans'],
   providers: ['3_3', '5_1'],
+  'github-discovery': ['3_3_1', '3_3_1_upgrade'],
   projects: ['3_4', '3_5'],
   setup: ['3_6'],
   ingestion: ['3_6_ingestion'],
@@ -500,11 +501,8 @@ $fixture$;
   );
 }
 
-function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
-  console.log('Running the credential key lifecycle vertical contract.');
-  // Keep the lifecycle actor, browser sessions and key labels independent
-  // from the legacy fixture scenarios that deliberately revoke identities.
-  const targetDatabase = database + '_keys';
+function prepareHttpContractDatabase(runtimeUrl, migrationUrl, name) {
+  const targetDatabase = database + '_' + name;
   psql(
     'postgres',
     [
@@ -531,6 +529,24 @@ function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
     },
     timeout: 120_000,
   });
+  return {
+    targetDatabase,
+    testEnvironment: {
+      ...process.env,
+      LINEX_TEST_DATABASE_RUNTIME_URL: isolatedRuntime,
+      LINEX_TEST_DATABASE_MIGRATION_URL: isolatedMigration,
+    },
+  };
+}
+
+function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
+  console.log('Running the credential key lifecycle vertical contract.');
+  // The legacy fixture scenarios deliberately revoke identities used in the HTTP tests.
+  const { targetDatabase, testEnvironment } = prepareHttpContractDatabase(
+    runtimeUrl,
+    migrationUrl,
+    'keys',
+  );
   const result = run(
     'cargo',
     [
@@ -547,11 +563,7 @@ function runKeyLifecycleVertical(runtimeUrl, migrationUrl) {
       '--nocapture',
     ],
     {
-      env: {
-        ...process.env,
-        LINEX_TEST_DATABASE_RUNTIME_URL: isolatedRuntime,
-        LINEX_TEST_DATABASE_MIGRATION_URL: isolatedMigration,
-      },
+      env: testEnvironment,
       timeout: 300_000,
     },
   );
@@ -798,9 +810,14 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
 
   if (shard !== 'all' && shard !== 'schema') {
     run('make', ['--no-print-directory', 'migrate'], { env: migrationCommandEnvironment });
-    if (shard === 'verticals') runGitHubVertical(contractEnvironment());
-    else if (shard === 'plane-vertical') runPlaneVertical(contractEnvironment());
-    else runPostgresContracts(shard, contractEnvironment());
+    const testEnvironment = contractEnvironment();
+    if (shard === 'verticals') runGitHubVertical(testEnvironment);
+    else if (shard === 'plane-vertical') runPlaneVertical(testEnvironment);
+    else {
+      // The discovery database fixtures reset the schema after the HTTP fixture.
+      if (shard === 'github-discovery') runGitHubDiscoveryVertical(testEnvironment);
+      runPostgresContracts(shard, testEnvironment);
+    }
     return;
   }
 
@@ -851,13 +868,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 26 ||
+    currentHistoryRows.length !== 27 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain twenty-five SHA-384 checksums');
+    fail('current migration history did not contain twenty-seven SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(
@@ -1479,12 +1496,17 @@ ANALYZE linex.project_role_assignments;
   const testEnvironment = contractEnvironment();
   runPostgresContracts(shard, testEnvironment);
   if (shard === 'all') {
+    const {
+      LINEX_TEST_DATABASE_RUNTIME_URL: runtime,
+      LINEX_TEST_DATABASE_MIGRATION_URL: migration,
+    } = testEnvironment;
+    // The discovery and GitHub connection fixtures use the same actor and session identities.
+    runGitHubDiscoveryVertical(
+      prepareHttpContractDatabase(runtime, migration, 'discovery').testEnvironment,
+    );
     runPlaneVertical(testEnvironment);
     runGitHubVertical(testEnvironment);
-    runKeyLifecycleVertical(
-      testEnvironment.LINEX_TEST_DATABASE_RUNTIME_URL,
-      testEnvironment.LINEX_TEST_DATABASE_MIGRATION_URL,
-    );
+    runKeyLifecycleVertical(runtime, migration);
   }
 }
 
@@ -1595,6 +1617,18 @@ function runPlaneVertical(testEnvironment) {
     fail('Plane HTTP/application/PostgreSQL vertical contract did not execute');
   assertPersistedCredentialConfidentiality(database, { github: false });
   console.log('Plane HTTP vertical and persisted confidentiality contracts passed.');
+}
+
+function runGitHubDiscoveryVertical(testEnvironment) {
+  console.log('Running the GitHub installation discovery HTTP contract.');
+  const result = run(
+    buildTaskHttpContract(),
+    ['github_installation_discovery_http_contract', '--exact', '--ignored', '--nocapture'],
+    { env: testEnvironment, timeout: 90_000 },
+  );
+  if (!result.includes('test result: ok. 1 passed;'))
+    fail('GitHub installation discovery HTTP contract did not execute');
+  console.log('GitHub installation discovery HTTP contract passed.');
 }
 
 function runGitHubVertical(testEnvironment) {

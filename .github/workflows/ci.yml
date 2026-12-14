@@ -93,6 +93,8 @@ jobs:
             shard: plane-plans
           - job: PostgreSQL GitHub connections and key lifecycle
             shard: providers
+          - job: GitHub installation discovery
+            shard: github-discovery
           - job: PostgreSQL project lifecycle and settings
             shard: projects
           - job: PostgreSQL project setup

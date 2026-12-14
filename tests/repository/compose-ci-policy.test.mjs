@@ -21,6 +21,7 @@ test('CI runs all PostgreSQL shards independently and gives the walking skeleton
   const shards = [...postgresJob.matchAll(/^ {12}shard: ([a-z-]+)$/gm)].map(([, shard]) => shard);
   assert.deepEqual(shards.sort(), [
     'credentials',
+    'github-discovery',
     'ingestion',
     'key-vertical',
     'plane',
