@@ -1512,6 +1512,13 @@ ANALYZE linex.project_role_assignments;
   );
   if (!planeVertical.includes('1 passed'))
     fail('Plane HTTP/application/PostgreSQL vertical contract did not execute');
+  const discoveryHttp = run(
+    taskHttpContract,
+    ['github_installation_discovery_http_contract', '--exact', '--ignored', '--nocapture'],
+    { env: testEnvironment, timeout: 90_000 },
+  );
+  if (!discoveryHttp.includes('1 passed'))
+    fail('GitHub installation discovery HTTP contract did not execute');
   const gitVertical = run(
     'cargo',
     [

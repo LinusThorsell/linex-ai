@@ -598,7 +598,6 @@ fn callback_path(reply: &Reply) -> String {
 async fn git_connection_vertical_contract() {
     let f = Fixture::new().await;
     let path = f.path();
-    installation_discovery_contract(&f).await;
     let body = json!({"installation_id":"123","display_name":"  Selected repositories  "});
     let created = send(
         &f.app,
@@ -695,6 +694,19 @@ async fn git_connection_vertical_contract() {
         send(&f.app, "GET", &item, &f.owner, None, &[]).await.status,
         StatusCode::NOT_FOUND
     );
+    f.p.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+async fn github_installation_discovery_http_contract() {
+    let f = Fixture::new().await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        installation_discovery_contract(&f),
+    )
+    .await
+    .expect("the GitHub discovery callback and read must complete");
     f.p.close().await;
 }
 

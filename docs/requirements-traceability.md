@@ -321,6 +321,9 @@ continues through the M3.3 verification path before Linex creates a connection.
 Forward migration **27** follows the Codex execution credential migration.
 `postgres_m3_3_1_upgrade_contract` preserves existing connections when upgrading
 from 26. The credential retirement inventory includes pending discovery material.
+`github_installation_discovery_http_contract` exercises consent completion,
+actor isolation, and the private catalog through the HTTP session and PostgreSQL
+boundaries.
 
 ## M3.5 acceptance and review corrections
 
