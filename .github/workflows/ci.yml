@@ -99,8 +99,10 @@ jobs:
             shard: projects
           - job: PostgreSQL project setup
             shard: setup
-          - job: PostgreSQL Plane ingestion
-            shard: ingestion
+          - job: PostgreSQL Plane ingestion delivery and recovery
+            shard: ingestion-delivery
+          - job: PostgreSQL Plane ingestion task lifecycle
+            shard: ingestion-lifecycle
           - job: Manager Plane browser refresh
             shard: refresh
           - job: PostgreSQL execution credentials

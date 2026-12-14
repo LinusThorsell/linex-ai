@@ -128,7 +128,7 @@
       "text_sha256": "a391c5d59e5a4523d582a7b3ed59467b58886839351ceddf47bcf01d3847c3d5"
     },
     {
-      "line": 224,
+      "line": 225,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -146,7 +146,7 @@
       "text_sha256": "b0d2372228ba1a1c5b045d3a0d43c45bc7e98c5a407c8a91b402673906e85fd3"
     },
     {
-      "line": 1086,
+      "line": 1088,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_organization_id()/function": 4,
@@ -157,7 +157,7 @@
       "text_sha256": "dc5e248f1ae15474a55593e3928f84202aead517ca5066df93a298e10b436e7b"
     },
     {
-      "line": 1130,
+      "line": 1132,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -165,7 +165,7 @@
       "text_sha256": "1e32e60860b08788bc6f4d1bdbc219cc1f5fc650ef26d8bfe45b7c6e1c831957"
     },
     {
-      "line": 1134,
+      "line": 1136,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1

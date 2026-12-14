@@ -1,15 +1,16 @@
 # CI test inventory
 
 The [CI workflow](../../.github/workflows/ci.yml) gives each PostgreSQL job a
-fresh pinned database. Its eighteen matrix jobs run in parallel and report
+fresh pinned database. Its nineteen matrix jobs run in parallel and report
 failures independently. The [database harness](../../tests/integration/postgres.mjs)
 checks that every compiled PostgreSQL contract belongs to exactly one shard.
 Run `nix-shell --run 'make test-integration'` for all database contracts and
 HTTP verticals locally, or set `POSTGRES_TEST_SHARD` inside the Nix shell to
 `schema`, `plane`, `plane-admission`, `plane-recovery`, `plane-plans`, `providers`,
-`github-discovery`, `projects`, `setup`, `ingestion`, `refresh`, `credentials`, `workflow`,
-`workflow-http`, `plane-vertical`, `verticals` for the GitHub vertical, or
-`key-vertical`.
+`github-discovery`, `projects`, `setup`, `ingestion-delivery`, `ingestion-lifecycle`,
+`refresh`, `credentials`, `workflow`, `workflow-http`, `plane-vertical`,
+`verticals` for the GitHub vertical, or `key-vertical`. Use `ingestion` to run
+both ingestion contracts locally.
 The walking skeleton uses `make test-walking-skeleton`.
 
 ## PostgreSQL and Manager
@@ -33,7 +34,8 @@ The walking skeleton uses `make test-walking-skeleton`.
 | Projects                      | M3.4                                    | Project mappings, lifecycle, deletion and recovery, and access                                                                                     |
 | Projects                      | M3.5                                    | Immutable settings revisions, conflicts, and inheritance                                                                                           |
 | Setup                         | M3.6                                    | Setup, webhook verification, concurrent reconciliation, and recovery                                                                               |
-| Ingestion                     | M3.6 ingestion                          | Signed Plane ingestion, deduplication, lease recovery, task eligibility, and cancellation                                                          |
+| Ingestion delivery            | M3.6 ingestion delivery                 | Signed intake, object-write failure and replay, competing consumers, lease fencing, audit rollback, tenant isolation, and raw retention            |
+| Ingestion lifecycle           | M3.6 ingestion lifecycle                | Out-of-order events, eligibility, cancellation, suspension, browser proof renewal, and monitoring after setup changes                              |
 | Browser refresh               | M3.6 refresh                            | Three Manager HTTP refresh scenarios across independent pools using a fresh setup observation                                                      |
 | Credentials                   | M5.3                                    | Pinned credential checkout, refresh conflicts and generations, queue throttling, and isolation across executions                                   |
 | Credentials                   | M5.3 upgrade                            | Migration 26 preserves the active credential and leaves existing executions unpinned                                                               |
@@ -56,6 +58,11 @@ lease behavior, while HTTP verticals exercise session and permission checks and
 verify that submitted credentials stay confidential. The walking skeleton
 checks the ordering of effects across components. Those differences justify
 keeping each PostgreSQL gate.
+
+Each Plane ingestion shard qualifies project setup independently. The delivery
+contract keeps lease recovery and raw expiry with the deliveries they inspect.
+The lifecycle contract creates its own tasks through signed ingestion before
+checking browser commands and the effects of setup changes.
 
 The browser refresh and workflow HTTP shards build the nested Manager HTTP test binary
 for their shared-database contracts. The GitHub installation discovery shard builds the same binary and runs its

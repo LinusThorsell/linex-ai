@@ -22,7 +22,8 @@ test('CI runs all PostgreSQL shards independently and gives the walking skeleton
   assert.deepEqual(shards.sort(), [
     'credentials',
     'github-discovery',
-    'ingestion',
+    'ingestion-delivery',
+    'ingestion-lifecycle',
     'key-vertical',
     'plane',
     'plane-admission',

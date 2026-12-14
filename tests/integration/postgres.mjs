@@ -19,7 +19,8 @@ const contractShards = {
   'github-discovery': ['3_3_1', '3_3_1_upgrade'],
   projects: ['3_4', '3_5'],
   setup: ['3_6'],
-  ingestion: ['3_6_ingestion'],
+  'ingestion-delivery': ['3_6_ingestion_delivery'],
+  'ingestion-lifecycle': ['3_6_ingestion_lifecycle'],
   refresh: ['3_6_refresh'],
   credentials: ['5_3', '5_3_upgrade'],
   workflow: ['4_1', '4_3', '4_4'],
@@ -581,6 +582,7 @@ async function main() {
       'verticals',
       'plane-vertical',
       'key-vertical',
+      'ingestion',
       ...Object.keys(contractShards),
     ].includes(shard)
   )
@@ -1529,13 +1531,18 @@ function runPostgresContracts(shard, testEnvironment) {
       `PostgreSQL shard inventory drifted: assigned ${assignedContracts.join(', ')}; discovered ${discoveredContracts.join(', ')}`,
     );
   }
+  const selectedContracts =
+    shard === 'ingestion'
+      ? [...contractShards['ingestion-delivery'], ...contractShards['ingestion-lifecycle']]
+      : contractShards[shard];
   const selectedCases =
     shard === 'all'
       ? cases
-      : cases.filter(([, , contract]) => contractShards[shard].includes(contract));
+      : cases.filter(([, , contract]) => selectedContracts.includes(contract));
   console.log(`Running ${selectedCases.length} PostgreSQL database contracts (${shard}).`);
 
   const requiresTaskHttp = (milestone) => ['3_6_refresh', '4_5', '4_6'].includes(milestone);
+  const extendedDeadline = ['3_6_ingestion_delivery', '3_6_ingestion_lifecycle', '3_6_refresh'];
   const taskHttpContract = selectedCases.some(([, , milestone]) => requiresTaskHttp(milestone))
     ? buildTaskHttpContract()
     : undefined;
@@ -1560,7 +1567,7 @@ function runPostgresContracts(shard, testEnvironment) {
         env: requiresTaskHttp(milestone)
           ? { ...testEnvironment, LINEX_TEST_TASK_HTTP_CONTRACT: taskHttpContract }
           : testEnvironment,
-        timeout: ['3_6_ingestion', '3_6_refresh'].includes(milestone) ? 420_000 : 300_000,
+        timeout: extendedDeadline.includes(milestone) ? 420_000 : 300_000,
       },
     );
     if (!output.includes('test result: ok. 1 passed;'))

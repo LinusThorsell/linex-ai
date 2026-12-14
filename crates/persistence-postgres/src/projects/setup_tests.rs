@@ -501,17 +501,29 @@ async fn postgres_m3_6_contract() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires the pinned disposable PostgreSQL harness"]
-async fn postgres_m3_6_ingestion_contract() {
-    run_ingestion_scenario(false).await;
+async fn postgres_m3_6_ingestion_delivery_contract() {
+    run_ingestion_scenario(IngestionScenario::Delivery).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+async fn postgres_m3_6_ingestion_lifecycle_contract() {
+    run_ingestion_scenario(IngestionScenario::TaskLifecycle).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires the pinned disposable PostgreSQL harness"]
 async fn postgres_m3_6_refresh_contract() {
-    run_ingestion_scenario(true).await;
+    run_ingestion_scenario(IngestionScenario::BrowserRefresh).await;
 }
 
-async fn run_ingestion_scenario(browser_refresh: bool) {
+enum IngestionScenario {
+    Delivery,
+    TaskLifecycle,
+    BrowserRefresh,
+}
+
+async fn run_ingestion_scenario(scenario: IngestionScenario) {
     let runtime = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
     let migration = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
     reset_schema(&migration).await;
@@ -553,23 +565,18 @@ async fn run_ingestion_scenario(browser_refresh: bool) {
         .unwrap()
         .resource
         .id;
-    let scenario = if browser_refresh {
-        ingestion_contract::Scenario::BrowserRefresh
-    } else {
-        ingestion_contract::Scenario::Ingestion {
-            foreign_organization: other.organization_id(),
+    let fixture =
+        ingestion_contract::Fixture::new(first.clone(), second.clone(), &migration, grant, trigger)
+            .await;
+    match scenario {
+        IngestionScenario::Delivery => {
+            fixture
+                .verify_delivery(owner, other.organization_id())
+                .await;
         }
-    };
-    ingestion_contract::run(
-        first.clone(),
-        second.clone(),
-        &migration,
-        grant,
-        owner,
-        trigger,
-        scenario,
-    )
-    .await;
+        IngestionScenario::TaskLifecycle => fixture.verify_task_lifecycle(owner).await,
+        IngestionScenario::BrowserRefresh => fixture.verify_browser_refresh(owner).await,
+    }
     first.close().await;
     second.close().await;
 }

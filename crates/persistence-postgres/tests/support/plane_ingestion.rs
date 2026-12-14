@@ -478,52 +478,254 @@ async fn task_audit_rollback(
         .await
         .unwrap();
     assert_eq!(result, Err(TenancyFailure::Unavailable));
-    assert_eq!(stats(migration, project).await, (2, 3, 8, 2));
+    assert_eq!(stats(migration, project).await, (2, 2, 4, 2));
     move_job_deadlines(migration, project, Some(lease)).await;
     peer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (3, 4, 8, 3));
+    assert_eq!(stats(migration, project).await, (3, 3, 4, 3));
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "one fixture shares the qualified setup and two independent connection pools"
-)]
-pub(super) async fn run(
+pub(super) struct Fixture<'a> {
     first: Arc<PostgresPersistence>,
     second: Arc<PostgresPersistence>,
-    migration: &str,
+    migration: &'a str,
     grant: Grant,
-    owner: OrganizationOwnerContext,
-    trigger: ExternalId,
-    scenario: Scenario,
-) {
-    let project = grant.scope().project_id().unwrap();
-    let hash = Sha256::digest(
-        ProjectWebhookRepository::webhook(first.as_ref(), grant)
+    hash: [u8; 32],
+    raw: Arc<WebhookObjects>,
+    oracle: Arc<TicketOracle>,
+}
+
+impl<'a> Fixture<'a> {
+    pub(super) async fn new(
+        first: Arc<PostgresPersistence>,
+        second: Arc<PostgresPersistence>,
+        migration: &'a str,
+        grant: Grant,
+        trigger: ExternalId,
+    ) -> Self {
+        let hash = Sha256::digest(
+            ProjectWebhookRepository::webhook(first.as_ref(), grant)
+                .await
+                .unwrap()
+                .locator
+                .unwrap()
+                .bytes(),
+        )
+        .into();
+        set_lifecycle(migration, grant.scope().project_id().unwrap(), "enabled").await;
+        Self {
+            first,
+            second,
+            migration,
+            grant,
+            hash,
+            raw: Arc::new(WebhookObjects::default()),
+            oracle: Arc::new(TicketOracle {
+                trigger,
+                open: true.into(),
+                has_trigger: true.into(),
+                reads: 0.into(),
+            }),
+        }
+    }
+
+    pub(super) async fn verify_delivery(
+        self,
+        owner: OrganizationOwnerContext,
+        foreign_organization: OrganizationId,
+    ) {
+        let Self {
+            first,
+            second,
+            migration,
+            grant,
+            hash,
+            raw,
+            oracle,
+        } = self;
+        let project = grant.scope().project_id().unwrap();
+        let random = Arc::new(Random::default());
+        let a = intake(first.clone(), raw.clone(), random.clone());
+        let b = intake(second.clone(), raw.clone(), random);
+
+        raw.fail_next.store(true, Ordering::SeqCst);
+        assert_eq!(
+            ingest(&a, hash, 1, ITEM, false).await,
+            Err(TenancyFailure::Unavailable)
+        );
+        assert_eq!(stats(migration, project).await, (0, 0, 0, 0));
+        assert_eq!(raw.count(), 0);
+
+        let (exact, conflict) = tokio::join!(
+            ingest(&b, hash, 1, ITEM, false),
+            ingest(&a, hash, 1, ITEM, true)
+        );
+        assert_eq!(exact, Ok(()));
+        assert_eq!(conflict, Err(TenancyFailure::Forbidden));
+        let (replay_a, replay_b) = tokio::join!(
+            ingest(&a, hash, 1, ITEM, false),
+            ingest(&b, hash, 1, ITEM, false)
+        );
+        assert_eq!((replay_a, replay_b), (Ok(()), Ok(())));
+        assert_eq!(raw.count(), 1);
+        assert_eq!(stats(migration, project).await, (0, 0, 1, 0));
+        assert_eq!(ingest(&a, hash, 2, ITEM, false).await, Ok(()));
+
+        let first_consumer = processor(first.clone(), raw.clone(), oracle.clone());
+        let second_consumer = processor(second.clone(), raw.clone(), oracle.clone());
+        let (first_poll, second_poll) =
+            tokio::join!(first_consumer.poll_once(), second_consumer.poll_once());
+        assert_eq!((first_poll, second_poll), (Ok(()), Ok(())));
+        assert_eq!(stats(migration, project).await, (1, 1, 2, 1));
+        assert!(oracle.reads.load(Ordering::SeqCst) > 0);
+
+        // Simulate a replica stopping after its durable claim and before any read.
+        assert_eq!(ingest(&a, hash, 6, ITEM_B, false).await, Ok(()));
+        let held = Arc::new(HeldClaim::default());
+        PlaneDeliveryProcessor {
+            queue: first.clone(),
+            eligibility: held.clone(),
+            objects: raw.clone(),
+        }
+        .poll_once()
+        .await
+        .unwrap();
+        let (old_context, old_lease) = held.0.lock().unwrap().unwrap();
+        assert_claim_and_raw_scope(&second, foreign_organization, old_context, old_lease.route)
+            .await;
+        second_consumer.poll_once().await.unwrap();
+        assert_eq!(stats(migration, project).await, (1, 1, 3, 1));
+        move_job_deadlines(migration, project, Some(old_lease)).await;
+        second_consumer.poll_once().await.unwrap();
+        assert_eq!(stats(migration, project).await, (2, 2, 3, 2));
+        assert_eq!(
+            first.read_target(old_context, old_lease).await.unwrap_err(),
+            TenancyFailure::Forbidden
+        );
+
+        expire_raw(migration, project).await;
+        second_consumer.poll_once().await.unwrap();
+        assert_eq!(raw.count(), 2);
+        assert_eq!(ingest(&a, hash, 1, ITEM, false).await, Ok(()));
+        assert_eq!(
+            raw.count(),
+            2,
+            "expired raw objects are never restored by replay"
+        );
+
+        let item_c = "b5000000-0000-4000-8000-000000000003";
+        assert_eq!(ingest(&a, hash, 7, item_c, false).await, Ok(()));
+        task_audit_rollback(&first, &second_consumer, &raw, &oracle, migration, project).await;
+
+        let mut ordinary = crate::context::begin_member(&first.pool, owner.member())
             .await
-            .unwrap()
-            .locator
-            .unwrap()
-            .bytes(),
-    )
-    .into();
-    let raw = Arc::new(WebhookObjects::default());
-    let random = Arc::new(Random::default());
-    let a = intake(first.clone(), raw.clone(), random.clone());
-    let b = intake(second.clone(), raw.clone(), random);
-    let oracle = Arc::new(TicketOracle {
-        trigger,
-        open: true.into(),
-        has_trigger: true.into(),
-        reads: 0.into(),
-    });
-    set_lifecycle(migration, project, "enabled").await;
-    let Scenario::Ingestion {
-        foreign_organization,
-    } = scenario
-    else {
+            .unwrap();
+        let visible: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM linex.plane_ingested_deliveries WHERE project_id=$1),
+                    (SELECT count(*) FROM linex.plane_ingestion_queue WHERE project_id=$1)",
+        )
+        .bind(project.as_uuid())
+        .fetch_one(&mut *ordinary)
+        .await
+        .unwrap();
+        assert_eq!(visible, (0, 0));
+        ordinary.commit().await.unwrap();
+    }
+
+    pub(super) async fn verify_task_lifecycle(self, owner: OrganizationOwnerContext) {
+        let Self {
+            first,
+            second,
+            migration,
+            grant,
+            hash,
+            raw,
+            oracle,
+        } = self;
+        let project = grant.scope().project_id().unwrap();
+        let a = intake(first.clone(), raw.clone(), Arc::new(Random::default()));
+        let first_consumer = processor(first.clone(), raw.clone(), oracle.clone());
+        let second_consumer = processor(second.clone(), raw, oracle.clone());
+
+        assert_eq!(ingest(&a, hash, 1, ITEM, false).await, Ok(()));
+        first_consumer.poll_once().await.unwrap();
+        accept_browser_start(
+            &first,
+            &second,
+            owner,
+            project,
+            migration,
+            (&a, hash, &first_consumer),
+            None,
+        )
+        .await;
+
+        oracle.open.store(false, Ordering::SeqCst);
+        // Reversed intake order and distinct delivery IDs cannot resurrect
+        // an independently closed item.
+        assert_eq!(ingest(&a, hash, 4, ITEM_B, true).await, Ok(()));
+        assert_eq!(ingest(&a, hash, 3, ITEM_B, false).await, Ok(()));
+        second_consumer.poll_once().await.unwrap();
+        assert_eq!(stats(migration, project).await, (1, 1, 4, 1));
+
+        oracle.open.store(true, Ordering::SeqCst);
+        oracle.has_trigger.store(false, Ordering::SeqCst);
+        assert_eq!(ingest(&a, hash, 5, ITEM, false).await, Ok(()));
+        first_consumer.poll_once().await.unwrap();
+        assert_trigger_cancellation(migration, project).await;
+        oracle.has_trigger.store(true, Ordering::SeqCst);
+        assert_eq!(stats(migration, project).await, (1, 2, 5, 1));
+
+        // Qualify a new queued task through the normal delivery path before
+        // replacing its setup observation and rotating the webhook secret.
+        assert_eq!(ingest(&a, hash, 6, ITEM_B, false).await, Ok(()));
+        second_consumer.poll_once().await.unwrap();
+        assert_eq!(stats(migration, project).await, (2, 3, 6, 2));
+
+        let item_d = "b5000000-0000-4000-8000-000000000004";
+        assert_eq!(ingest(&a, hash, 8, item_d, false).await, Ok(()));
+        let read_count = oracle.reads.load(Ordering::SeqCst);
+        let org = grant.scope().organization_id();
+        suspend_organization(migration, org, true).await;
+        assert_eq!(
+            ingest(&a, hash, 9, item_d, false).await,
+            Err(TenancyFailure::Forbidden)
+        );
+        first_consumer.poll_once().await.unwrap();
+        assert_eq!(oracle.reads.load(Ordering::SeqCst), read_count);
+        assert_eq!(stats(migration, project).await, (2, 3, 7, 2));
+        suspend_organization(migration, org, false).await;
+        assert_eq!(ingest(&a, hash, 9, item_d, false).await, Ok(()));
+        newer_setup_invalidates_ticket(&first, &second, grant, owner).await;
+        secret(second.as_ref(), grant, 76).await;
+        first_consumer.poll_once().await.unwrap();
+        assert_eq!(oracle.reads.load(Ordering::SeqCst), read_count);
+        assert_eq!(stats(migration, project).await, (2, 3, 8, 2));
+        monitor_without_current_setup(
+            &first,
+            &second,
+            owner,
+            project,
+            (&a, hash, &first_consumer),
+            &oracle,
+        )
+        .await;
+        set_lifecycle(migration, project, "draft").await;
+    }
+
+    pub(super) async fn verify_browser_refresh(self, owner: OrganizationOwnerContext) {
+        let Self {
+            first,
+            second,
+            migration,
+            grant,
+            hash,
+            raw,
+            oracle,
+        } = self;
+        let project = grant.scope().project_id().unwrap();
         let http_contract = std::env::var_os("LINEX_TEST_TASK_HTTP_CONTRACT")
             .expect("the browser refresh harness supplies the Manager test binary");
+        let a = intake(first.clone(), raw.clone(), Arc::new(Random::default()));
         assert_eq!(ingest(&a, hash, 1, ITEM, false).await, Ok(()));
         let consumer = processor(first.clone(), raw, oracle.clone());
         consumer.poll_once().await.unwrap();
@@ -537,153 +739,7 @@ pub(super) async fn run(
             Some((&oracle.trigger, &http_contract)),
         )
         .await;
-        return;
-    };
-
-    raw.fail_next.store(true, Ordering::SeqCst);
-    assert_eq!(
-        ingest(&a, hash, 1, ITEM, false).await,
-        Err(TenancyFailure::Unavailable)
-    );
-    assert_eq!(stats(migration, project).await, (0, 0, 0, 0));
-    assert_eq!(raw.count(), 0);
-
-    let (exact, conflict) = tokio::join!(
-        ingest(&b, hash, 1, ITEM, false),
-        ingest(&a, hash, 1, ITEM, true)
-    );
-    assert_eq!(exact, Ok(()));
-    assert_eq!(conflict, Err(TenancyFailure::Forbidden));
-    let (replay_a, replay_b) = tokio::join!(
-        ingest(&a, hash, 1, ITEM, false),
-        ingest(&b, hash, 1, ITEM, false)
-    );
-    assert_eq!((replay_a, replay_b), (Ok(()), Ok(())));
-    assert_eq!(raw.count(), 1);
-    assert_eq!(stats(migration, project).await, (0, 0, 1, 0));
-    assert_eq!(ingest(&a, hash, 2, ITEM, false).await, Ok(()));
-
-    let first_consumer = processor(first.clone(), raw.clone(), oracle.clone());
-    let second_consumer = processor(second.clone(), raw.clone(), oracle.clone());
-    let (first_poll, second_poll) =
-        tokio::join!(first_consumer.poll_once(), second_consumer.poll_once());
-    assert_eq!((first_poll, second_poll), (Ok(()), Ok(())));
-    assert_eq!(stats(migration, project).await, (1, 1, 2, 1));
-    assert!(oracle.reads.load(Ordering::SeqCst) > 0);
-    accept_browser_start(
-        first.as_ref(),
-        second.as_ref(),
-        owner,
-        project,
-        migration,
-        (&a, hash, &first_consumer),
-        None,
-    )
-    .await;
-
-    oracle.open.store(false, Ordering::SeqCst);
-    // The payload claims nothing about current eligibility. Reversed intake
-    // order and distinct delivery IDs cannot resurrect an independently closed item.
-    let a = intake(first.clone(), raw.clone(), Arc::new(Random(100.into())));
-    assert_eq!(ingest(&a, hash, 4, ITEM_B, true).await, Ok(()));
-    assert_eq!(ingest(&a, hash, 3, ITEM_B, false).await, Ok(()));
-    second_consumer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (1, 1, 5, 1));
-
-    oracle.open.store(true, Ordering::SeqCst);
-    oracle.has_trigger.store(false, Ordering::SeqCst);
-    assert_eq!(ingest(&a, hash, 5, ITEM, false).await, Ok(()));
-    first_consumer.poll_once().await.unwrap();
-    assert_trigger_cancellation(migration, project).await;
-    oracle.has_trigger.store(true, Ordering::SeqCst);
-    assert_eq!(stats(migration, project).await, (1, 2, 6, 1));
-
-    // Simulate a replica stopping after its durable claim and before any read.
-    assert_eq!(ingest(&a, hash, 6, ITEM_B, false).await, Ok(()));
-    let held = Arc::new(HeldClaim::default());
-    PlaneDeliveryProcessor {
-        queue: first.clone(),
-        eligibility: held.clone(),
-        objects: raw.clone(),
     }
-    .poll_once()
-    .await
-    .unwrap();
-    let (old_context, old_lease) = held.0.lock().unwrap().unwrap();
-    assert_claim_and_raw_scope(&second, foreign_organization, old_context, old_lease.route).await;
-    second_consumer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (1, 2, 7, 1));
-    move_job_deadlines(migration, project, Some(old_lease)).await;
-    second_consumer.poll_once().await.unwrap();
-    assert_eq!(stats(migration, project).await, (2, 3, 7, 2));
-    assert_eq!(
-        first.read_target(old_context, old_lease).await.unwrap_err(),
-        TenancyFailure::Forbidden
-    );
-
-    expire_raw(migration, project).await;
-    second_consumer.poll_once().await.unwrap();
-    assert_eq!(raw.count(), 6);
-    assert_eq!(ingest(&a, hash, 1, ITEM, false).await, Ok(()));
-    assert_eq!(
-        raw.count(),
-        6,
-        "expired raw objects are never restored by replay"
-    );
-
-    let item_c = "b5000000-0000-4000-8000-000000000003";
-    assert_eq!(ingest(&a, hash, 7, item_c, false).await, Ok(()));
-    task_audit_rollback(&first, &second_consumer, &raw, &oracle, migration, project).await;
-    let item_d = "b5000000-0000-4000-8000-000000000004";
-    assert_eq!(ingest(&a, hash, 8, item_d, false).await, Ok(()));
-    let read_count = oracle.reads.load(Ordering::SeqCst);
-    let org = grant.scope().organization_id();
-    suspend_organization(migration, org, true).await;
-    assert_eq!(
-        ingest(&a, hash, 9, item_d, false).await,
-        Err(TenancyFailure::Forbidden)
-    );
-    first_consumer.poll_once().await.unwrap();
-    assert_eq!(oracle.reads.load(Ordering::SeqCst), read_count);
-    assert_eq!(stats(migration, project).await, (3, 4, 9, 3));
-    suspend_organization(migration, org, false).await;
-    assert_eq!(ingest(&a, hash, 9, item_d, false).await, Ok(()));
-    newer_setup_invalidates_ticket(&first, &second, grant, owner).await;
-    secret(second.as_ref(), grant, 76).await;
-    first_consumer.poll_once().await.unwrap();
-    assert_eq!(oracle.reads.load(Ordering::SeqCst), read_count);
-    assert_eq!(stats(migration, project).await, (3, 4, 10, 3));
-    monitor_without_current_setup(
-        &first,
-        &second,
-        owner,
-        project,
-        (&a, hash, &first_consumer),
-        &oracle,
-    )
-    .await;
-
-    let mut ordinary = crate::context::begin_member(&first.pool, owner.member())
-        .await
-        .unwrap();
-    let visible: (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM linex.plane_ingested_deliveries WHERE project_id=$1),
-                (SELECT count(*) FROM linex.plane_ingestion_queue WHERE project_id=$1)",
-    )
-    .bind(project.as_uuid())
-    .fetch_one(&mut *ordinary)
-    .await
-    .unwrap();
-    assert_eq!(visible, (0, 0));
-    ordinary.commit().await.unwrap();
-    set_lifecycle(migration, project, "draft").await;
-}
-
-pub(super) enum Scenario {
-    Ingestion {
-        foreign_organization: OrganizationId,
-    },
-    BrowserRefresh,
 }
 
 async fn newer_setup_invalidates_ticket(
