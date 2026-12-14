@@ -401,6 +401,15 @@ Implementation follows [ADR-0021](adr/0021-project-setup-readiness-and-webhook-v
 
 Codex, machine, secret-grant and ingestion blockers remain explicit. M4.2 retains durable ingestion/raw retention; M5 retains unavailable credential/machine/secret verification; M8 must enforce classic signed-commit compatibility before execution effects. No live-provider qualification is claimed.
 
+The [keyboard OAuth browser regression](../manager-ui/tests/e2e/auth.spec.ts) in
+`make test-e2e` verifies two browser follow-ups. For OPS-01 and UI-01, the
+[Vite config](../manager-ui/vite.config.ts) excludes Lucide's ESM icons from
+pre-bundling so lazy routes can load them during a cold sign-in without stale
+script responses. For the §8.1 Owner journey, the
+[organization dashboard](../manager-ui/src/routes/organizations/%5Borganization_id%5D/+page.svelte)
+links to the project list without a stale access message after an Owner creates
+a draft. Neither follow-up requires a migration.
+
 ## M4.1 workflow persistence acceptance and review map
 
 Review correction **16**, `00000000000016_shared_provider_deliveries.sql`,

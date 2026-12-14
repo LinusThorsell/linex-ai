@@ -1,5 +1,4 @@
 <script lang="ts">
-  import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
   import MoreHorizontalIcon from '@lucide/svelte/icons/more-horizontal';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import SaveIcon from '@lucide/svelte/icons/save';
@@ -681,16 +680,6 @@
         </AlertDialog.Footer>
       </AlertDialog.Content>
     </AlertDialog.Root>
-
-    <Card.Root aria-labelledby="projects-heading">
-      <Card.Header>
-        <FolderKanbanIcon class="text-muted-foreground size-8" aria-hidden="true" />
-        <Card.Title><h2 id="projects-heading">No project access yet</h2></Card.Title>
-        <Card.Description>
-          Project roles and project setup arrive in the next authorization package.
-        </Card.Description>
-      </Card.Header>
-    </Card.Root>
   {:else if failure}
     <Card.Root>
       <Card.Header>
