@@ -16,6 +16,7 @@ const contractShards = {
   projects: ['3_4', '3_5'],
   setup: ['3_6'],
   ingestion: ['3_6_ingestion'],
+  refresh: ['3_6_refresh'],
   credentials: ['5_3', '5_3_upgrade'],
   workflow: ['4_1', '4_3', '4_4'],
   'workflow-http': ['4_5', '4_6'],
@@ -385,9 +386,8 @@ async function freePort() {
 async function waitForPostgres() {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    const result = spawnSync('docker', ['exec', container, 'pg_isready', '-U', 'postgres'], {
-      cwd: root,
-      encoding: 'utf8',
+    const result = runBounded('docker', ['exec', container, 'pg_isready', '-U', 'postgres'], {
+      timeout: 5_000,
     });
     if (result.status === 0) return;
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -412,7 +412,9 @@ async function waitForHttp(port, process, output) {
       failWithServeOutput(`Manager stopped during startup with ${outcome}`, output);
     }
     try {
-      const live = await fetch(`http://127.0.0.1:${port}/health/live`);
+      const live = await fetch(`http://127.0.0.1:${port}/health/live`, {
+        signal: AbortSignal.timeout(3_000),
+      });
       if (live.status === 200) return;
     } catch {
       // The process may still be compiling or binding.
@@ -438,18 +440,12 @@ async function stopServe() {
 function cleanup() {
   const failures = [];
   if (containerCreated) {
-    const result = spawnSync('docker', ['rm', '--force', container], {
-      cwd: root,
-      stdio: 'ignore',
-    });
+    const result = runBounded('docker', ['rm', '--force', container], { timeout: 30_000 });
     if (result.error || result.status !== 0) failures.push(`container ${container}`);
     containerCreated = false;
   }
   if (networkCreated) {
-    const result = spawnSync('docker', ['network', 'rm', network], {
-      cwd: root,
-      stdio: 'ignore',
-    });
+    const result = runBounded('docker', ['network', 'rm', network], { timeout: 30_000 });
     if (result.error || result.status !== 0) failures.push(`network ${network}`);
     networkCreated = false;
   }
@@ -1514,7 +1510,7 @@ function runPostgresContracts(shard, testEnvironment) {
       : cases.filter(([, , contract]) => contractShards[shard].includes(contract));
   console.log(`Running ${selectedCases.length} PostgreSQL database contracts (${shard}).`);
 
-  const requiresTaskHttp = (milestone) => ['3_6_ingestion', '4_5', '4_6'].includes(milestone);
+  const requiresTaskHttp = (milestone) => ['3_6_refresh', '4_5', '4_6'].includes(milestone);
   const taskHttpContract = selectedCases.some(([, , milestone]) => requiresTaskHttp(milestone))
     ? buildTaskHttpContract()
     : undefined;
@@ -1522,7 +1518,7 @@ function runPostgresContracts(shard, testEnvironment) {
   // Keep the fixtures sequential on each disposable database.
   for (const [, name, milestone] of selectedCases) {
     console.log(`Running PostgreSQL contract ${name}.`);
-    const ingestionAndRefresh = milestone === '3_6_ingestion';
+    const browserRefresh = milestone === '3_6_refresh';
     const output = run(
       'cargo',
       [
@@ -1539,14 +1535,13 @@ function runPostgresContracts(shard, testEnvironment) {
         env: requiresTaskHttp(milestone)
           ? { ...testEnvironment, LINEX_TEST_TASK_HTTP_CONTRACT: taskHttpContract }
           : testEnvironment,
-        // The ingestion fixture runs three browser refresh scenarios on separate Manager pools.
-        timeout: ingestionAndRefresh ? 420_000 : 300_000,
+        timeout: ['3_6_ingestion', '3_6_refresh'].includes(milestone) ? 420_000 : 300_000,
       },
     );
     if (!output.includes('test result: ok. 1 passed;'))
       fail(`PostgreSQL contract ${name} did not execute`);
     if (
-      ingestionAndRefresh &&
+      browserRefresh &&
       output.match(/M4\.6 browser Plane refresh HTTP contract passed/g)?.length !== 3
     )
       fail('M4.6 browser Plane refresh HTTP scenarios did not all execute');

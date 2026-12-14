@@ -91,8 +91,10 @@ jobs:
             shard: projects
           - job: PostgreSQL project setup
             shard: setup
-          - job: PostgreSQL Plane ingestion and browser refresh
+          - job: PostgreSQL Plane ingestion
             shard: ingestion
+          - job: Manager Plane browser refresh
+            shard: refresh
           - job: PostgreSQL execution credentials
             shard: credentials
           - job: PostgreSQL workflow persistence

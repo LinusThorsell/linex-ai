@@ -502,6 +502,16 @@ async fn postgres_m3_6_contract() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires the pinned disposable PostgreSQL harness"]
 async fn postgres_m3_6_ingestion_contract() {
+    run_ingestion_scenario(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned disposable PostgreSQL harness"]
+async fn postgres_m3_6_refresh_contract() {
+    run_ingestion_scenario(true).await;
+}
+
+async fn run_ingestion_scenario(browser_refresh: bool) {
     let runtime = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
     let migration = required_test_url("LINEX_TEST_DATABASE_MIGRATION_URL");
     reset_schema(&migration).await;
@@ -543,14 +553,21 @@ async fn postgres_m3_6_ingestion_contract() {
         .unwrap()
         .resource
         .id;
+    let scenario = if browser_refresh {
+        ingestion_contract::Scenario::BrowserRefresh
+    } else {
+        ingestion_contract::Scenario::Ingestion {
+            foreign_organization: other.organization_id(),
+        }
+    };
     ingestion_contract::run(
         first.clone(),
         second.clone(),
         &migration,
         grant,
         owner,
-        other.organization_id(),
         trigger,
+        scenario,
     )
     .await;
     first.close().await;

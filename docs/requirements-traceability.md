@@ -228,7 +228,7 @@ evidence below. The guide's verification map covers the full acceptance scope.
 
 CI-01 secret-scanning evidence: `.gitleaks.toml` limits the credential-summary prose exception to the exact content, specification path, and generic-key rule. `tests/security/gitleaks.test.mjs`, run by `make check-secrets`, verifies line-number independence, rejects the same prose outside that path, and detects synthetic credentials alone, on the same line, and on an adjacent line. The target also scans Git history and the working tree with the pinned image.
 
-CI-01 runtime evidence: the [CI workflow](../.github/workflows/ci.yml) runs thirteen
+CI-01 runtime evidence: the [CI workflow](../.github/workflows/ci.yml) runs fourteen
 independent PostgreSQL jobs and three Playwright shards. The
 [CI test inventory](development/ci-test-inventory.md) maps each required check
 to its job. The [database harness](../tests/integration/postgres.mjs) validates
@@ -238,6 +238,8 @@ reports Playwright deadline failures. Verification uses `make lint check-targets
 `make test-integration`, `make test-walking-skeleton`, and `make test-e2e`.
 The execution credentials shard covers both M5.3 contracts, including the upgrade
 from migration 25.
+The ingestion and browser refresh contracts each qualify setup independently so a
+long refresh scenario cannot age the setup observation for the ingestion checks.
 The M3.6 database fixture checks GitHub request admission and rate accounting
 under the production setup lease. The GitHub adapter's protocol tests check the
 full request sequence.
@@ -565,7 +567,7 @@ on a different Manager. It verifies closure and a non-enumerating denial
 when the former Viewer presents the previously authorized replay position.
 
 For TASK-04, AUTH-05, and credential isolation, the M4.6 Plane refresh
-contract builds on qualified setup in `postgres_m3_6_ingestion_contract`.
+contract builds on qualified setup in `postgres_m3_6_refresh_contract`.
 It uses a live Developer session and the production runtime role on two
 Managers. It checks exact credential visibility, Viewer and stale-revision
 denial, a substituted response, a retained ineligible verdict, session

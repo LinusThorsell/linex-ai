@@ -276,7 +276,7 @@ async fn assert_trigger_cancellation(migration: &str, project: ProjectId) {
     let mut c = migration_connection(migration).await;
     let mut tx = c.begin().await.unwrap();
     tx.execute("ALTER TABLE linex.tasks DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_events DISABLE ROW LEVEL SECURITY; ALTER TABLE linex.task_transition_intents DISABLE ROW LEVEL SECURITY").await.unwrap();
-    let state: (String,String,String,String) = sqlx::query_as(
+    let state: (String,String,String,Option<String>) = sqlx::query_as(
         "SELECT t.lifecycle_state,e.reason_code,i.kind,t.work_item_eligibility FROM linex.tasks t
          JOIN linex.task_events e ON (e.organization_id,e.project_id,e.task_id,e.revision)=
               (t.organization_id,t.project_id,t.id,t.revision)
@@ -290,7 +290,7 @@ async fn assert_trigger_cancellation(migration: &str, project: ProjectId) {
             "canceled".into(),
             "trigger_removed".into(),
             "plane_clear_transient".into(),
-            "ineligible".into(),
+            Some("ineligible".into()),
         )
     );
     tx.rollback().await.unwrap();
@@ -494,8 +494,8 @@ pub(super) async fn run(
     migration: &str,
     grant: Grant,
     owner: OrganizationOwnerContext,
-    foreign_organization: OrganizationId,
     trigger: ExternalId,
+    scenario: Scenario,
 ) {
     let project = grant.scope().project_id().unwrap();
     let hash = Sha256::digest(
@@ -518,6 +518,27 @@ pub(super) async fn run(
         reads: 0.into(),
     });
     set_lifecycle(migration, project, "enabled").await;
+    let Scenario::Ingestion {
+        foreign_organization,
+    } = scenario
+    else {
+        let http_contract = std::env::var_os("LINEX_TEST_TASK_HTTP_CONTRACT")
+            .expect("the browser refresh harness supplies the Manager test binary");
+        assert_eq!(ingest(&a, hash, 1, ITEM, false).await, Ok(()));
+        let consumer = processor(first.clone(), raw, oracle.clone());
+        consumer.poll_once().await.unwrap();
+        accept_browser_start(
+            &first,
+            &second,
+            owner,
+            project,
+            migration,
+            (&a, hash, &consumer),
+            Some((&oracle.trigger, &http_contract)),
+        )
+        .await;
+        return;
+    };
 
     raw.fail_next.store(true, Ordering::SeqCst);
     assert_eq!(
@@ -556,7 +577,7 @@ pub(super) async fn run(
         project,
         migration,
         (&a, hash, &first_consumer),
-        &oracle.trigger,
+        None,
     )
     .await;
 
@@ -656,6 +677,13 @@ pub(super) async fn run(
     assert_eq!(visible, (0, 0));
     ordinary.commit().await.unwrap();
     set_lifecycle(migration, project, "draft").await;
+}
+
+pub(super) enum Scenario {
+    Ingestion {
+        foreign_organization: OrganizationId,
+    },
+    BrowserRefresh,
 }
 
 async fn newer_setup_invalidates_ticket(
@@ -853,7 +881,7 @@ async fn accept_browser_start(
     project: ProjectId,
     migration: &str,
     (intake, hash, consumer): (&PlaneIngestionService, [u8; 32], &PlaneDeliveryProcessor),
-    trigger: &ExternalId,
+    refresh: Option<(&ExternalId, &std::ffi::OsStr)>,
 ) {
     use linex_application::{
         StartTask, ViewProjectSourceContent,
@@ -919,8 +947,8 @@ async fn accept_browser_start(
     assert!(renewed.task.allowed_actions.contains(&action));
     assert_eq!(renewed.task.operational, details.task.operational);
 
-    if let Some(executable) = std::env::var_os("LINEX_TEST_TASK_HTTP_CONTRACT") {
-        qualify_browser_refresh(first, migration, owner, task.status, trigger, &executable).await;
+    if let Some((trigger, executable)) = refresh {
+        qualify_browser_refresh(first, migration, owner, task.status, trigger, executable).await;
         return;
     }
 
