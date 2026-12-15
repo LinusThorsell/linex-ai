@@ -42,6 +42,7 @@ The walking skeleton uses `make test-walking-skeleton`.
 | Credentials                   | M5.4                                    | Two-pool secret registry, settings and execution pins, key rotation, revoked use and queue reconciliation                                                        |
 | Credentials                   | M5.4 upgrade                            | Migration 28 preserves preexisting settings and executions and keeps unresolved references ineligible                                                            |
 | Credentials                   | M5.5                                    | Populated migration 29 upgrade, Owner-approved target, delayed authority and version fences, exact namespace match, and two-pool OCI admission versus revocation |
+| Credentials                   | M5.6                                    | Exact stage pins, stale routing and fences, two-pool version revocation, and metadata-only audit.                                                                |
 | Workflow                      | M4.1                                    | Execution persistence, immutable records, assignment identities, and scoped references                                                                           |
 | Workflow                      | M4.3                                    | Transactional state transitions, revisions, and task and execution fencing                                                                                       |
 | Workflow                      | M4.4                                    | Durable jobs, retry and lease behavior, competing claims, and stale fences                                                                                       |
@@ -103,3 +104,14 @@ The isolated TLS registry and disposable rootless Docker contract is opt-in.
 Run `nix-shell --run 'node tests/contract/oci/rootless.mjs'` on Linux with
 Docker, user namespaces, and a local daemon that can start the nested test
 runtime. The fixture uses synthetic TLS and credential material.
+
+The M5.6 unit job runs the real Linux child contract in
+`crates/manager/tests/stage_environment.rs`, plus application batch validation
+and Supervisor redaction tests. Use
+`nix-shell --run 'cargo test --locked -p linex-manager --test stage_environment'`
+for the focused process contract. The credentials job runs
+`postgres_m5_6_contract` in its disposable database. On the baseline
+[CI run](https://github.com/LinusThorsell/linex-ai/actions/runs/49521270313),
+the credentials job took 9 minutes 2 seconds and Unit tests took 3 minutes
+24 seconds including setup. M5.6 adds one short database contract and two
+process contract cases to those existing jobs.

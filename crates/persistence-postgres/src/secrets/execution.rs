@@ -5,6 +5,7 @@ use linex_application::{
     connections::{CredentialEncryption, EncryptedCredential},
     secrets::{
         AdmittedSecret, ExecutionSecretRepository, SecretUse, SecretUseFailure as Failure, binding,
+        environment::validate_environment_bindings,
     },
 };
 use linex_domain::{AuditEventId, SecretId, SecretVersionId, project_settings::EnvironmentStage};
@@ -183,6 +184,9 @@ async fn decrypt(
             environment_name: row.try_get("environment_name").map_err(unavailable)?,
             material,
         });
+    }
+    if matches!(requested, SecretUse::Environment(_)) {
+        validate_environment_bindings(&admitted)?;
     }
     Ok(admitted)
 }

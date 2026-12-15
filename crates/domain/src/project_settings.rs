@@ -102,6 +102,16 @@ pub struct EffectiveScript {
     pub body: String,
     pub timeout_seconds: u32,
 }
+/// Conservative POSIX names shared by settings validation and stage delivery.
+#[must_use]
+pub fn valid_environment_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name.bytes().enumerate().all(|(index, byte)| {
+            byte == b'_' || byte.is_ascii_alphabetic() || (index > 0 && byte.is_ascii_digit())
+        })
+}
+
 /// Reference metadata only. Current grant authority is checked independently.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -351,12 +361,7 @@ impl ProjectSettings {
             reference.stages.sort_unstable();
             reference.stages.dedup();
             if let Some(name) = &reference.environment_name {
-                if name.is_empty()
-                    || name.len() > 128
-                    || !name.bytes().enumerate().all(|(i, b)| {
-                        b == b'_' || b.is_ascii_alphabetic() || (i > 0 && b.is_ascii_digit())
-                    })
-                {
+                if !valid_environment_name(name) {
                     return Err(invalid("secrets"));
                 }
             } else if !reference.stages.is_empty() {

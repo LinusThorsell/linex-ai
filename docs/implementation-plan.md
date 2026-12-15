@@ -1734,6 +1734,41 @@ and its failure contract, and OpenAPI generation and drift checks. All 107
 browser cases passed across the three CI shards, including the keyboard and
 accessibility check for explicit OCI testing.
 
+### M5.6 implementation record — complete
+
+M5.6 builds on M5.5 from PR #24 (`9cd02be`). The Supervisor contract requests
+fresh admission for exactly one stage. PostgreSQL rechecks the tenant, pinned
+settings, grant generation, version, assignment, and fence under the existing
+locks. Environment batches are all-or-nothing. The existing metadata audit
+records admission or denial. Only successful OS spawn creates a Supervisor
+launch receipt. The freeze manifest now pins the merged migration 29 bytes
+and executable binding. Migrations 1–29 are byte-identical to main. There is
+no new SQL migration.
+
+The trusted process adapter clears inherited environment variables and applies
+an approved baseline and the stage bindings to the child. It returns only
+sanitized stdout and stderr plus safe status, suppresses unsanitizable text,
+and rejects sensitive artifact paths before lookup. The existing settings
+warning and metadata-only projections remain the user-facing boundary.
+[ADR-0042](adr/0042-stage-environment-and-output-boundary.md) records limits,
+encoding behavior and residual exposure. The
+[traceability record](requirements-traceability.md#m56-stage-environment-evidence)
+names the verification cases.
+
+M6.3 provisions the agent identity and Supervisor, M6.4 provides the current
+generation and environment-audience capability verifier, M7.3 owns the full
+stage lifecycle, and M7.5 owns durable logs, evidence and artifact plumbing.
+Production worker delivery remains disabled pending M6.4.
+A fenced assignment cannot obtain a fresh app-stop admission. M7.3 owns
+the mandatory cleanup path when a stage is refused.
+
+Root Nix verification passed the focused stage and HTTP contracts, formatting,
+lint, unit tests, all 29 PostgreSQL contracts and four HTTP verticals, the
+walking skeleton, and the migration byte and binding checks. The real Linux
+child contract verified all five stages, default-none behavior, empty values,
+and separation from the parent environment, process arguments, stdin, and
+the project directory.
+
 ## Milestone 6 — Hetzner workers
 
 | Package                                                                      | Relevant spec           | Dependencies          | Concrete deliverables                                                                                                                                                                                                                                                                  | Required tests                                                                                                                                                                                              | Completion criteria                                                                                                                                                                                           | Security implications                                                                                                                                                                 |
