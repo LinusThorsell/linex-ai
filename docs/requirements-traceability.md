@@ -551,6 +551,10 @@ for package status.
 | OPS-03           | Stop claim intake, bound cleanup drain and recover the same identity after safe release or lease expiry                             | Manager lifecycle tests and process-level lease recovery                                                                             |
 | SCALE-01         | Indexed due dispatch with bounded results and an exact job claim by tenant and identity                                             | Unforced runtime-role dispatch and lease-recovery plans over 10,000 retained tasks                                                   |
 
+The M4.4 contract expires the lease after PostgreSQL confirms that finalization
+or renewal is waiting on the fixture's job row lock. Run it in the workflow
+shard with `POSTGRES_TEST_SHARD=workflow make test-integration`.
+
 ### M4.5 provider outbox and reconciliation
 
 Migration 20 and [ADR-0027](adr/0027-transactional-provider-outbox.md) extend the
