@@ -763,3 +763,6 @@ async fn postgres_m5_3_upgrade_contract() {
             .unwrap();
     assert_eq!(pinned, None);
 }
+
+#[path = "secret_use_tests.rs"]
+mod secret_use;

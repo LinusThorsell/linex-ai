@@ -219,11 +219,17 @@ async fn reconcile_task(
     ) {
         return Ok(());
     }
-    let next = queued_scheduling(
-        current.scheduling,
-        project_is_enabled(tx, scope).await?,
-        pause,
-    );
+    let available = super::secrets::queued_settings_ready(tx, scope, id).await?;
+    let next = if available {
+        let baseline = if current.scheduling.reason == Some(PauseReason::SecretUnavailable) {
+            TaskScheduling::ELIGIBLE
+        } else {
+            current.scheduling
+        };
+        queued_scheduling(baseline, project_is_enabled(tx, scope).await?, pause)
+    } else {
+        TaskScheduling::paused(PauseReason::SecretUnavailable, None)
+    };
     if current.scheduling != next {
         let observation = TaskObservation {
             route: TaskRoute {

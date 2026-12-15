@@ -9,6 +9,7 @@ mod queries;
 #[cfg(test)]
 pub(crate) use queries::explain_list;
 mod records;
+mod secrets;
 mod transitions;
 use crate::{
     PostgresPersistence,

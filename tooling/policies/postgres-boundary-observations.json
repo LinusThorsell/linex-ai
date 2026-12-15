@@ -4,7 +4,7 @@
   "authority": "tooling/policies/postgres-boundary-policy.json",
   "catalog_references": [
     {
-      "line": 1353,
+      "line": 1438,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.can_access_organization(uuid)/function": 1
@@ -12,7 +12,7 @@
       "text_sha256": "5783f5add9dfecab0fcd9d2e206655564ac7a248a54e830d36b25741db89eb4c"
     },
     {
-      "line": 1357,
+      "line": 1442,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -20,7 +20,7 @@
       "text_sha256": "024aa42cde93148df257ec3eb4f4e1534d401be5fcaa2f8d22976bdbce14421e"
     },
     {
-      "line": 1361,
+      "line": 1446,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_can_access_user(uuid)/function": 1
@@ -28,7 +28,7 @@
       "text_sha256": "f4bf15b466ab7696c0e3be1c09df4f88c5a7509f12bff1d9bf72aa5a03a8afef"
     },
     {
-      "line": 1365,
+      "line": 1450,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_is_valid()/function": 1
@@ -36,7 +36,7 @@
       "text_sha256": "2654b870a920a8968590446ff891d5c8df2313b2262016a5fc5b683ea80ad36e"
     },
     {
-      "line": 1369,
+      "line": 1454,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_organization_id()/function": 1
@@ -44,7 +44,7 @@
       "text_sha256": "237023c279d1a6c317418fe4120c0ce297cbd4a828fbd6f53cb12264e90e324c"
     },
     {
-      "line": 1373,
+      "line": 1458,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_id()/function": 1
@@ -52,7 +52,7 @@
       "text_sha256": "c84df542b82d501a194d558b4e495dd4fa883cedad1b8d517a19b2bee1acaf9a"
     },
     {
-      "line": 1377,
+      "line": 1462,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 1
@@ -60,7 +60,7 @@
       "text_sha256": "3b942ab494740989eddb71cb99f856fd74b61425e6e68c888ef0cc0bfb3df25f"
     },
     {
-      "line": 1381,
+      "line": 1466,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_has_project_access(uuid,uuid)/function": 1
@@ -68,7 +68,7 @@
       "text_sha256": "86c13e278b21ba71649a89d5365f2b19da6efe5ee0e2af71e4f3bfb8e38c43b4"
     },
     {
-      "line": 1385,
+      "line": 1470,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_member(uuid)/function": 1
@@ -76,7 +76,7 @@
       "text_sha256": "4934ce26256dfadf412b2aa455b2794fb4bb2e5b8d75d6dbce0fc61587860296"
     },
     {
-      "line": 1389,
+      "line": 1474,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.current_user_is_owner(uuid)/function": 1
@@ -84,7 +84,7 @@
       "text_sha256": "78143e6f53284fbe8b7c8faf1f9b332c555a4e8b44ca90067ca3551fee8a7315"
     },
     {
-      "line": 1393,
+      "line": 1478,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1
@@ -92,7 +92,7 @@
       "text_sha256": "a862fe2d2a0e468ea07d3399708036a094aa97292676a8c09eee737057e48c4c"
     },
     {
-      "line": 1680,
+      "line": 1765,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -120,15 +120,15 @@
       "text_sha256": "4719d8425ea5a207fa23f406e6b68bb19a2ed9f78681aa43960be178457d7cdd"
     },
     {
-      "line": 1960,
+      "line": 2049,
       "path": "crates/persistence-postgres/src/compatibility.rs",
       "references": {
         "linex.context_user_is_active()/function": 2
       },
-      "text_sha256": "a391c5d59e5a4523d582a7b3ed59467b58886839351ceddf47bcf01d3847c3d5"
+      "text_sha256": "4e36bcc66b331816db2a95e21894fe51a0f6ccf026cc72daa63243ea4d8bdc85"
     },
     {
-      "line": 225,
+      "line": 228,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.try_uuid_v7(text)/function": 1,
@@ -146,7 +146,7 @@
       "text_sha256": "b0d2372228ba1a1c5b045d3a0d43c45bc7e98c5a407c8a91b402673906e85fd3"
     },
     {
-      "line": 1088,
+      "line": 1091,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_organization_id()/function": 4,
@@ -157,7 +157,7 @@
       "text_sha256": "dc5e248f1ae15474a55593e3928f84202aead517ca5066df93a298e10b436e7b"
     },
     {
-      "line": 1132,
+      "line": 1135,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -165,7 +165,7 @@
       "text_sha256": "1e32e60860b08788bc6f4d1bdbc219cc1f5fc650ef26d8bfe45b7c6e1c831957"
     },
     {
-      "line": 1136,
+      "line": 1139,
       "path": "tests/integration/postgres.mjs",
       "references": {
         "linex.context_bootstrap_operation()/function": 1
@@ -2931,6 +2931,174 @@
       "name": "github_installation_discoveries_writer_update",
       "table": "linex.github_installation_discoveries",
       "version": 27
+    },
+    {
+      "definition_sha256": "55212291e9afc06a86952a6360e34b968f17cdde6af7cfe1adf92b6fbaba5abb",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "project_secret_grants_read",
+      "table": "linex.project_secret_grants",
+      "version": 28
+    },
+    {
+      "definition_sha256": "489316e8c0e1850ac46f0c79ac76bd91b32f2efec7b767dc777aac5159f013b1",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "project_secret_grants_manage",
+      "table": "linex.project_secret_grants",
+      "version": 28
+    },
+    {
+      "definition_sha256": "14a66c4538470551ceb1f6453c18007e8501bcf3002a1d6edf3069a89e84589b",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "organization_secrets_manage",
+      "table": "linex.organization_secrets",
+      "version": 28
+    },
+    {
+      "definition_sha256": "4a9331ad20e1e7f6ede50c7271820fee81ab6410d7061570a8be76dd14e3939e",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "organization_secrets_grant_read",
+      "table": "linex.organization_secrets",
+      "version": 28
+    },
+    {
+      "definition_sha256": "e595cce672b79f9380c9816d96a4ebc6ae384cd43245f5d440d0a3a30181937f",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_versions_manage",
+      "table": "linex.secret_value_versions",
+      "version": 28
+    },
+    {
+      "definition_sha256": "560fe07e9d7637d4ed91844f68b4e5133da538e417b341a200333cbc9c03b7e5",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_versions_grant_read",
+      "table": "linex.secret_value_versions",
+      "version": 28
+    },
+    {
+      "definition_sha256": "96cba0d7c69edfea168729ab390b95aa16efb444ce837f109563f58874736172",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_envelopes_insert",
+      "table": "linex.secret_value_envelopes",
+      "version": 28
+    },
+    {
+      "definition_sha256": "7bc911522080be55bdc7bc1ed8836c58a12c9a0ecd4acd9c3ab652d089776729",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_envelopes_rotation_read",
+      "table": "linex.secret_value_envelopes",
+      "version": 28
+    },
+    {
+      "definition_sha256": "c2713c80984b1f5bd67af45683fd69f0821a9c038305e557fdc05ba35c7e21c2",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_envelopes_rotation_write",
+      "table": "linex.secret_value_envelopes",
+      "version": 28
+    },
+    {
+      "definition_sha256": "8b5ef1a388a2a966f3f3c30b824abcc1e69c864f80fc389b8022c88b598d352c",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "settings_secret_references_configuration",
+      "table": "linex.settings_secret_references",
+      "version": 28
+    },
+    {
+      "definition_sha256": "90df0a3788236dd21db71cf0da9f9b522cc526038a2f2e1b3feed9a325d7549d",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "settings_secret_references_manager",
+      "table": "linex.settings_secret_references",
+      "version": 28
+    },
+    {
+      "definition_sha256": "89214a025993822df756d0830ff9efce45772b92c19eeab0907c9b72be929228",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "execution_secret_pins_manager",
+      "table": "linex.execution_secret_pins",
+      "version": 28
+    },
+    {
+      "definition_sha256": "520b5f877da880a669a7b37c87bdb793a068a6222010efe74ffb33a93ecabc8e",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "settings_secret_context_configuration",
+      "table": "linex.settings_secret_context",
+      "version": 28
+    },
+    {
+      "definition_sha256": "965b9de0d40bdb098287f6153541d785ebab33ef1e77304b4dba9cddd868e279",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "settings_secret_context_manager",
+      "table": "linex.settings_secret_context",
+      "version": 28
+    },
+    {
+      "definition_sha256": "ab6078cd2b8640d6962a632227dcd4234076bfea68be9cf65e037740cd6993a6",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "execution_secret_pins_authorized_insert",
+      "table": "linex.execution_secret_pins",
+      "version": 28
+    },
+    {
+      "definition_sha256": "eb439ec65c2de897e13ea38aed3c94e6b1634b0d90393fb20bf0262f02704a87",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_envelopes_execution",
+      "table": "linex.secret_value_envelopes",
+      "version": 28
+    },
+    {
+      "definition_sha256": "37c5e766dafca3ed1e5af71ccc1168fa1c6f7c526ed9b0c4a9b1d87368fe7869",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "audit_secret_execution_use",
+      "table": "linex.audit_events",
+      "version": 28
     }
   ],
   "routine_definitions": [
@@ -7134,6 +7302,174 @@
       "name": "github_installation_discoveries_writer_update",
       "table": "linex.github_installation_discoveries",
       "version": 27
+    },
+    {
+      "definition_sha256": "55212291e9afc06a86952a6360e34b968f17cdde6af7cfe1adf92b6fbaba5abb",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "project_secret_grants_read",
+      "table": "linex.project_secret_grants",
+      "version": 28
+    },
+    {
+      "definition_sha256": "489316e8c0e1850ac46f0c79ac76bd91b32f2efec7b767dc777aac5159f013b1",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "project_secret_grants_manage",
+      "table": "linex.project_secret_grants",
+      "version": 28
+    },
+    {
+      "definition_sha256": "14a66c4538470551ceb1f6453c18007e8501bcf3002a1d6edf3069a89e84589b",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "organization_secrets_manage",
+      "table": "linex.organization_secrets",
+      "version": 28
+    },
+    {
+      "definition_sha256": "4a9331ad20e1e7f6ede50c7271820fee81ab6410d7061570a8be76dd14e3939e",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "organization_secrets_grant_read",
+      "table": "linex.organization_secrets",
+      "version": 28
+    },
+    {
+      "definition_sha256": "e595cce672b79f9380c9816d96a4ebc6ae384cd43245f5d440d0a3a30181937f",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_versions_manage",
+      "table": "linex.secret_value_versions",
+      "version": 28
+    },
+    {
+      "definition_sha256": "560fe07e9d7637d4ed91844f68b4e5133da538e417b341a200333cbc9c03b7e5",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_versions_grant_read",
+      "table": "linex.secret_value_versions",
+      "version": 28
+    },
+    {
+      "definition_sha256": "96cba0d7c69edfea168729ab390b95aa16efb444ce837f109563f58874736172",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_envelopes_insert",
+      "table": "linex.secret_value_envelopes",
+      "version": 28
+    },
+    {
+      "definition_sha256": "7bc911522080be55bdc7bc1ed8836c58a12c9a0ecd4acd9c3ab652d089776729",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_envelopes_rotation_read",
+      "table": "linex.secret_value_envelopes",
+      "version": 28
+    },
+    {
+      "definition_sha256": "c2713c80984b1f5bd67af45683fd69f0821a9c038305e557fdc05ba35c7e21c2",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_envelopes_rotation_write",
+      "table": "linex.secret_value_envelopes",
+      "version": 28
+    },
+    {
+      "definition_sha256": "8b5ef1a388a2a966f3f3c30b824abcc1e69c864f80fc389b8022c88b598d352c",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "settings_secret_references_configuration",
+      "table": "linex.settings_secret_references",
+      "version": 28
+    },
+    {
+      "definition_sha256": "90df0a3788236dd21db71cf0da9f9b522cc526038a2f2e1b3feed9a325d7549d",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "settings_secret_references_manager",
+      "table": "linex.settings_secret_references",
+      "version": 28
+    },
+    {
+      "definition_sha256": "89214a025993822df756d0830ff9efce45772b92c19eeab0907c9b72be929228",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "execution_secret_pins_manager",
+      "table": "linex.execution_secret_pins",
+      "version": 28
+    },
+    {
+      "definition_sha256": "520b5f877da880a669a7b37c87bdb793a068a6222010efe74ffb33a93ecabc8e",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "settings_secret_context_configuration",
+      "table": "linex.settings_secret_context",
+      "version": 28
+    },
+    {
+      "definition_sha256": "965b9de0d40bdb098287f6153541d785ebab33ef1e77304b4dba9cddd868e279",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "settings_secret_context_manager",
+      "table": "linex.settings_secret_context",
+      "version": 28
+    },
+    {
+      "definition_sha256": "ab6078cd2b8640d6962a632227dcd4234076bfea68be9cf65e037740cd6993a6",
+      "helpers": [
+        "linex.context_is_valid",
+        "linex.context_organization_id",
+        "linex.context_user_id",
+        "linex.context_user_is_active",
+        "linex.current_user_is_owner"
+      ],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "execution_secret_pins_authorized_insert",
+      "table": "linex.execution_secret_pins",
+      "version": 28
+    },
+    {
+      "definition_sha256": "eb439ec65c2de897e13ea38aed3c94e6b1634b0d90393fb20bf0262f02704a87",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "secret_value_envelopes_execution",
+      "table": "linex.secret_value_envelopes",
+      "version": 28
+    },
+    {
+      "definition_sha256": "37c5e766dafca3ed1e5af71ccc1168fa1c6f7c526ed9b0c4a9b1d87368fe7869",
+      "helpers": ["linex.context_is_valid", "linex.context_organization_id"],
+      "migration": "migrations/00000000000028_project_secret_registry.sql",
+      "name": "audit_secret_execution_use",
+      "table": "linex.audit_events",
+      "version": 28
     }
   ],
   "rust_call_sites": [],

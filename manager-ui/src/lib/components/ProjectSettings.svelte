@@ -16,7 +16,10 @@
     loadProjectSettingsHistory,
     replaceProjectSettings,
   } from '$lib/api/project-settings';
+  import { loadSecretGrants } from '$lib/api/secrets';
+  import ProjectSecretApprovals from './ProjectSecretApprovals.svelte';
   import type {
+    ProjectSecretGrantResponse,
     CurrentUserResponse,
     CurrentOrganizationResponse,
     OrganizationResponse,
@@ -70,6 +73,12 @@
   let success = $state<string>();
   let discardOpen = $state(false);
   let secretRows = $state<{ key: number; value: SecretReferenceDto }[]>([]);
+  let grants = $state.raw<ProjectSecretGrantResponse[]>([]);
+  let grantCursor = $state<string>();
+  const managesGrants = $derived(
+    administrative ||
+      organizations.some((item) => item.id === organizationId && item.role === 'owner'),
+  );
   let secretKey = 0;
   let generation = 0;
   const busy = $derived(loading || pending !== undefined);
@@ -109,6 +118,8 @@
     nextCursor = undefined;
     selectedRevision = undefined;
     secretRows = [];
+    grants = [];
+    grantCursor = undefined;
     pending = undefined;
     failure = undefined;
     serverField = undefined;
@@ -161,6 +172,7 @@
     }
     history = revisions.value.items;
     nextCursor = revisions.value.next_cursor ?? undefined;
+    await loadGrants(scope);
   }
   async function initialize() {
     generation += 1;
@@ -391,6 +403,9 @@
         (row) =>
           !uuid.test(row.value.grant_id) ||
           !uuid.test(row.value.version_id) ||
+          (grants.find((item) => item.id === row.value.grant_id)?.scope.kind ===
+            'agent_environment' &&
+            !row.value.environment_name) ||
           (row.value.environment_name != null &&
             !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(row.value.environment_name)) ||
           (!row.value.environment_name && row.value.stages.length > 0),
@@ -410,12 +425,15 @@
           const stages = [...new Set(reference.stages)].sort().join(',');
           const previousStages = [...new Set(previous.stages)].sort().join(',');
           const exactDuplicate = sameBinding && sameEnvironment && stages === previousStages;
+          const conflictingRegistryVersion =
+            reference.environment_name === null &&
+            previous.environment_name === null &&
+            reference.grant_id === previous.grant_id;
           const conflictingStage =
-            !sameBinding &&
             reference.environment_name !== null &&
             sameEnvironment &&
             reference.stages.some((stage) => previous.stages.includes(stage));
-          return exactDuplicate || conflictingStage;
+          return exactDuplicate || conflictingRegistryVersion || conflictingStage;
         }),
       )
     )
@@ -499,6 +517,59 @@
   function machineField(key: keyof MachineSelectionDto, event: Event) {
     if (draft?.machine.mode === 'override' && draft.machine.value)
       draft.machine.value[key] = (event.currentTarget as HTMLInputElement).value;
+  }
+  async function loadGrants(scope: Scope, after?: string) {
+    const response = await loadSecretGrants(scope, scope.projectId, after);
+    if (!current(scope)) return;
+    if (response.ok) {
+      grants = after
+        ? [
+            ...grants,
+            ...response.value.items.filter((item) => !grants.some((row) => row.id === item.id)),
+          ]
+        : response.value.items;
+      grantCursor = response.value.next_cursor ?? undefined;
+    } else {
+      rejected(response, scope);
+    }
+  }
+  async function grantChanged(revoked: boolean) {
+    const scope = capture();
+    if (revoked) {
+      const response = await loadProjectSettings(
+        scope.organizationId,
+        scope.projectId,
+        scope.access,
+      );
+      if (!current(scope)) return;
+      if (!response.ok) {
+        rejected(response, scope);
+        return;
+      }
+      if (response.value.head?.id === saved?.head?.id) saved = response.value;
+      else failure = safeApiFailure({ error: { code: 'revision_conflict' } });
+    }
+    await loadGrants(scope);
+  }
+  async function moreGrants() {
+    if (busy || !grantCursor) return;
+    const scope = capture();
+    pending = 'more-grants';
+    await loadGrants(scope, grantCursor);
+    if (current(scope)) pending = undefined;
+  }
+  function changeGrant(row: (typeof secretRows)[number], event: Event) {
+    const grantId = (event.currentTarget as HTMLSelectElement).value;
+    const grant = grants.find((item) => item.id === grantId);
+    row.value = {
+      grant_id: grantId,
+      version_id: grant?.secret.current_version_id ?? '',
+      environment_name: grant?.scope.kind === 'agent_environment' ? '' : null,
+      stages: [],
+    };
+  }
+  function grantLabel(grant: ProjectSecretGrantResponse) {
+    return `${grant.secret.display_name} (${grant.id})`;
   }
   function addSecret() {
     if (secretRows.length < 100)
@@ -868,8 +939,7 @@
       <Card.Root
         ><Card.Header
           ><Card.Title><h2>Secret references and stages</h2></Card.Title><Card.Description
-            >References and metadata only. Enter no secret values. References remain unverified
-            until the secret registry can independently authorize grants and versions.</Card.Description
+            >Attach an approved project grant and select its exact value version.</Card.Description
           ></Card.Header
         ><Card.Content
           ><Field.Group>
@@ -877,76 +947,109 @@
               ><Alert.Title>Agent-accessible values can be exfiltrated</Alert.Title
               ><Alert.Description
                 >For every selected stage, malicious repository code or Codex can read and
-                exfiltrate the environment value. Stages start unselected. Saving a reference does
-                not authorize access or satisfy project readiness.</Alert.Description
+                exfiltrate the environment value. Stages start unselected.</Alert.Description
               ></Alert.Root
             >
             {#if errors.secrets}<Field.Error>{errors.secrets}</Field.Error>{/if}
-            {#each secretRows as row (row.key)}<Field.Set
+            {#each secretRows as row (row.key)}
+              {@const grant = grants.find((item) => item.id === row.value.grant_id)}
+              <Field.Set
                 ><Field.Legend>Secret reference {row.key}</Field.Legend><Field.Group>
-                  <Field.Field
-                    ><Field.Label for={`secret-grant-${row.key}`}
-                      >Grant reference ID {row.key}</Field.Label
-                    ><Input
+                  <Field.Field>
+                    <Field.Label for={`secret-grant-${row.key}`}
+                      >Approved grant for reference {row.key}</Field.Label
+                    >
+                    <NativeSelect.Root
                       id={`secret-grant-${row.key}`}
-                      bind:value={row.value.grant_id}
+                      value={row.value.grant_id}
+                      onchange={(event) => changeGrant(row, event)}
                       disabled={busy}
                       required
-                      pattern={uuid.source}
-                      aria-invalid={!!errors.secrets}
-                    /></Field.Field
-                  >
-                  <Field.Field
-                    ><Field.Label for={`secret-version-${row.key}`}
-                      >Secret version reference ID {row.key}</Field.Label
-                    ><Input
-                      id={`secret-version-${row.key}`}
-                      bind:value={row.value.version_id}
-                      disabled={busy}
-                      required
-                      pattern={uuid.source}
-                      aria-invalid={!!errors.secrets}
-                    /></Field.Field
-                  >
-                  <Field.Field
-                    ><Field.Label for={`secret-env-${row.key}`}
-                      >Environment name {row.key} (optional)</Field.Label
-                    ><Input
-                      id={`secret-env-${row.key}`}
-                      value={row.value.environment_name ?? ''}
-                      oninput={(event) => {
-                        row.value.environment_name = optionalText(event);
-                      }}
-                      disabled={busy}
-                      maxlength={128}
-                      pattern="[A-Za-z_][A-Za-z0-9_]*"
-                      aria-invalid={!!errors.secrets}
-                    /><Field.Description
-                      >Leave empty with no stages for a registry grant reference.</Field.Description
-                    ></Field.Field
-                  >
-                  <Field.Set
-                    ><Field.Legend>Agent-accessible stages for reference {row.key}</Field.Legend
-                    ><Field.Group
-                      >{#each stages as stage (stage.key)}<Field.Field
-                          ><Field.Label for={`secret-stage-${row.key}-${stage.key}`}
-                            >{stage.label} access for reference {row.key}</Field.Label
-                          ><NativeSelect.Root
-                            id={`secret-stage-${row.key}-${stage.key}`}
-                            value={row.value.stages.includes(stage.key) ? 'selected' : 'none'}
-                            onchange={(event) => stageChanged(row, stage.key, event)}
-                            disabled={busy}
-                            ><NativeSelect.Option value="none">Not selected</NativeSelect.Option
-                            ><NativeSelect.Option value="selected"
-                              >Grant to stage</NativeSelect.Option
-                            ></NativeSelect.Root
-                          >{#if row.value.stages.includes(stage.key)}<Field.Description
-                              >Warning: repository code or Codex in {stage.label} can read and exfiltrate
-                              this value.</Field.Description
-                            >{/if}</Field.Field
-                        >{/each}</Field.Group
-                    ></Field.Set
-                  >
+                    >
+                      <NativeSelect.Option value="">Choose a project grant</NativeSelect.Option>
+                      {#if row.value.grant_id && !grant}
+                        <NativeSelect.Option value={row.value.grant_id}
+                          >Previous grant ({row.value.grant_id})</NativeSelect.Option
+                        >
+                      {/if}
+                      {#each grants as available (available.id)}
+                        <NativeSelect.Option
+                          value={available.id}
+                          disabled={!available.secret.current_version_id}
+                          >{grantLabel(available)}</NativeSelect.Option
+                        >
+                      {/each}
+                    </NativeSelect.Root>
+                  </Field.Field>
+                  {#if row.value.version_id}
+                    <Field.Field>
+                      <Field.Label for={`secret-version-${row.key}`}
+                        >Pinned version for reference {row.key}</Field.Label
+                      >
+                      <NativeSelect.Root
+                        id={`secret-version-${row.key}`}
+                        bind:value={row.value.version_id}
+                        disabled={busy}
+                        required
+                      >
+                        {#if row.value.version_id !== grant?.secret.current_version_id}
+                          <NativeSelect.Option value={row.value.version_id}
+                            >Retained version ({row.value.version_id})</NativeSelect.Option
+                          >
+                        {/if}
+                        {#if grant?.secret.current_version_id}
+                          <NativeSelect.Option value={grant.secret.current_version_id}
+                            >Current version ({grant.secret
+                              .current_version_id})</NativeSelect.Option
+                          >
+                        {/if}
+                      </NativeSelect.Root>
+                    </Field.Field>
+                  {/if}
+                  {#if grant?.scope.kind === 'agent_environment' || row.value.environment_name !== null}
+                    <Field.Field
+                      ><Field.Label for={`secret-env-${row.key}`}
+                        >Environment name {row.key}</Field.Label
+                      ><Input
+                        id={`secret-env-${row.key}`}
+                        value={row.value.environment_name ?? ''}
+                        oninput={(event) => {
+                          row.value.environment_name = optionalText(event);
+                        }}
+                        disabled={busy}
+                        maxlength={128}
+                        pattern="[A-Za-z_][A-Za-z0-9_]*"
+                        aria-invalid={!!errors.secrets}
+                      /><Field.Description
+                        >Use letters, digits and underscores, beginning with a letter or underscore.</Field.Description
+                      ></Field.Field
+                    >
+                    <Field.Set
+                      ><Field.Legend>Agent-accessible stages for reference {row.key}</Field.Legend
+                      ><Field.Group
+                        >{#each stages as stage (stage.key)}<Field.Field
+                            ><Field.Label for={`secret-stage-${row.key}-${stage.key}`}
+                              >{stage.label} access for reference {row.key}</Field.Label
+                            ><NativeSelect.Root
+                              id={`secret-stage-${row.key}-${stage.key}`}
+                              value={row.value.stages.includes(stage.key) ? 'selected' : 'none'}
+                              onchange={(event) => stageChanged(row, stage.key, event)}
+                              disabled={busy}
+                              ><NativeSelect.Option value="none">Not selected</NativeSelect.Option
+                              ><NativeSelect.Option
+                                value="selected"
+                                disabled={grant?.scope.kind === 'agent_environment' &&
+                                  !(grant.scope.stages ?? []).includes(stage.key)}
+                                >Grant to stage</NativeSelect.Option
+                              ></NativeSelect.Root
+                            >{#if row.value.stages.includes(stage.key)}<Field.Description
+                                >Warning: repository code or Codex in {stage.label} can read and exfiltrate
+                                this value.</Field.Description
+                              >{/if}</Field.Field
+                          >{/each}</Field.Group
+                      ></Field.Set
+                    >
+                  {/if}
                   <Button
                     type="button"
                     variant="outline"
@@ -963,8 +1066,14 @@
             type="button"
             variant="outline"
             onclick={addSecret}
-            disabled={busy || secretRows.length >= 100}>Add secret reference</Button
-          ></Card.Footer
+            disabled={busy || !grants.length || secretRows.length >= 100}
+            >Add secret reference</Button
+          >{#if grantCursor}<Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onclick={moreGrants}>Load more approved grants</Button
+            >{/if}</Card.Footer
         ></Card.Root
       >
       {#if Object.keys(errors).length}<p role="alert" class="text-destructive">
@@ -986,6 +1095,22 @@
         >
       </div>
     </form>
+    {#if managesGrants}
+      <ProjectSecretApprovals
+        {organizationId}
+        {projectId}
+        access={projectAccess}
+        revision={saved.revision}
+        {grants}
+        {stages}
+        disabled={busy}
+        captureCurrent={() => {
+          const scope = capture();
+          return () => current(scope);
+        }}
+        onchanged={grantChanged}
+      />
+    {/if}
     <Card.Root
       ><Card.Header
         ><Card.Title><h2>Revision history</h2></Card.Title><Card.Description

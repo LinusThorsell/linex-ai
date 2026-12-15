@@ -61,6 +61,8 @@ pub enum IdempotencyOperation {
     MembershipAdd,
     ProjectRoleAddOwner,
     ProjectRoleAddAdministrator,
+    SecretCreate,
+    SecretGrantCreate,
 }
 
 impl IdempotencyOperation {
@@ -71,6 +73,8 @@ impl IdempotencyOperation {
             Self::MembershipAdd => "membership.add",
             Self::ProjectRoleAddOwner => "project_role.add.owner",
             Self::ProjectRoleAddAdministrator => "project_role.add.admin",
+            Self::SecretCreate => "secret.create",
+            Self::SecretGrantCreate => "secret.grant_create",
         }
     }
 }

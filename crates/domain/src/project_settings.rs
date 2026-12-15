@@ -102,7 +102,7 @@ pub struct EffectiveScript {
     pub body: String,
     pub timeout_seconds: u32,
 }
-/// Reference metadata only. M5 must independently authorize and verify it.
+/// Reference metadata only. Current grant authority is checked independently.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SecretReference {
@@ -110,6 +110,7 @@ pub struct SecretReference {
     pub version_id: crate::SecretVersionId,
     #[serde(deserialize_with = "required_option")]
     pub environment_name: Option<String>,
+    #[serde(default)]
     pub stages: Vec<EnvironmentStage>,
 }
 
@@ -373,10 +374,11 @@ impl ProjectSettings {
         for (index, reference) in self.secrets.iter().enumerate() {
             if self.secrets[..index].iter().any(|other| {
                 other == reference
+                    || (reference.environment_name.is_none()
+                        && other.environment_name.is_none()
+                        && reference.grant_id == other.grant_id)
                     || (reference.environment_name.is_some()
                         && other.environment_name == reference.environment_name
-                        && (other.grant_id != reference.grant_id
-                            || other.version_id != reference.version_id)
                         && reference
                             .stages
                             .iter()
@@ -722,7 +724,7 @@ mod tests {
                 ..Default::default()
             }
             .normalize_and_resolve(&defaults())
-            .is_ok()
+            .is_err()
         );
         let collision = SecretReference {
             grant_id: crate::SecretGrantId::generate(),
@@ -736,5 +738,32 @@ mod tests {
             .normalize_and_resolve(&defaults())
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_registry_grant_pins_one_version() {
+        let first = SecretReference {
+            grant_id: crate::SecretGrantId::generate(),
+            version_id: crate::SecretVersionId::generate(),
+            environment_name: None,
+            stages: vec![],
+        };
+        let mut second = SecretReference {
+            version_id: crate::SecretVersionId::generate(),
+            ..first.clone()
+        };
+        let settings = |second| ProjectSettings {
+            secrets: vec![first.clone(), second],
+            ..Default::default()
+        };
+        assert_eq!(
+            settings(second.clone())
+                .normalize_and_resolve(&defaults())
+                .unwrap_err()
+                .field,
+            "secrets"
+        );
+        second.grant_id = crate::SecretGrantId::generate();
+        assert!(settings(second).normalize_and_resolve(&defaults()).is_ok());
     }
 }

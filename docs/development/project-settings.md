@@ -174,3 +174,11 @@ required checks and does not by itself claim package completion.
 ordinary pin retention and restart-head binding. Only safe relational head
 metadata gains workflow SELECT; source-containing revisions retain configuration
 RLS. Full eligibility, readiness and transition decisions remain M4.2–M4.3.
+
+## M5.4 secret registry extension
+
+The [secret registry contract](project-secrets.md) defines project approval,
+attachment, execution pins, and revocation. Settings saves resolve each grant
+and immutable version under the project lock. Attachments use metadata the
+current project role can see. Existing unverified references from schema 27
+retain their history and require a new settings revision with current grants.

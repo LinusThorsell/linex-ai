@@ -192,6 +192,24 @@ async function fixture(
     if (path === '/api/v1/me/organizations')
       return json(route, { items: [membership(org), membership(beta)], next_cursor: null });
     if (path === '/api/v1/auth/csrf-token') return json(route, { csrf_token: 'c'.repeat(43) });
+    if (path.endsWith('/secret-grants')) {
+      const fixture = (grant: number, version: number) => ({
+        id: id(grant),
+        created_at: timestamp,
+        revoked_at: null,
+        scope: { kind: 'agent_environment', stages: ['bootstrap', 'validation'] },
+        secret: {
+          id: id(grant + 1000),
+          display_name: 'Synthetic environment value',
+          kind: 'agent_environment',
+          revision: 1,
+          current_version_id: id(version),
+          created_at: timestamp,
+          removed_at: null,
+        },
+      });
+      return json(route, { items: [fixture(501, 502), fixture(503, 504)], next_cursor: null });
+    }
     if (path.endsWith('/settings/history'))
       return json(route, { items: [head, old], next_cursor: null });
     if (path.endsWith('/settings') && request.method() === 'GET') {
@@ -453,13 +471,13 @@ test('bounds and reference stages have field feedback and never collect secret v
   await expect(page.getByText('Agent instructions must be at most 32 KiB in UTF-8.')).toBeVisible();
   await page.getByRole('textbox', { name: 'Agent instructions', exact: true }).fill('');
   await page.getByRole('button', { name: 'Add secret reference' }).click();
-  await page.getByRole('textbox', { name: 'Grant reference ID 1', exact: true }).fill(id(501));
   await page
-    .getByRole('textbox', { name: 'Secret version reference ID 1', exact: true })
-    .fill(id(502));
-  await page
-    .getByRole('textbox', { name: 'Environment name 1 (optional)', exact: true })
-    .fill('TEST_TOKEN');
+    .getByRole('combobox', { name: 'Approved grant for reference 1', exact: true })
+    .selectOption(id(501));
+  await expect(
+    page.getByRole('combobox', { name: 'Pinned version for reference 1', exact: true }),
+  ).toHaveValue(id(502));
+  await page.getByRole('textbox', { name: 'Environment name 1', exact: true }).fill('TEST_TOKEN');
   await page
     .getByRole('combobox', { name: 'Validation access for reference 1', exact: true })
     .selectOption('selected');
@@ -800,13 +818,19 @@ test('secret references allow disjoint stages and reused grants while rejecting 
   ]) {
     await page.getByRole('button', { name: 'Add secret reference' }).click();
     await page
-      .getByRole('textbox', { name: `Grant reference ID ${reference.index}`, exact: true })
-      .fill(reference.grant);
+      .getByRole('combobox', {
+        name: `Approved grant for reference ${reference.index}`,
+        exact: true,
+      })
+      .selectOption(reference.grant);
+    await expect(
+      page.getByRole('combobox', {
+        name: `Pinned version for reference ${reference.index}`,
+        exact: true,
+      }),
+    ).toHaveValue(reference.version);
     await page
-      .getByRole('textbox', { name: `Secret version reference ID ${reference.index}`, exact: true })
-      .fill(reference.version);
-    await page
-      .getByRole('textbox', { name: `Environment name ${reference.index} (optional)`, exact: true })
+      .getByRole('textbox', { name: `Environment name ${reference.index}`, exact: true })
       .fill(reference.name);
     await page
       .getByRole('combobox', {
@@ -831,14 +855,10 @@ test('secret references allow disjoint stages and reused grants while rejecting 
     .getByRole('combobox', { name: 'Bootstrap access for reference 2', exact: true })
     .selectOption('none');
   await expect(save).toBeEnabled();
-  await page
-    .getByRole('textbox', { name: 'Environment name 3 (optional)', exact: true })
-    .fill('SHARED_TOKEN');
+  await page.getByRole('textbox', { name: 'Environment name 3', exact: true }).fill('SHARED_TOKEN');
   await expect(collision).toBeVisible();
   await expect(save).toBeDisabled();
-  await page
-    .getByRole('textbox', { name: 'Environment name 3 (optional)', exact: true })
-    .fill('OTHER_TOKEN');
+  await page.getByRole('textbox', { name: 'Environment name 3', exact: true }).fill('OTHER_TOKEN');
   await expect(collision).toHaveCount(0);
   await expect(save).toBeEnabled();
   await save.click();

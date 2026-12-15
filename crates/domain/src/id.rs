@@ -212,6 +212,10 @@ uuid_v7_id!(
     SettingsRevisionId
 );
 uuid_v7_id!(
+    /// Identifies a logical organization secret.
+    SecretId
+);
+uuid_v7_id!(
     /// Identifies an independently verified project secret grant.
     SecretGrantId
 );

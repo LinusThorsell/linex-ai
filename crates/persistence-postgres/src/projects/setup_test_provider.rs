@@ -251,6 +251,8 @@ impl CredentialEncryption for Encryption {
             | linex_application::connections::CredentialType::GitAppDiscoveryMaterial
             | linex_application::connections::CredentialType::CodexApiKey
             | linex_application::connections::CredentialType::CodexChatGpt
+            | linex_application::connections::CredentialType::OciRegistrySecret
+            | linex_application::connections::CredentialType::AgentEnvironmentSecret
             | linex_application::connections::CredentialType::CodexChatGptRefresh
             | linex_application::connections::CredentialType::CodexDeviceChallenge => {
                 return Err(EncryptionFailure);

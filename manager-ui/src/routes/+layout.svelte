@@ -100,7 +100,7 @@
         ...(projectRoute[4] ? [{ label: 'Settings' }] : []),
       ];
     const managedIntegration = pathname.match(
-      /^\/(admin\/)?organizations\/([^/]+)\/(connections\/github|credentials\/codex)$/,
+      /^\/(admin\/)?organizations\/([^/]+)\/(connections\/github|credentials\/codex|secrets)$/,
     );
     if (managedIntegration)
       return [
@@ -122,7 +122,9 @@
           label:
             managedIntegration[3] === 'credentials/codex'
               ? 'Codex credentials'
-              : 'GitHub connections',
+              : managedIntegration[3] === 'secrets'
+                ? 'Secrets'
+                : 'GitHub connections',
         },
       ];
     const planeConnections = pathname.match(/^\/organizations\/([^/]+)\/connections\/plane$/);

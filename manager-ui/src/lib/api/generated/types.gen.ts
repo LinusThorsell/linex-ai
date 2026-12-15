@@ -126,6 +126,16 @@ export type CreateProjectRequest = {
   display_name: string;
 };
 
+export type CreateSecretGrantRequest = {
+  scope: SecretGrantScope;
+  secret_id: string;
+};
+
+export type CreateSecretRequest = {
+  display_name: string;
+  value: SecretValueInput;
+};
+
 export type CsrfTokenResponse = {
   csrf_token: string;
 };
@@ -395,6 +405,16 @@ export type OrganizationResponse = {
 
 export type OrganizationRoleDto = 'owner' | 'member';
 
+export type OrganizationSecretResponse = {
+  created_at: string;
+  current_version_id?: string | null;
+  display_name: string;
+  id: string;
+  kind: string;
+  removed_at?: string | null;
+  revision: number;
+};
+
 export type OrganizationStateDto = 'active' | 'suspended';
 
 export type PlaneConnectionPageResponse = {
@@ -506,6 +526,14 @@ export type ProjectRoleAssignmentResponse = {
 
 export type ProjectRoleDto = 'operator' | 'developer' | 'viewer';
 
+export type ProjectSecretGrantResponse = {
+  created_at: string;
+  id: string;
+  revoked_at?: string | null;
+  scope: SecretGrantScope;
+  secret: OrganizationSecretResponse;
+};
+
 /**
  * Replacement settings with an optional Plane automation account.
  */
@@ -599,6 +627,51 @@ export type ScriptSettingDto = {
   timeout_seconds: SettingDtoU32;
 };
 
+export type SecretGrantScope =
+  | {
+      hostname: string;
+      kind: 'oci_registry';
+      namespace_prefix: string;
+    }
+  | {
+      kind: 'agent_environment';
+      stages?: Array<EnvironmentStageDto>;
+    };
+
+export type SecretPageOrganizationSecretResponse = {
+  items: Array<{
+    created_at: string;
+    current_version_id?: string | null;
+    display_name: string;
+    id: string;
+    kind: string;
+    removed_at?: string | null;
+    revision: number;
+  }>;
+  next_cursor?: string | null;
+};
+
+export type SecretPageProjectSecretGrantResponse = {
+  items: Array<{
+    created_at: string;
+    id: string;
+    revoked_at?: string | null;
+    scope: SecretGrantScope;
+    secret: OrganizationSecretResponse;
+  }>;
+  next_cursor?: string | null;
+};
+
+export type SecretPageSecretVersionResponse = {
+  items: Array<{
+    created_at: string;
+    id: string;
+    number: number;
+    revoked_at?: string | null;
+  }>;
+  next_cursor?: string | null;
+};
+
 /**
  * Reference metadata only. M5 must independently authorize and verify it.
  */
@@ -607,6 +680,21 @@ export type SecretReferenceDto = {
   grant_id: string;
   stages: Array<EnvironmentStageDto>;
   version_id: string;
+};
+
+export type SecretValueInput =
+  | {
+      kind: 'oci_registry';
+    }
+  | {
+      kind: 'agent_environment';
+    };
+
+export type SecretVersionResponse = {
+  created_at: string;
+  id: string;
+  number: number;
+  revoked_at?: string | null;
 };
 
 /**
@@ -937,6 +1025,22 @@ export type CreatePlaneConnectionRequestWritable = {
   display_name: string;
   workspace_slug: string;
 };
+
+export type CreateSecretRequestWritable = {
+  display_name: string;
+  value: SecretValueInputWritable;
+};
+
+export type SecretValueInputWritable =
+  | {
+      kind: 'oci_registry';
+      password: string;
+      username: string;
+    }
+  | {
+      kind: 'agent_environment';
+      value: string;
+    };
 
 export type AdminConfigurationData = {
   body?: never;
@@ -3159,6 +3263,167 @@ export type ChangeAdminProjectRoleResponses = {
 export type ChangeAdminProjectRoleResponse =
   ChangeAdminProjectRoleResponses[keyof ChangeAdminProjectRoleResponses];
 
+export type AdminListProjectSecretGrantsData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/secret-grants';
+};
+
+export type AdminListProjectSecretGrantsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminListProjectSecretGrantsError =
+  AdminListProjectSecretGrantsErrors[keyof AdminListProjectSecretGrantsErrors];
+
+export type AdminListProjectSecretGrantsResponses = {
+  200: SecretPageProjectSecretGrantResponse;
+};
+
+export type AdminListProjectSecretGrantsResponse =
+  AdminListProjectSecretGrantsResponses[keyof AdminListProjectSecretGrantsResponses];
+
+export type AdminCreateProjectSecretGrantData = {
+  body: CreateSecretGrantRequest;
+  headers: {
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/secret-grants';
+};
+
+export type AdminCreateProjectSecretGrantErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminCreateProjectSecretGrantError =
+  AdminCreateProjectSecretGrantErrors[keyof AdminCreateProjectSecretGrantErrors];
+
+export type AdminCreateProjectSecretGrantResponses = {
+  201: ProjectSecretGrantResponse;
+};
+
+export type AdminCreateProjectSecretGrantResponse =
+  AdminCreateProjectSecretGrantResponses[keyof AdminCreateProjectSecretGrantResponses];
+
+export type AdminRevokeProjectSecretGrantData = {
+  body?: never;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+    grant_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/secret-grants/{grant_id}';
+};
+
+export type AdminRevokeProjectSecretGrantErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRevokeProjectSecretGrantError =
+  AdminRevokeProjectSecretGrantErrors[keyof AdminRevokeProjectSecretGrantErrors];
+
+export type AdminRevokeProjectSecretGrantResponses = {
+  204: void;
+};
+
+export type AdminRevokeProjectSecretGrantResponse =
+  AdminRevokeProjectSecretGrantResponses[keyof AdminRevokeProjectSecretGrantResponses];
+
 export type AdminReadProjectSettingsData = {
   body?: never;
   headers: {
@@ -3604,6 +3869,306 @@ export type ReactivateOrganizationResponses = {
 
 export type ReactivateOrganizationResponse =
   ReactivateOrganizationResponses[keyof ReactivateOrganizationResponses];
+
+export type AdminListOrganizationSecretsData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/secrets';
+};
+
+export type AdminListOrganizationSecretsErrors = {
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminListOrganizationSecretsError =
+  AdminListOrganizationSecretsErrors[keyof AdminListOrganizationSecretsErrors];
+
+export type AdminListOrganizationSecretsResponses = {
+  200: SecretPageOrganizationSecretResponse;
+};
+
+export type AdminListOrganizationSecretsResponse =
+  AdminListOrganizationSecretsResponses[keyof AdminListOrganizationSecretsResponses];
+
+export type AdminCreateOrganizationSecretData = {
+  body: CreateSecretRequestWritable;
+  headers: {
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/secrets';
+};
+
+export type AdminCreateOrganizationSecretErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminCreateOrganizationSecretError =
+  AdminCreateOrganizationSecretErrors[keyof AdminCreateOrganizationSecretErrors];
+
+export type AdminCreateOrganizationSecretResponses = {
+  201: OrganizationSecretResponse;
+};
+
+export type AdminCreateOrganizationSecretResponse =
+  AdminCreateOrganizationSecretResponses[keyof AdminCreateOrganizationSecretResponses];
+
+export type AdminRemoveOrganizationSecretData = {
+  body?: never;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    secret_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}';
+};
+
+export type AdminRemoveOrganizationSecretErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRemoveOrganizationSecretError =
+  AdminRemoveOrganizationSecretErrors[keyof AdminRemoveOrganizationSecretErrors];
+
+export type AdminRemoveOrganizationSecretResponses = {
+  200: OrganizationSecretResponse;
+};
+
+export type AdminRemoveOrganizationSecretResponse =
+  AdminRemoveOrganizationSecretResponses[keyof AdminRemoveOrganizationSecretResponses];
+
+export type AdminReplaceOrganizationSecretValueData = {
+  body: SecretValueInputWritable;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    secret_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}';
+};
+
+export type AdminReplaceOrganizationSecretValueErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminReplaceOrganizationSecretValueError =
+  AdminReplaceOrganizationSecretValueErrors[keyof AdminReplaceOrganizationSecretValueErrors];
+
+export type AdminReplaceOrganizationSecretValueResponses = {
+  200: OrganizationSecretResponse;
+};
+
+export type AdminReplaceOrganizationSecretValueResponse =
+  AdminReplaceOrganizationSecretValueResponses[keyof AdminReplaceOrganizationSecretValueResponses];
+
+export type AdminListOrganizationSecretVersionsData = {
+  body?: never;
+  headers: {
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    secret_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions';
+};
+
+export type AdminListOrganizationSecretVersionsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminListOrganizationSecretVersionsError =
+  AdminListOrganizationSecretVersionsErrors[keyof AdminListOrganizationSecretVersionsErrors];
+
+export type AdminListOrganizationSecretVersionsResponses = {
+  200: SecretPageSecretVersionResponse;
+};
+
+export type AdminListOrganizationSecretVersionsResponse =
+  AdminListOrganizationSecretVersionsResponses[keyof AdminListOrganizationSecretVersionsResponses];
+
+export type AdminRevokeOrganizationSecretVersionData = {
+  body?: never;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    secret_id: string;
+    version_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}';
+};
+
+export type AdminRevokeOrganizationSecretVersionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminRevokeOrganizationSecretVersionError =
+  AdminRevokeOrganizationSecretVersionErrors[keyof AdminRevokeOrganizationSecretVersionErrors];
+
+export type AdminRevokeOrganizationSecretVersionResponses = {
+  200: OrganizationSecretResponse;
+};
+
+export type AdminRevokeOrganizationSecretVersionResponse =
+  AdminRevokeOrganizationSecretVersionResponses[keyof AdminRevokeOrganizationSecretVersionResponses];
 
 export type SuspendOrganizationData = {
   body: TransitionRequest;
@@ -6305,6 +6870,162 @@ export type RestoreProjectResponses = {
 
 export type RestoreProjectResponse = RestoreProjectResponses[keyof RestoreProjectResponses];
 
+export type ListProjectSecretGrantsData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/organizations/{organization_id}/projects/{project_id}/secret-grants';
+};
+
+export type ListProjectSecretGrantsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListProjectSecretGrantsError =
+  ListProjectSecretGrantsErrors[keyof ListProjectSecretGrantsErrors];
+
+export type ListProjectSecretGrantsResponses = {
+  200: SecretPageProjectSecretGrantResponse;
+};
+
+export type ListProjectSecretGrantsResponse =
+  ListProjectSecretGrantsResponses[keyof ListProjectSecretGrantsResponses];
+
+export type CreateProjectSecretGrantData = {
+  body: CreateSecretGrantRequest;
+  headers: {
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/projects/{project_id}/secret-grants';
+};
+
+export type CreateProjectSecretGrantErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type CreateProjectSecretGrantError =
+  CreateProjectSecretGrantErrors[keyof CreateProjectSecretGrantErrors];
+
+export type CreateProjectSecretGrantResponses = {
+  201: ProjectSecretGrantResponse;
+};
+
+export type CreateProjectSecretGrantResponse =
+  CreateProjectSecretGrantResponses[keyof CreateProjectSecretGrantResponses];
+
+export type RevokeProjectSecretGrantData = {
+  body?: never;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    project_id: string;
+    grant_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/projects/{project_id}/secret-grants/{grant_id}';
+};
+
+export type RevokeProjectSecretGrantErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * The requested transition conflicts with current state
+   */
+  409: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * The bounded domain value is invalid
+   */
+  422: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RevokeProjectSecretGrantError =
+  RevokeProjectSecretGrantErrors[keyof RevokeProjectSecretGrantErrors];
+
+export type RevokeProjectSecretGrantResponses = {
+  204: void;
+};
+
+export type RevokeProjectSecretGrantResponse =
+  RevokeProjectSecretGrantResponses[keyof RevokeProjectSecretGrantResponses];
+
 export type ReadProjectSettingsData = {
   body?: never;
   path: {
@@ -6673,6 +7394,296 @@ export type ChangeProjectStateResponses = {
 
 export type ChangeProjectStateResponse =
   ChangeProjectStateResponses[keyof ChangeProjectStateResponses];
+
+export type ListOrganizationSecretsData = {
+  body?: never;
+  path: {
+    organization_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/organizations/{organization_id}/secrets';
+};
+
+export type ListOrganizationSecretsErrors = {
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListOrganizationSecretsError =
+  ListOrganizationSecretsErrors[keyof ListOrganizationSecretsErrors];
+
+export type ListOrganizationSecretsResponses = {
+  200: SecretPageOrganizationSecretResponse;
+};
+
+export type ListOrganizationSecretsResponse =
+  ListOrganizationSecretsResponses[keyof ListOrganizationSecretsResponses];
+
+export type CreateOrganizationSecretData = {
+  body: CreateSecretRequestWritable;
+  headers: {
+    'Idempotency-Key': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/secrets';
+};
+
+export type CreateOrganizationSecretErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type CreateOrganizationSecretError =
+  CreateOrganizationSecretErrors[keyof CreateOrganizationSecretErrors];
+
+export type CreateOrganizationSecretResponses = {
+  201: OrganizationSecretResponse;
+};
+
+export type CreateOrganizationSecretResponse =
+  CreateOrganizationSecretResponses[keyof CreateOrganizationSecretResponses];
+
+export type RemoveOrganizationSecretData = {
+  body?: never;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    secret_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/secrets/{secret_id}';
+};
+
+export type RemoveOrganizationSecretErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RemoveOrganizationSecretError =
+  RemoveOrganizationSecretErrors[keyof RemoveOrganizationSecretErrors];
+
+export type RemoveOrganizationSecretResponses = {
+  200: OrganizationSecretResponse;
+};
+
+export type RemoveOrganizationSecretResponse =
+  RemoveOrganizationSecretResponses[keyof RemoveOrganizationSecretResponses];
+
+export type ReplaceOrganizationSecretValueData = {
+  body: SecretValueInputWritable;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    secret_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/secrets/{secret_id}';
+};
+
+export type ReplaceOrganizationSecretValueErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ReplaceOrganizationSecretValueError =
+  ReplaceOrganizationSecretValueErrors[keyof ReplaceOrganizationSecretValueErrors];
+
+export type ReplaceOrganizationSecretValueResponses = {
+  200: OrganizationSecretResponse;
+};
+
+export type ReplaceOrganizationSecretValueResponse =
+  ReplaceOrganizationSecretValueResponses[keyof ReplaceOrganizationSecretValueResponses];
+
+export type ListOrganizationSecretVersionsData = {
+  body?: never;
+  path: {
+    organization_id: string;
+    secret_id: string;
+  };
+  query?: {
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions';
+};
+
+export type ListOrganizationSecretVersionsErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  404: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type ListOrganizationSecretVersionsError =
+  ListOrganizationSecretVersionsErrors[keyof ListOrganizationSecretVersionsErrors];
+
+export type ListOrganizationSecretVersionsResponses = {
+  200: SecretPageSecretVersionResponse;
+};
+
+export type ListOrganizationSecretVersionsResponse =
+  ListOrganizationSecretVersionsResponses[keyof ListOrganizationSecretVersionsResponses];
+
+export type RevokeOrganizationSecretVersionData = {
+  body?: never;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    secret_id: string;
+    version_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}';
+};
+
+export type RevokeOrganizationSecretVersionErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  /**
+   * Current authority does not permit this operation
+   */
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  /**
+   * A current revision is required
+   */
+  428: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type RevokeOrganizationSecretVersionError =
+  RevokeOrganizationSecretVersionErrors[keyof RevokeOrganizationSecretVersionErrors];
+
+export type RevokeOrganizationSecretVersionResponses = {
+  200: OrganizationSecretResponse;
+};
+
+export type RevokeOrganizationSecretVersionResponse =
+  RevokeOrganizationSecretVersionResponses[keyof RevokeOrganizationSecretVersionResponses];
 
 export type ListTasksData = {
   body?: never;

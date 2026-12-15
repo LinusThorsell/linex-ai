@@ -129,6 +129,22 @@ async fn append(
             .bind(revision_id.as_uuid()).bind(a.org()?.as_uuid()).bind(id.as_uuid()).bind(number).bind(project_revision).bind(grant_generation).bind(a.actor().as_uuid())
             .bind(serde_json::to_string(&requested).map_err(failure)?).bind(serde_json::to_string(&defaults).map_err(failure)?).bind(serde_json::to_string(&effective).map_err(failure)?)
             .bind(mappings.as_ref().map(|m|mapping_audit(Some(m)).to_string())).execute(&mut **tx).await.map_err(database)?;
+    crate::secrets::save_settings_references(
+        tx,
+        a.org()?,
+        id,
+        revision_id,
+        grant_generation,
+        number,
+        &requested.secrets,
+    )
+    .await
+    .map_err(|error| match error {
+        TenancyFailure::InvalidInput => {
+            linex_domain::project_settings::SettingsValidationError { field: "secrets" }.into()
+        }
+        other => SettingsFailure::from(ProjectFailure::from(other)),
+    })?;
     sqlx::query("INSERT INTO linex.project_settings_heads(project_id,organization_id,number) VALUES ($1,$2,$3) ON CONFLICT(project_id) DO UPDATE SET number=EXCLUDED.number WHERE project_settings_heads.organization_id=EXCLUDED.organization_id")
             .bind(id.as_uuid()).bind(a.org()?.as_uuid()).bind(number).execute(&mut **tx).await.map_err(database)?;
     audit(tx,a,id,"project.settings.replace",Some(json!({"number":previous.as_ref().map(|r|r.number.get()),"project_revision":project.revision.get()})),Some(json!({"number":number,"revision_id":revision_id,"project_revision":project_revision,"secret_reference_count":requested.secrets.len()}))).await?;

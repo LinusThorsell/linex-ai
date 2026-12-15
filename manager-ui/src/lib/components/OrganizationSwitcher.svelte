@@ -13,7 +13,7 @@
   }: {
     organizations: CurrentOrganizationResponse[];
     currentId?: string;
-    destination?: 'organization' | 'plane' | 'github' | 'projects' | 'codex';
+    destination?: 'organization' | 'plane' | 'github' | 'projects' | 'codex' | 'secrets';
   } = $props();
 
   function organizationOptionLabel(organization: CurrentOrganizationResponse): string {
@@ -38,7 +38,11 @@
               ? resolve('/organizations/[organization_id]/credentials/codex', {
                   organization_id: organizationId,
                 })
-              : resolve('/organizations/[organization_id]', { organization_id: organizationId });
+              : destination === 'secrets'
+                ? resolve('/organizations/[organization_id]/secrets', {
+                    organization_id: organizationId,
+                  })
+                : resolve('/organizations/[organization_id]', { organization_id: organizationId });
     await goto(href, {
       invalidateAll: true,
     });

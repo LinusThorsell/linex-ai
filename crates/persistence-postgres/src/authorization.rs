@@ -56,7 +56,7 @@ fn organization_state(value: &str) -> Result<OrganizationState, TenancyFailure> 
     }
 }
 
-fn organization_role(value: &str) -> Result<OrganizationRole, TenancyFailure> {
+pub(crate) fn organization_role(value: &str) -> Result<OrganizationRole, TenancyFailure> {
     match value {
         "owner" => Ok(OrganizationRole::Owner),
         "member" => Ok(OrganizationRole::Member),
@@ -72,7 +72,7 @@ fn user_state(value: &str) -> Result<UserState, TenancyFailure> {
     }
 }
 
-fn project_role(value: &str) -> Result<ProjectRole, TenancyFailure> {
+pub(crate) fn project_role(value: &str) -> Result<ProjectRole, TenancyFailure> {
     match value {
         "operator" => Ok(ProjectRole::Operator),
         "developer" => Ok(ProjectRole::Developer),

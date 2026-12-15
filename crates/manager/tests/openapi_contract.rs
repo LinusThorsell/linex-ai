@@ -107,6 +107,18 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
         paths.keys().cloned().collect::<BTreeSet<_>>(),
         BTreeSet::from([
             "/api/v1/admin/configuration".to_owned(),
+            "/api/v1/organizations/{organization_id}/secrets".to_owned(),
+            "/api/v1/organizations/{organization_id}/secrets/{secret_id}".to_owned(),
+            "/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions".to_owned(),
+            "/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/secret-grants".to_owned(),
+            "/api/v1/organizations/{organization_id}/projects/{project_id}/secret-grants/{grant_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/secrets".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/secret-grants".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/secret-grants/{grant_id}".to_owned(),
             "/api/v1/admin/organizations".to_owned(),
             "/api/v1/admin/organizations/{organization_id}".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/credentials/codex".to_owned(),
@@ -823,5 +835,48 @@ fn commands_that_refresh_plane_report_the_connection_limit() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn secret_values_are_write_only_in_generated_operations() {
+    let contract: Value = serde_json::from_str(&openapi::canonical_json().unwrap()).unwrap();
+    let schemas = &contract["components"]["schemas"];
+    let inputs = schemas["SecretValueInput"]["oneOf"].as_array().unwrap();
+    for field in ["username", "password", "value"] {
+        let field = inputs
+            .iter()
+            .find_map(|input| input["properties"].get(field))
+            .unwrap();
+        assert_eq!(field["writeOnly"], true);
+    }
+    for schema in [
+        "OrganizationSecretResponse",
+        "ProjectSecretGrantResponse",
+        "SecretVersionResponse",
+    ] {
+        for field in [
+            "username",
+            "password",
+            "value",
+            "algorithm",
+            "ciphertext",
+            "nonce",
+            "key_version",
+        ] {
+            assert!(schemas[schema]["properties"].get(field).is_none());
+        }
+    }
+    let admin = &contract["paths"]["/api/v1/admin/organizations/{organization_id}/secrets"];
+    for method in ["get", "post"] {
+        assert!(
+            admin[method]["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| {
+                    field["name"] == "X-Linex-Admin-Reason" && field["required"] == true
+                })
+        );
     }
 }

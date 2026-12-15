@@ -4,7 +4,8 @@ use crate::config::EncryptionConfig;
 use linex_application::{
     ProtocolSecret,
     connections::{
-        CredentialBinding, CredentialEncryption, EncryptedCredential, EncryptionFailure,
+        CredentialBinding, CredentialEncryption, CredentialType, EncryptedCredential,
+        EncryptionFailure,
     },
     key_lifecycle::CredentialRekey,
 };
@@ -14,6 +15,13 @@ use zeroize::Zeroizing;
 
 const ALGORITHM: &str = "AES-256-GCM";
 const MAX_PLAINTEXT: usize = 4096;
+
+const fn plaintext_limit(kind: CredentialType) -> usize {
+    match kind {
+        CredentialType::OciRegistrySecret | CredentialType::AgentEnvironmentSecret => 65_536,
+        _ => MAX_PLAINTEXT,
+    }
+}
 
 pub struct Keyring {
     active_version: String,
@@ -47,7 +55,9 @@ impl Keyring {
         plaintext: &ProtocolSecret,
         version: &str,
     ) -> Result<EncryptedCredential, EncryptionFailure> {
-        if plaintext.expose().is_empty() || plaintext.expose().len() > MAX_PLAINTEXT {
+        if plaintext.expose().is_empty()
+            || plaintext.expose().len() > plaintext_limit(binding.credential_type)
+        {
             return Err(EncryptionFailure);
         }
         let mut nonce = [0_u8; 12];
@@ -111,7 +121,7 @@ impl CredentialEncryption for Keyring {
     ) -> Result<ProtocolSecret, EncryptionFailure> {
         if envelope.algorithm != ALGORITHM
             || envelope.ciphertext.len() < 17
-            || envelope.ciphertext.len() > MAX_PLAINTEXT + 16
+            || envelope.ciphertext.len() > plaintext_limit(binding.credential_type) + 16
         {
             return Err(EncryptionFailure);
         }

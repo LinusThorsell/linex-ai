@@ -177,7 +177,6 @@ async fn postgres_m3_5_contract() {
         ProjectReadinessBlocker::PlaneSetupPending,
         ProjectReadinessBlocker::CodexCredentialPending,
         ProjectReadinessBlocker::MachineSelectionPending,
-        ProjectReadinessBlocker::SecretValidationPending,
     ] {
         assert!(blockers.contains(&blocker));
     }
@@ -374,9 +373,16 @@ async fn postgres_m3_5_contract() {
         environment_name: Some("APP_TOKEN".into()),
         stages: vec![linex_domain::EnvironmentStage::Validation],
     }];
-    let r4 = ProjectSettingsRepository::replace(first.as_ref(), operator, operator_command)
-        .await
-        .unwrap();
+    let rejected =
+        ProjectSettingsRepository::replace(first.as_ref(), operator, operator_command).await;
+    assert!(rejected.is_err());
+    let r4 = ProjectSettingsRepository::replace(
+        first.as_ref(),
+        operator,
+        replace_command(4, Some(3), "operator"),
+    )
+    .await
+    .unwrap();
     for role in [ProjectRole::Developer, ProjectRole::Viewer] {
         assignment = first
             .change_project_role(manager, None, assignment.id, assignment.revision, role)
@@ -518,7 +524,7 @@ async fn postgres_m3_5_contract() {
     generation_tx.commit().await.unwrap();
     assert_eq!(generation, 2);
     assert_eq!(r4.grant_generation.get(), 1);
-    assert_eq!(recovered.head.as_ref().unwrap().requested.secrets.len(), 1);
+    assert_eq!(recovered.head.as_ref().unwrap().requested.secrets.len(), 0);
     let fence = linex_application::projects::ProjectLifecycleBarrier {
         revision: restored.revision,
         grant_generation: Revision::new(generation).unwrap(),
@@ -527,7 +533,7 @@ async fn postgres_m3_5_contract() {
     };
     assert!(!fence.grant_is_current(r4.grant_generation));
     assert!(
-        ProjectRepository::configuration(first.as_ref(), grant)
+        !ProjectRepository::configuration(first.as_ref(), grant)
             .await
             .unwrap()
             .blockers
@@ -687,7 +693,6 @@ async fn mapping_snapshots(
         ProjectReadinessBlocker::PlaneSetupPending,
         ProjectReadinessBlocker::CodexCredentialPending,
         ProjectReadinessBlocker::MachineSelectionPending,
-        ProjectReadinessBlocker::SecretValidationPending,
     ] {
         assert!(blockers.contains(&pending));
     }

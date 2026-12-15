@@ -18,6 +18,7 @@ pub mod project_settings;
 pub mod project_setup;
 pub mod projects;
 pub mod request_context;
+pub mod secrets;
 pub mod tasks;
 
 use std::sync::Arc;
@@ -335,6 +336,7 @@ pub fn router_with_provider_ingress(
             .merge(project_management_router())
             .merge(github_router())
             .merge(codex_credentials::routes())
+            .merge(secrets::routes())
             .merge(tasks::routes())
             .route_layer(middleware::from_fn_with_state(
                 auth_state.clone(),

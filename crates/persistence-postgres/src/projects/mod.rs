@@ -295,6 +295,11 @@ async fn configuration(
     }) {
         blockers.retain(|blocker| *blocker != ProjectReadinessBlocker::SettingsValidationPending);
     }
+    if let Some(head) = &settings_head
+        && crate::secrets::settings_ready(tx, project.organization_id, project.id, head.id).await?
+    {
+        blockers.retain(|blocker| *blocker != ProjectReadinessBlocker::SecretValidationPending);
+    }
     setup::enrich_readiness(tx, &project, &mut blockers, ingestion_available).await?;
     if crate::codex_credentials::project_credential_healthy(tx, project.organization_id).await? {
         blockers.retain(|blocker| *blocker != ProjectReadinessBlocker::CodexCredentialPending);

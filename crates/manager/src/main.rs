@@ -545,6 +545,10 @@ fn authentication_state(
             )
             .map_err(|_| StartupError::Authentication)?;
             if let (Some(encryption), Some(keyring)) = (config.encryption.as_ref(), keyring) {
+                auth.secrets = Some(linex_manager::http::secrets::SecretsApi {
+                    repository: persistence.clone(),
+                    encryption: keyring.clone(),
+                });
                 auth.codex_credentials = Some(codex_api(
                     config,
                     persistence.clone(),

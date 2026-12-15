@@ -175,7 +175,7 @@ async fn lock_email(
     Ok(())
 }
 
-async fn lock_idempotency(
+pub(crate) async fn lock_idempotency(
     transaction: &mut Transaction<'_, Postgres>,
     hash: &[u8; 32],
 ) -> Result<(), TenancyFailure> {

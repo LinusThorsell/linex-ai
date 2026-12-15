@@ -39,7 +39,11 @@ pub(super) async fn run(
     requested["codex_model"] = json!("future-model-request");
     requested["reasoning_effort"] = json!("future-effort");
     requested["target_branch"] = json!({"mode":"override","value":"b".repeat(256)});
-    requested["secrets"] = json!([{"grant_id":linex_domain::SecretGrantId::generate().to_string(),"version_id":linex_domain::SecretVersionId::generate().to_string(),"environment_name":"APP_TOKEN","stages":["validation","bootstrap","validation"]}]);
+    let (secret, grant) = secret_round_trip(app, org, project, owner, viewer, admin).await;
+    let (registry, registry_grant) = registry_round_trip(app, org, project, owner).await;
+    requested["secrets"] = json!([{"grant_id":grant,"version_id":secret["current_version_id"],
+        "environment_name":"APP_TOKEN","stages":["validation","bootstrap","validation"]},
+        {"grant_id":registry_grant,"version_id":registry["current_version_id"],"environment_name":null,"stages":[]}]);
     let marker = std::env::temp_dir().join(format!(
         "linex-http-script-{}",
         linex_domain::CorrelationId::generate()
@@ -430,4 +434,142 @@ pub(super) async fn run(
         2
     );
     let _: Value = current;
+}
+
+async fn secret_round_trip(
+    app: &Router,
+    org: OrganizationId,
+    project: &str,
+    owner: &str,
+    viewer: &str,
+    admin: &str,
+) -> (Value, Value) {
+    const CANARY: &str = "synthetic-http-project-secret-only-once";
+    let collection = format!("/api/v1/organizations/{org}/secrets");
+    let tls = ("Forwarded", "for=192.0.2.77;proto=https");
+    let key = ("Idempotency-Key", "synthetic-http-secret-create-1");
+    let body = json!({"display_name":"Project integration",
+        "value":{"kind":"agent_environment","value":CANARY}});
+    assert_eq!(
+        request(app, "POST", &collection, owner, Some(body.clone()), &[key])
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, secret, headers) = request_headers(
+        app,
+        "POST",
+        &collection,
+        owner,
+        Some(body.clone()),
+        &[tls, key],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(headers["etag"], "\"rev-1\"");
+    assert!(!secret.to_string().contains(CANARY));
+    assert_eq!(
+        request(app, "POST", &collection, owner, Some(body), &[tls, key]).await,
+        (StatusCode::CREATED, secret.clone())
+    );
+    let (status, error) = request(app,"POST",&collection,owner,
+        Some(json!({"display_name":"Project integration","value":{"kind":"agent_environment","value":"synthetic different request"}})),
+        &[tls,key]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["error"]["code"], "idempotency_key_reused");
+    let admin_collection = format!("/api/v1/admin/organizations/{org}/secrets");
+    assert_eq!(
+        request(app, "GET", &admin_collection, admin, None, &[])
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, listed) = request(
+        app,
+        "GET",
+        &admin_collection,
+        admin,
+        None,
+        &[("X-Linex-Admin-Reason", "Inspect registry metadata")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["items"], json!([secret]));
+    assert_eq!(
+        request(app, "GET", &collection, viewer, None, &[]).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let id = secret["id"].as_str().unwrap();
+    let version = format!("{collection}/{id}/versions");
+    let (status, history) = request(app, "GET", &version, owner, None, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history["items"][0]["id"], secret["current_version_id"]);
+    assert!(!history.to_string().contains(CANARY));
+    let path = format!("/api/v1/organizations/{org}/projects/{project}/secret-grants");
+    let (status, grant) = request(
+        app,
+        "POST",
+        &path,
+        owner,
+        Some(json!({"secret_id":id,
+        "scope":{"kind":"agent_environment","stages":["bootstrap","validation"]}})),
+        &[("Idempotency-Key", "synthetic-http-grant-create-1")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(!grant.to_string().contains(CANARY));
+    (secret, grant["id"].clone())
+}
+
+async fn registry_round_trip(
+    app: &Router,
+    org: OrganizationId,
+    project: &str,
+    owner: &str,
+) -> (Value, Value) {
+    let path = format!("/api/v1/organizations/{org}/secrets");
+    let (status, secret) = request(app,"POST",&path,owner,Some(json!({"display_name":"OCI integration",
+        "value":{"kind":"oci_registry","username":"synthetic-registry-user","password":"synthetic-http-registry-password-once"}})),
+        &[("Forwarded","for=192.0.2.77;proto=https"),("Idempotency-Key","synthetic-http-registry-create-1")]).await;
+    assert_eq!(status, StatusCode::CREATED);
+    for field in ["username", "password", "value", "ciphertext"] {
+        assert!(secret.get(field).is_none());
+    }
+    let path = format!("/api/v1/organizations/{org}/projects/{project}/secret-grants");
+    let grant = |host, prefix| {
+        json!({"secret_id":secret["id"],"scope":
+        {"kind":"oci_registry","hostname":host,"namespace_prefix":prefix}})
+    };
+    let header = [("Idempotency-Key", "synthetic-http-registry-grant-1")];
+    for (host, prefix) in [
+        ("*.registry.acme.com", "team"),
+        ("127.0.0.1", "team"),
+        ("registry.acme.com", "team/../other"),
+    ] {
+        assert_eq!(
+            request(
+                app,
+                "POST",
+                &path,
+                owner,
+                Some(grant(host, prefix)),
+                &header
+            )
+            .await
+            .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    let (status, approved) = request(
+        app,
+        "POST",
+        &path,
+        owner,
+        Some(grant("Registry.Acme.com", "team/release")),
+        &header,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(approved["scope"]["hostname"], "registry.acme.com");
+    (secret, approved["id"].clone())
 }
