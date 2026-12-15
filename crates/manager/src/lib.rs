@@ -11,3 +11,5 @@ pub mod openapi;
 pub mod script_syntax;
 pub mod shutdown;
 pub mod telemetry;
+
+pub mod oci;

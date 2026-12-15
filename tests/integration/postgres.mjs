@@ -22,7 +22,7 @@ const contractShards = {
   'ingestion-delivery': ['3_6_ingestion_delivery'],
   'ingestion-lifecycle': ['3_6_ingestion_lifecycle'],
   refresh: ['3_6_refresh'],
-  credentials: ['5_3', '5_3_upgrade', '5_4', '5_4_upgrade'],
+  credentials: ['5_3', '5_3_upgrade', '5_4', '5_4_upgrade', '5_5'],
   workflow: ['4_1', '4_3', '4_4'],
   'workflow-http': ['4_5', '4_6'],
 };
@@ -51,6 +51,7 @@ canaries.push(
   'synthetic-project-secret-rotation-canary',
   'synthetic-http-project-secret-only-once',
   'synthetic-http-registry-password-once',
+  'synthetic-check-credential-NH83',
 );
 const abandoned83647b5Checksums = [
   '127611e3d2c0f085ab380de5c00c1ab8c1cbb937754026b951e09b441e7ce7c56220f439707f27f99c4df2f85c8e2efb',
@@ -873,13 +874,13 @@ GRANT CONNECT ON DATABASE ${database} TO ${runtimeRole};
   );
   const currentHistoryRows = currentHistory.split('\n').map((row) => row.split(':'));
   if (
-    currentHistoryRows.length !== 28 ||
+    currentHistoryRows.length !== 29 ||
     currentHistoryRows.some(
       ([version, checksum], index) =>
         version !== String(index + 1) || !/^[0-9a-f]{96}$/u.test(checksum),
     )
   ) {
-    fail('current migration history did not contain twenty-seven SHA-384 checksums');
+    fail('current migration history did not contain twenty-nine SHA-384 checksums');
   }
   const abandonedUpdates = abandoned83647b5Checksums
     .map(

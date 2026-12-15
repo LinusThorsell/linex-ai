@@ -1,5 +1,6 @@
 //! Registry persistence under the same organization lock as project and actor changes.
 mod execution;
+mod oci;
 use linex_application::{
     BoxFuture, Capability, IdempotencyInput, IdempotencyOperation, Page, TenancyFailure as Failure,
     ViewSecretMetadata, capability_policy,

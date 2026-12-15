@@ -13,8 +13,8 @@ use crate::{
     compatibility::{self, ExpectedIdentity},
 };
 
-pub(crate) const MIN_SCHEMA_VERSION: i64 = 28;
-pub(crate) const MAX_SCHEMA_VERSION: i64 = 28;
+pub(crate) const MIN_SCHEMA_VERSION: i64 = 29;
+pub(crate) const MAX_SCHEMA_VERSION: i64 = 29;
 
 const MIGRATION_1: &str =
     include_str!("../../../migrations/00000000000001_identity_tenant_foundation.sql");
@@ -74,6 +74,8 @@ const MIGRATION_27: &str =
 
 const MIGRATION_28: &str =
     include_str!("../../../migrations/00000000000028_project_secret_registry.sql");
+const MIGRATION_29: &str =
+    include_str!("../../../migrations/00000000000029_oci_credential_check.sql");
 
 // Independently pinned from Git commit 83647b5. These are deliberately not
 // derived from Git, the current migration files, or SQLx's embedded migrator.
@@ -297,6 +299,13 @@ pub(crate) fn embedded_migrator() -> Migrator {
             Cow::Borrowed("project secret registry"),
             MigrationType::Simple,
             MIGRATION_28.into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            29,
+            Cow::Borrowed("oci credential check"),
+            MigrationType::Simple,
+            MIGRATION_29.into_sql_str(),
             false,
         ),
     ]);

@@ -14,17 +14,19 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use linex_application::{
-    Page, ProtocolSecret, TenancyFailure, ViewSecretMetadata, authorize_project,
-    connections::CredentialEncryption,
+    Page, ProtocolSecret, SessionFailure, TenancyFailure, ViewSecretMetadata, authorize_project,
+    connections::{ConnectionAuthority, CredentialEncryption},
     secrets::{
         CreateGrant, CreateSecret, EncryptedSecretValue, GrantMetadata, ProjectSecretReader,
         SecretChange, SecretMetadata, SecretRepository, SecretValue, VersionMetadata,
         normalize_name,
+        oci::{OciCheck, OciCheckRepository, OciFailure, OciRegistryCheck},
     },
 };
 use linex_domain::{
     CorrelationId, ErrorCode, OrganizationId, ProjectId, Revision, SecretGrantId, SecretId,
-    SecretVersionId, secrets::GrantScope,
+    SecretVersionId, UtcTimestamp,
+    secrets::{GrantScope, RegistryRepository},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use utoipa::ToSchema;
@@ -33,7 +35,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::auth::AuthState;
 
 use super::{
-    browser_session::AuthenticatedBrowser,
+    browser_session::{AuthenticatedBrowser, BrowserAuthenticationFailure, authenticate_headers},
     codex_credentials::{authority, require_tls},
     conditional::{idempotency, parse_if_match},
     error::{ApiError, ApiErrorEnvelope},
@@ -48,6 +50,8 @@ use super::{
 pub struct SecretsApi {
     pub repository: Arc<dyn SecretRepository>,
     pub encryption: Arc<dyn CredentialEncryption>,
+    pub oci_checks: Arc<dyn OciCheckRepository>,
+    pub registry: Arc<dyn OciRegistryCheck>,
 }
 
 pub(super) fn routes() -> Router<AuthState> {
@@ -82,6 +86,13 @@ pub(super) fn routes() -> Router<AuthState> {
                 .route(
                     &format!("{collection}/{{secret_id}}/versions/{{version_id}}"),
                     delete(revoke_version).fallback(method_not_allowed),
+                )
+                .route(
+                    &format!("{collection}/{{secret_id}}/versions/{{version_id}}/test"),
+                    axum::routing::post(test_registry_credential)
+                        .layer(DefaultBodyLimit::max(2048))
+                        .layer(middleware::from_fn(require_tls))
+                        .fallback(method_not_allowed),
                 )
                 .route(
                     &project,
@@ -669,4 +680,121 @@ pub(crate) async fn revoke_grant(
         .await
         .map_err(|error| tenancy_error(error, id))?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryCredentialTestRequest {
+    #[schema(max_length = 253)]
+    hostname: String,
+    #[schema(max_length = 255)]
+    repository: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RegistryCredentialTestResponse {
+    #[schema(value_type = String, format = "uuid")]
+    version_id: SecretVersionId,
+    hostname: String,
+    repository: String,
+    #[schema(value_type = String, format = DateTime)]
+    checked_at: UtcTimestamp,
+    health: &'static str,
+}
+
+fn recheck_authentication_error(
+    error: BrowserAuthenticationFailure,
+    id: CorrelationId,
+) -> ApiError {
+    let code = match error {
+        BrowserAuthenticationFailure::Session(SessionFailure::Unavailable) => {
+            ErrorCode::ServiceUnavailable
+        }
+        BrowserAuthenticationFailure::Session(SessionFailure::Internal) => ErrorCode::InternalError,
+        _ => ErrorCode::AuthenticationRequired,
+    };
+    ApiError::new(code, id)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}/test",
+    tag = "secrets",
+    operation_id = "test_registry_credential",
+    params(("organization_id" = String, Path), ("secret_id" = String, Path),
+        ("version_id" = String, Path), ("If-Match" = String, Header)),
+    request_body = RegistryCredentialTestRequest,
+    responses(
+        (status = 200, body = RegistryCredentialTestResponse),
+        (status = 403, body = ApiErrorEnvelope),
+        (status = 412, body = ApiErrorEnvelope),
+        (status = 422, body = ApiErrorEnvelope)
+    )
+)]
+pub(crate) async fn test_registry_credential(
+    State(state): State<AuthState>,
+    Extension(browser): Extension<AuthenticatedBrowser>,
+    Extension(mode): Extension<AccessPath>,
+    Extension(id): Extension<CorrelationId>,
+    resource: Result<Path<(String, String, String)>, PathRejection>,
+    headers: HeaderMap,
+    payload: Result<Json<RegistryCredentialTestRequest>, JsonRejection>,
+) -> Result<Json<RegistryCredentialTestResponse>, ApiError> {
+    let (org, secret, version) = path(resource, id)?;
+    let org = parse(&org, id)?;
+    let actor = authority(&state, &browser, org, mode, &headers, id).await?;
+    let payload = body(payload, id)?;
+    let target = RegistryRepository::parse(&payload.hostname, &payload.repository)
+        .map_err(|_| ApiError::with_validation_field(id, "registry_scope"))?;
+    let request = OciCheck {
+        secret: parse(&secret, id)?,
+        version: parse(&version, id)?,
+        revision: parse_if_match(&headers).map_err(|error| conditional_error(error, id))?,
+        target,
+    };
+    let api = api(&state, id)?;
+    let admitted = api
+        .oci_checks
+        .admit_oci_check(&actor, &request, api.encryption.as_ref())
+        .await
+        .map_err(|error| input_error(error, id, "version_id"))?;
+    let result = api
+        .registry
+        .check(&request.target, admitted.credential)
+        .await;
+    let renewed = authenticate_headers(&state, &headers)
+        .await
+        .map_err(|failure| recheck_authentication_error(failure, id))?;
+    if renewed.user_id != actor.actor() {
+        return Err(ApiError::new(ErrorCode::AuthenticationRequired, id));
+    }
+    let current = authority(
+        &state,
+        &AuthenticatedBrowser(renewed),
+        org,
+        mode,
+        &headers,
+        id,
+    )
+    .await?;
+    if let (ConnectionAuthority::Owner(before), ConnectionAuthority::Owner(after)) =
+        (&actor, &current)
+        && before.membership_id() != after.membership_id()
+    {
+        return Err(ApiError::new(ErrorCode::Forbidden, id));
+    }
+    let observation = api
+        .oci_checks
+        .finish_oci_check(&current, request, admitted.fence, result)
+        .await
+        .map_err(|error| tenancy_error(error, id))?;
+    Ok(Json(RegistryCredentialTestResponse {
+        version_id: observation.request.version,
+        hostname: observation.request.target.hostname().into(),
+        repository: observation.request.target.repository().into(),
+        checked_at: observation.checked_at,
+        health: observation
+            .result
+            .map_or_else(OciFailure::as_str, |()| "healthy"),
+    }))
 }

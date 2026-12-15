@@ -2,15 +2,22 @@
   import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
+  import { tick } from 'svelte';
   import type { SafeApiFailure } from '$lib/api/client';
   import type {
     CurrentOrganizationResponse,
     OrganizationSecretResponse,
+    RegistryCredentialTestResponse,
     SecretValueInputWritable,
     SecretVersionResponse,
   } from '$lib/api/generated/types.gen';
   import { loadCurrentOrganizations, type UiApiResult } from '$lib/api/organizations';
-  import { loadSecrets, loadSecretVersions, writeSecret } from '$lib/api/secrets';
+  import {
+    loadSecrets,
+    loadSecretVersions,
+    testRegistryCredential,
+    writeSecret,
+  } from '$lib/api/secrets';
   import ApiFeedback from './ApiFeedback.svelte';
   import { Button } from './ui/button';
   import { Input } from './ui/input';
@@ -33,6 +40,10 @@
   let failure = $state<SafeApiFailure>();
   let success = $state<string>();
   let editing = $state.raw<OrganizationSecretResponse>();
+  let checking = $state.raw<OrganizationSecretResponse>();
+  let checkHostname = $state<HTMLInputElement | null>(null);
+  let checkTrigger: HTMLElement | undefined;
+  let observation = $state.raw<RegistryCredentialTestResponse>();
   let creating = $state(false);
   let kind = $state('agent_environment');
   let viewing = $state.raw<OrganizationSecretResponse>();
@@ -73,6 +84,8 @@
       versionCursor = undefined;
       viewing = undefined;
       editing = undefined;
+      checking = undefined;
+      observation = undefined;
       creating = false;
       confirmation = undefined;
     }
@@ -118,6 +131,9 @@
     success = undefined;
     creating = false;
     editing = undefined;
+    checking = undefined;
+    observation = undefined;
+    checkTrigger = undefined;
     kind = 'agent_environment';
     reason = '';
     authorizedReason = '';
@@ -127,6 +143,8 @@
     generation += 1;
     creating = false;
     editing = undefined;
+    checking = undefined;
+    observation = undefined;
   });
   afterNavigate(() => {
     reset();
@@ -145,8 +163,59 @@
     creating = secret === undefined;
     kind = secret?.kind ?? 'agent_environment';
     confirmation = undefined;
+    checking = undefined;
+    observation = undefined;
     failure = undefined;
     success = undefined;
+  }
+  async function openCheck(secret: OrganizationSecretResponse, trigger: HTMLElement) {
+    const scope = capture();
+    creating = false;
+    editing = undefined;
+    confirmation = undefined;
+    checking = secret;
+    observation = undefined;
+    failure = undefined;
+    success = undefined;
+    checkTrigger = trigger;
+    await tick();
+    if (current(scope) && checking?.id === secret.id) checkHostname?.focus();
+  }
+  function closeCheck() {
+    checking = undefined;
+    observation = undefined;
+    checkTrigger?.focus();
+    checkTrigger = undefined;
+  }
+  async function checkCredential(event: SubmitEvent) {
+    event.preventDefault();
+    const secret = checking;
+    const version = secret?.current_version_id;
+    if (busy || !secret || !version) return;
+    const scope = capture();
+    const fields = new FormData(event.currentTarget as HTMLFormElement);
+    busy = true;
+    failure = undefined;
+    observation = undefined;
+    const result = await testRegistryCredential(
+      scope,
+      secret,
+      version,
+      {
+        hostname: String(fields.get('hostname') ?? '').trim(),
+        repository: String(fields.get('repository') ?? '').trim(),
+      },
+      () => current(scope),
+    );
+    if (!current(scope)) return;
+    busy = false;
+    if (result.ok) {
+      observation = result.value;
+    } else if (result.status === 401) {
+      rejected(result);
+    } else {
+      failure = result.failure;
+    }
   }
   async function save(event: SubmitEvent) {
     event.preventDefault();
@@ -225,6 +294,8 @@
     const scope = capture();
     const { secret, version } = confirmation;
     confirmation = undefined;
+    checking = undefined;
+    observation = undefined;
     busy = true;
     success = undefined;
     failure = undefined;
@@ -248,6 +319,26 @@
   }
   function label(secret: OrganizationSecretResponse) {
     return `${secret.display_name} (${secret.id})`;
+  }
+  function healthMessage(health: string) {
+    switch (health) {
+      case 'healthy':
+        return 'Authenticated repository read succeeded.';
+      case 'denied':
+        return 'The registry denied the credential.';
+      case 'missing':
+        return 'The registry could not find the repository.';
+      case 'policy_denied':
+        return 'The registry address or authentication flow is outside the permitted scope.';
+      case 'unverified':
+        return 'The response could not verify authenticated repository access.';
+      case 'rate_limited':
+        return 'The registry rate limit prevented the check.';
+      case 'timeout':
+        return 'The registry check timed out.';
+      default:
+        return 'The registry check could not complete.';
+    }
   }
 </script>
 
@@ -376,6 +467,53 @@
         </Field.Group>
       </form>
     {/if}
+    {#if checking}
+      <form class="grid max-w-xl gap-3 rounded border p-4" onsubmit={checkCredential}>
+        <Field.Group>
+          <h2 class="text-xl font-medium break-all">Check {label(checking)}</h2>
+          <p>Use a read-only registry credential.</p>
+          {#if administrative}
+            <p>Enter the exact hostname and repository the Owner approved for this version.</p>
+          {:else}
+            <p>Submit only a registry and repository you authorize to receive this credential.</p>
+          {/if}
+          <Field.Field>
+            <Field.Label for="registry-check-hostname">Registry hostname</Field.Label>
+            <Input
+              id="registry-check-hostname"
+              name="hostname"
+              bind:ref={checkHostname}
+              maxlength={253}
+              spellcheck={false}
+              required
+            />
+          </Field.Field>
+          <Field.Field>
+            <Field.Label for="registry-check-repository">Registry repository</Field.Label>
+            <Input
+              id="registry-check-repository"
+              name="repository"
+              maxlength={255}
+              spellcheck={false}
+              required
+            />
+          </Field.Field>
+          <div class="flex flex-wrap gap-3">
+            <Button variant="outline" type="submit" disabled={busy}>Run check</Button>
+            <Button variant="outline" type="button" disabled={busy} onclick={closeCheck}
+              >Close check</Button
+            >
+          </div>
+          <p role="status" class="break-all">
+            {#if observation}
+              {healthMessage(observation.health)}
+              {observation.hostname}/{observation.repository} ·
+              <time datetime={observation.checked_at}>{observation.checked_at}</time>
+            {/if}
+          </p>
+        </Field.Group>
+      </form>
+    {/if}
     {#if confirmation}
       <div class="grid gap-3 rounded border p-4">
         <p>
@@ -417,6 +555,15 @@
               disabled={busy}>Versions</Button
             >
             {#if !secret.removed_at}
+              {#if secret.kind === 'oci_registry' && secret.current_version_id}
+                <Button
+                  type="button"
+                  variant="outline"
+                  aria-label={`Check credential for ${label(secret)}`}
+                  onclick={(event) => openCheck(secret, event.currentTarget)}
+                  disabled={busy}>Check credential</Button
+                >
+              {/if}
               <Button
                 type="button"
                 variant="outline"

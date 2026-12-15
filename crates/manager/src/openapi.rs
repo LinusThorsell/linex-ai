@@ -118,6 +118,7 @@ use crate::http::{
         ,crate::http::secrets::remove
         ,crate::http::secrets::versions
         ,crate::http::secrets::revoke_version
+        ,crate::http::secrets::test_registry_credential
         ,crate::http::secrets::grants
         ,crate::http::secrets::grant
         ,crate::http::secrets::revoke_grant

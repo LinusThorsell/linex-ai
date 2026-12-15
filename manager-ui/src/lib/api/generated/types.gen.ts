@@ -604,6 +604,19 @@ export type RefreshGitInstallationRequest = {
   [key: string]: never;
 };
 
+export type RegistryCredentialTestRequest = {
+  hostname: string;
+  repository: string;
+};
+
+export type RegistryCredentialTestResponse = {
+  checked_at: string;
+  health: string;
+  hostname: string;
+  repository: string;
+  version_id: string;
+};
+
 export type RenameOrganizationRequest = {
   display_name: string;
 };
@@ -4170,6 +4183,54 @@ export type AdminRevokeOrganizationSecretVersionResponses = {
 export type AdminRevokeOrganizationSecretVersionResponse =
   AdminRevokeOrganizationSecretVersionResponses[keyof AdminRevokeOrganizationSecretVersionResponses];
 
+export type AdminTestRegistryCredentialData = {
+  body: RegistryCredentialTestRequest;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+    'X-Linex-Admin-Reason': string;
+  };
+  path: {
+    organization_id: string;
+    secret_id: string;
+    version_id: string;
+  };
+  query?: never;
+  url: '/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}/test';
+};
+
+export type AdminTestRegistryCredentialErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type AdminTestRegistryCredentialError =
+  AdminTestRegistryCredentialErrors[keyof AdminTestRegistryCredentialErrors];
+
+export type AdminTestRegistryCredentialResponses = {
+  200: RegistryCredentialTestResponse;
+};
+
+export type AdminTestRegistryCredentialResponse =
+  AdminTestRegistryCredentialResponses[keyof AdminTestRegistryCredentialResponses];
+
 export type SuspendOrganizationData = {
   body: TransitionRequest;
   headers: {
@@ -7684,6 +7745,53 @@ export type RevokeOrganizationSecretVersionResponses = {
 
 export type RevokeOrganizationSecretVersionResponse =
   RevokeOrganizationSecretVersionResponses[keyof RevokeOrganizationSecretVersionResponses];
+
+export type TestRegistryCredentialData = {
+  body: RegistryCredentialTestRequest;
+  headers: {
+    'If-Match': string;
+    'X-CSRF-Token': string;
+  };
+  path: {
+    organization_id: string;
+    secret_id: string;
+    version_id: string;
+  };
+  query?: never;
+  url: '/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}/test';
+};
+
+export type TestRegistryCredentialErrors = {
+  /**
+   * The bounded request is invalid
+   */
+  400: ApiErrorEnvelope;
+  /**
+   * Authentication is required
+   */
+  401: ApiErrorEnvelope;
+  403: ApiErrorEnvelope;
+  /**
+   * The resource is unavailable or not found
+   */
+  404: ApiErrorEnvelope;
+  412: ApiErrorEnvelope;
+  422: ApiErrorEnvelope;
+  /**
+   * Authoritative persistence is unavailable
+   */
+  503: ApiErrorEnvelope;
+};
+
+export type TestRegistryCredentialError =
+  TestRegistryCredentialErrors[keyof TestRegistryCredentialErrors];
+
+export type TestRegistryCredentialResponses = {
+  200: RegistryCredentialTestResponse;
+};
+
+export type TestRegistryCredentialResponse =
+  TestRegistryCredentialResponses[keyof TestRegistryCredentialResponses];
 
 export type ListTasksData = {
   body?: never;

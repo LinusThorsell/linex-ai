@@ -1702,6 +1702,38 @@ generated-client checks passed in the root Nix shell. Worker transport and
 execution-only materialization are scheduled in M7.4. Queue
 fairness and additional scheduling gates are scheduled in M6.2.
 
+### M5.5 implementation record — complete
+
+M5.5 builds on merged M5.4 from PR #23 (`cf6dd71`). The Secrets page checks
+the current OCI version on explicit Owner action.
+Migration 29 adds version-scoped target approvals and a check-specific RLS
+policy. Migrations 1–28 remain frozen. An Administrator must supply a reason
+and use the Owner-approved destination for that version. The check fences
+completion against replacement, revocation, scope and authority changes.
+
+The Supervisor contract admits a canonical image through the pinned
+execution-secret repository. The native downloader pins validated public
+addresses and verifies image content before a credential-free rootless
+Docker load. Only the safe outcome and verified image identities are exposed.
+The [verification record](requirements-traceability.md#m55-oci-broker-evidence)
+lists the database, HTTP, browser and isolated runtime contracts. M6.3 owns
+worker runtime provisioning. The worker route remains disabled until M6.4
+provides authoritative generation and OCI-audience capability proofs.
+
+The isolated registry contract ran the verified image in Docker and Compose
+on a disposable rootless daemon with registry pulling disabled at runtime.
+An unprivileged process could not read the broker's live authorization
+descriptor. The contract exercised TLS name checking, a DNS change between
+manifest and blob fetches, redirects, provider errors, timeout and
+cancellation. Two PostgreSQL pools qualified replacement and revocation
+fences, Owner authority changes, and the admission race.
+
+Root Nix verification passed formatting, lint, unit tests, the full
+PostgreSQL and HTTP integration suite, the walking skeleton, Compose smoke
+and its failure contract, and OpenAPI generation and drift checks. All 107
+browser cases passed across the three CI shards, including the keyboard and
+accessibility check for explicit OCI testing.
+
 ## Milestone 6 — Hetzner workers
 
 | Package                                                                      | Relevant spec           | Dependencies          | Concrete deliverables                                                                                                                                                                                                                                                                  | Required tests                                                                                                                                                                                              | Completion criteria                                                                                                                                                                                           | Security implications                                                                                                                                                                 |

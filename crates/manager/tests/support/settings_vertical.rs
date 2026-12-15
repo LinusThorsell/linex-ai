@@ -41,6 +41,7 @@ pub(super) async fn run(
     requested["target_branch"] = json!({"mode":"override","value":"b".repeat(256)});
     let (secret, grant) = secret_round_trip(app, org, project, owner, viewer, admin).await;
     let (registry, registry_grant) = registry_round_trip(app, org, project, owner).await;
+    registry_health(app, org, &registry, owner, viewer, admin).await;
     requested["secrets"] = json!([{"grant_id":grant,"version_id":secret["current_version_id"],
         "environment_name":"APP_TOKEN","stages":["validation","bootstrap","validation"]},
         {"grant_id":registry_grant,"version_id":registry["current_version_id"],"environment_name":null,"stages":[]}]);
@@ -572,4 +573,55 @@ async fn registry_round_trip(
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(approved["scope"]["hostname"], "registry.acme.com");
     (secret, approved["id"].clone())
+}
+
+async fn registry_health(
+    app: &Router,
+    org: OrganizationId,
+    registry: &Value,
+    owner: &str,
+    viewer: &str,
+    admin: &str,
+) {
+    let tail = format!(
+        "/organizations/{org}/secrets/{}/versions/{}/test",
+        registry["id"].as_str().unwrap(),
+        registry["current_version_id"].as_str().unwrap()
+    );
+    let check = format!("/api/v1{tail}");
+    let admin_check = format!("/api/v1/admin{tail}");
+    let scope = || Some(json!({"hostname": "registry.acme.com", "repository": "team/release"}));
+    let headers = [
+        ("Forwarded", "for=192.0.2.77;proto=https"),
+        ("If-Match", "\"rev-1\""),
+    ];
+    let admin_headers = [
+        headers[0],
+        headers[1],
+        ("X-Linex-Admin-Reason", "Inspect OCI check"),
+    ];
+    for (route, actor, headers) in [
+        (&check, owner, &headers[1..]),
+        (&check, viewer, &headers[..]),
+        (&admin_check, admin, &admin_headers[..]),
+    ] {
+        assert_eq!(
+            request(app, "POST", route, actor, scope(), headers).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let (status, observed) = request(app, "POST", &check, owner, scope(), &headers).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(observed["version_id"], registry["current_version_id"]);
+    assert_eq!(observed["hostname"], "registry.acme.com");
+    assert_eq!(observed["repository"], "team/release");
+    assert_eq!(observed["health"], "healthy");
+    assert!(observed["checked_at"].is_string());
+    assert_eq!(observed.as_object().unwrap().len(), 5);
+    assert_eq!(
+        request(app, "POST", &admin_check, admin, scope(), &admin_headers)
+            .await
+            .0,
+        StatusCode::OK
+    );
 }

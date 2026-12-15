@@ -111,12 +111,14 @@ fn openapi_generation_is_byte_identical_and_contains_only_real_operations() {
             "/api/v1/organizations/{organization_id}/secrets/{secret_id}".to_owned(),
             "/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions".to_owned(),
             "/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}".to_owned(),
+            "/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}/test".to_owned(),
             "/api/v1/organizations/{organization_id}/projects/{project_id}/secret-grants".to_owned(),
             "/api/v1/organizations/{organization_id}/projects/{project_id}/secret-grants/{grant_id}".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/secrets".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}".to_owned(),
+            "/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}/test".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/secret-grants".to_owned(),
             "/api/v1/admin/organizations/{organization_id}/projects/{project_id}/secret-grants/{grant_id}".to_owned(),
             "/api/v1/admin/organizations".to_owned(),
@@ -854,6 +856,7 @@ fn secret_values_are_write_only_in_generated_operations() {
         "OrganizationSecretResponse",
         "ProjectSecretGrantResponse",
         "SecretVersionResponse",
+        "RegistryCredentialTestResponse",
     ] {
         for field in [
             "username",

@@ -275,3 +275,149 @@ pub struct GrantMetadata {
     pub created_at: UtcTimestamp,
     pub revoked_at: Option<UtcTimestamp>,
 }
+
+/// Exact registry repository used by both explicit checks and brokered pulls.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RegistryRepository {
+    hostname: String,
+    repository: String,
+}
+
+impl RegistryRepository {
+    /// # Errors
+    /// Requires a canonical lowercase hostname and repository path.
+    pub fn parse(hostname: &str, repository: &str) -> Result<Self, InvalidSecretScope> {
+        if !public_hostname(hostname) || !repository_path(repository) {
+            return Err(InvalidSecretScope);
+        }
+        Ok(Self {
+            hostname: hostname.into(),
+            repository: repository.into(),
+        })
+    }
+
+    #[must_use]
+    pub fn hostname(&self) -> &str {
+        &self.hostname
+    }
+
+    #[must_use]
+    pub fn repository(&self) -> &str {
+        &self.repository
+    }
+}
+
+/// A fully qualified reference with an explicit tag or SHA-256 digest.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RegistryImage {
+    target: RegistryRepository,
+    selector: String,
+    by_digest: bool,
+}
+
+impl RegistryImage {
+    /// # Errors
+    /// Rejects implicit defaults, alternate origins and invalid selectors.
+    pub fn parse(reference: &str) -> Result<Self, InvalidSecretScope> {
+        let (host, remaining) = reference.split_once('/').ok_or(InvalidSecretScope)?;
+        let (repository, selector, by_digest) =
+            if let Some((repo, digest)) = remaining.split_once('@') {
+                Sha256Digest::parse(digest)?;
+                (repo, digest, true)
+            } else {
+                let (repo, tag) = remaining.rsplit_once(':').ok_or(InvalidSecretScope)?;
+                if tag.len() > 128
+                    || !tag
+                        .as_bytes()
+                        .first()
+                        .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+                    || !tag.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-')
+                    })
+                {
+                    return Err(InvalidSecretScope);
+                }
+                (repo, tag, false)
+            };
+        Ok(Self {
+            target: RegistryRepository::parse(host, repository)?,
+            selector: selector.into(),
+            by_digest,
+        })
+    }
+
+    #[must_use]
+    pub const fn target(&self) -> &RegistryRepository {
+        &self.target
+    }
+
+    #[must_use]
+    pub fn selector(&self) -> &str {
+        &self.selector
+    }
+
+    #[must_use]
+    pub const fn by_digest(&self) -> bool {
+        self.by_digest
+    }
+}
+
+/// Lowercase SHA-256 identity from locally verified image content.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Sha256Digest(String);
+
+impl Sha256Digest {
+    /// # Errors
+    /// Rejects alternate algorithms and noncanonical hexadecimal.
+    pub fn parse(value: &str) -> Result<Self, InvalidSecretScope> {
+        let hex = value.strip_prefix("sha256:").ok_or(InvalidSecretScope)?;
+        if hex.len() != 64
+            || !hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(InvalidSecretScope);
+        }
+        Ok(Self(value.into()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn image_requires_one_canonical_explicit_reference() {
+        let digest = "a".repeat(64);
+        for admitted in [
+            "registry.acme.com/team/private:release_1".into(),
+            format!("registry.acme.com/team/private@sha256:{digest}"),
+        ] {
+            let image = RegistryImage::parse(&admitted).unwrap();
+            assert_eq!(image.target().hostname(), "registry.acme.com");
+            assert_eq!(image.target().repository(), "team/private");
+        }
+        for denied in [
+            "registry.acme.com/team/private",
+            "registry.acme.com/team/../private:latest",
+            "registry.acme.com/team//private:latest",
+            "registry.acme.com/team/private:tag/other",
+            "registry.acme.com/team/private:-invalid",
+            "registry.acme.com/team/private:latest@sha256:0123",
+            "registry.acme.com:443/team/private:latest",
+            "Registry.Acme.Com/team/private:latest",
+            "https://registry.acme.com/team/private:latest",
+            "registry.acme.com/team/private:tag?malformed",
+            "registry.acme.com/team/private:tag#malformed",
+            "localhost/team/private:latest",
+            "redis:latest",
+        ] {
+            assert!(RegistryImage::parse(denied).is_err(), "{denied}");
+        }
+    }
+}

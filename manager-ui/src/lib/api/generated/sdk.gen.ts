@@ -193,6 +193,9 @@ import type {
   AdminTestCodexCredentialData,
   AdminTestCodexCredentialErrors,
   AdminTestCodexCredentialResponses,
+  AdminTestRegistryCredentialData,
+  AdminTestRegistryCredentialErrors,
+  AdminTestRegistryCredentialResponses,
   CallbackData,
   CancelTaskData,
   CancelTaskErrors,
@@ -503,6 +506,9 @@ import type {
   TestCodexCredentialData,
   TestCodexCredentialErrors,
   TestCodexCredentialResponses,
+  TestRegistryCredentialData,
+  TestRegistryCredentialErrors,
+  TestRegistryCredentialResponses,
 } from './types.gen';
 
 export type Options<
@@ -1546,6 +1552,26 @@ export const adminRevokeOrganizationSecretVersion = <ThrowOnError extends boolea
   >({
     url: '/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}',
     ...options,
+  });
+
+export const adminTestRegistryCredential = <ThrowOnError extends boolean = false>(
+  options: Options<AdminTestRegistryCredentialData, ThrowOnError>,
+): RequestResult<
+  AdminTestRegistryCredentialResponses,
+  AdminTestRegistryCredentialErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AdminTestRegistryCredentialResponses,
+    AdminTestRegistryCredentialErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}/test',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
   });
 
 /**
@@ -2639,6 +2665,22 @@ export const revokeOrganizationSecretVersion = <ThrowOnError extends boolean = f
   >({
     url: '/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}',
     ...options,
+  });
+
+export const testRegistryCredential = <ThrowOnError extends boolean = false>(
+  options: Options<TestRegistryCredentialData, ThrowOnError>,
+): RequestResult<TestRegistryCredentialResponses, TestRegistryCredentialErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    TestRegistryCredentialResponses,
+    TestRegistryCredentialErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}/test',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
   });
 
 export const listTasks = <ThrowOnError extends boolean = false>(

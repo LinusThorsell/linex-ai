@@ -287,3 +287,5 @@ pub trait ExecutionSecretRepository: Send + Sync {
         encryption: &'a dyn CredentialEncryption,
     ) -> BoxFuture<'a, Result<Vec<AdmittedSecret>, SecretUseFailure>>;
 }
+
+pub mod oci;

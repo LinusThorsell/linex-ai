@@ -5,6 +5,8 @@ import type {
   CreateSecretGrantRequest,
   OrganizationSecretResponse,
   ProjectSecretGrantResponse,
+  RegistryCredentialTestRequest,
+  RegistryCredentialTestResponse,
   SecretPageOrganizationSecretResponse,
   SecretPageProjectSecretGrantResponse,
   SecretPageSecretVersionResponse,
@@ -156,6 +158,30 @@ export function writeSecret(scope: Scope, action: SecretWrite, current: () => bo
     return adminRequest
       ? sdk.adminRevokeOrganizationSecretVersion({ ...adminRequest, path })
       : sdk.revokeOrganizationSecretVersion({ ...request, path });
+  });
+}
+
+export function testRegistryCredential(
+  scope: Scope,
+  secret: OrganizationSecretResponse,
+  version: string,
+  body: RegistryCredentialTestRequest,
+  current: () => boolean,
+) {
+  const base = options(scope);
+  return mutate<RegistryCredentialTestResponse>(current, (csrf) => {
+    const request = {
+      ...base,
+      path: { ...base.path, secret_id: secret.id, version_id: version },
+      body,
+      headers: { ...base.headers, 'X-CSRF-Token': csrf, 'If-Match': `"rev-${secret.revision}"` },
+    };
+    return scope.access.administrative
+      ? sdk.adminTestRegistryCredential({
+          ...request,
+          headers: { ...request.headers, 'X-Linex-Admin-Reason': scope.access.reason },
+        })
+      : sdk.testRegistryCredential(request);
   });
 }
 

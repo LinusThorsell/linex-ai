@@ -36,9 +36,9 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE NOT success)
   INTO migration_count, dirty_count
   FROM linex._sqlx_migrations;
-  IF migration_count <> 28 OR dirty_count <> 0
-     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 28 THEN
-    RAISE EXCEPTION 'schema history is not clean at exact version 28';
+  IF migration_count <> 29 OR dirty_count <> 0
+     OR (SELECT max(version) FROM linex._sqlx_migrations) <> 29 THEN
+    RAISE EXCEPTION 'schema history is not clean at exact version 29';
   END IF;
 
   IF (SELECT count(*) FROM pg_catalog.pg_attribute attribute
@@ -86,7 +86,7 @@ BEGIN
         'plane_connection_limits', 'plane_connection_idempotency',
         'credential_key_references', 'credential_key_rotations', 'credential_key_write_gate',
         'codex_credential_heads', 'codex_credential_versions', 'codex_device_attempts',
-        'organization_secrets', 'secret_value_versions', 'secret_value_envelopes',
+        'organization_secrets', 'secret_value_versions', 'secret_value_envelopes', 'secret_oci_check_targets',
         'project_secret_grants', 'settings_secret_context', 'settings_secret_references', 'execution_secret_pins',
         'codex_refresh_current', 'codex_use_state', 'codex_execution_uses', 'codex_queue_reconciliation',
         'github_connections', 'github_connection_operations', 'github_repositories',
@@ -110,7 +110,7 @@ BEGIN
         'provider_reconciliation','provider_reconciliation_dispatch','task_sync_health','project_task_git_bindings'
       )
       AND relation.relrowsecurity AND relation.relforcerowsecurity
-  ) <> 95 THEN
+  ) <> 96 THEN
     RAISE EXCEPTION 'Linex tenant-table RLS is not enabled and forced';
   END IF;
 END
