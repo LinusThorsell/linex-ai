@@ -10,6 +10,8 @@ use linex_application::workflow::{
 };
 type Tx<'a> = sqlx::Transaction<'a, sqlx::Postgres>;
 use std::{
+    fmt::Debug,
+    future::Future,
     io::{BufRead, BufReader, Write},
     process::{Command, Stdio},
     time::Duration,
@@ -416,12 +418,7 @@ async fn process_takeover_and_atomic_result(f: &Fixture) {
 }
 
 async fn expire_during_finalization(f: &Fixture, prepared: &Prepared, lease: JobLease) {
-    let mut tx = exact_context(f.first.as_ref(), prepared.route).await;
-    expire(&mut tx, prepared.route).await;
-    let (late, ()) = tokio::join!(prepared.finish(f, lease), async {
-        wait_for_job_row_lock(f.first.as_ref()).await;
-        tx.commit().await.unwrap();
-    });
+    let late = expire_while_job_waits(f, prepared.route, prepared.finish(f, lease)).await;
     assert_eq!(late.unwrap(), JobCompletion::LeaseLost);
     assert_eq!(status(f, prepared.current.id).await, prepared.current);
     assert_eq!(
@@ -430,18 +427,45 @@ async fn expire_during_finalization(f: &Fixture, prepared: &Prepared, lease: Job
     );
 }
 
-async fn wait_for_job_row_lock(p: &PostgresPersistence) {
-    tokio::time::timeout(Duration::from_secs(5), async {
+async fn expire_while_job_waits<T: Debug>(
+    f: &Fixture,
+    route: JobRoute,
+    operation: impl Future<Output = T>,
+) -> T {
+    let mut tx = exact_context(f.first.as_ref(), route).await;
+    let holder_pid: i32 = sqlx::query_scalar(
+        "SELECT pg_backend_pid() FROM linex.task_jobs WHERE organization_id=$1 AND id=$2 FOR UPDATE",
+    )
+    .bind(route.organization.as_uuid())
+    .bind(route.id.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    let mut observer = f.first.pool.acquire().await.unwrap();
+    let waiting = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let blocked: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%FROM linex.task_jobs WHERE organization_id=%' AND pid<>pg_backend_pid())",
-            ).fetch_one(&p.pool).await.unwrap();
+                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+                  AND wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(holder_pid)
+            .fetch_one(&mut *observer)
+            .await
+            .unwrap();
             if blocked {
                 break;
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }).await.expect("second pool did not wait for the job lock");
+    });
+    tokio::pin!(operation);
+    tokio::select! {
+        result = &mut operation => panic!("job operation completed before waiting for its row lock: {result:?}"),
+        result = waiting => result.expect("second pool did not wait for the fixture's job row lock"),
+    }
+    expire(&mut tx, route).await;
+    tx.commit().await.unwrap();
+    operation.await
 }
 
 async fn renewal_and_retry(f: &Fixture) {
@@ -455,17 +479,8 @@ async fn renewal_and_retry(f: &Fixture) {
     assert_eq!(independent.lease.fence, 1);
     let route = left.route;
     // Renewal waits on the old lease's row, then finds database time past expiry.
-    let mut locked = exact_context(f.first.as_ref(), route).await;
-    expire(&mut locked, route).await;
-    let p = Arc::clone(&f.second);
-    let renew = tokio::spawn(async move {
-        p.renew_job(route.manager_context(), first.lease)
-            .await
-            .unwrap()
-    });
-    wait_for_job_row_lock(f.first.as_ref()).await;
-    locked.commit().await.unwrap();
-    assert!(!renew.await.unwrap());
+    let renew = f.second.renew_job(route.manager_context(), first.lease);
+    assert!(!expire_while_job_waits(f, route, renew).await.unwrap());
     let mut current = take(f.second.as_ref(), route).await;
     assert_eq!(current.lease.fence, 2);
     assert!(

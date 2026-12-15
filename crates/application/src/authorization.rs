@@ -530,7 +530,9 @@ fn grant<C: Capability>(
     }
 }
 
-fn role_satisfies(role: ProjectRole, minimum: CapabilityTier) -> bool {
+/// Evaluate an already loaded project role against the application's capability tier.
+#[must_use]
+pub const fn role_satisfies(role: ProjectRole, minimum: CapabilityTier) -> bool {
     match minimum {
         CapabilityTier::Viewer => role.includes(ProjectRole::Viewer),
         CapabilityTier::Developer => role.includes(ProjectRole::Developer),

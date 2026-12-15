@@ -40,12 +40,18 @@ import type {
   AdminContinueTaskData,
   AdminContinueTaskErrors,
   AdminContinueTaskResponses,
+  AdminCreateOrganizationSecretData,
+  AdminCreateOrganizationSecretErrors,
+  AdminCreateOrganizationSecretResponses,
   AdminCreatePlaneConnectionData,
   AdminCreatePlaneConnectionErrors,
   AdminCreatePlaneConnectionResponses,
   AdminCreateProjectData,
   AdminCreateProjectErrors,
   AdminCreateProjectResponses,
+  AdminCreateProjectSecretGrantData,
+  AdminCreateProjectSecretGrantErrors,
+  AdminCreateProjectSecretGrantResponses,
   AdminDeleteProjectData,
   AdminDeleteProjectErrors,
   AdminDeleteProjectResponses,
@@ -64,6 +70,12 @@ import type {
   AdminListGitRepositoriesData,
   AdminListGitRepositoriesErrors,
   AdminListGitRepositoriesResponses,
+  AdminListOrganizationSecretsData,
+  AdminListOrganizationSecretsErrors,
+  AdminListOrganizationSecretsResponses,
+  AdminListOrganizationSecretVersionsData,
+  AdminListOrganizationSecretVersionsErrors,
+  AdminListOrganizationSecretVersionsResponses,
   AdminListPlaneConnectionsData,
   AdminListPlaneConnectionsErrors,
   AdminListPlaneConnectionsResponses,
@@ -71,6 +83,9 @@ import type {
   AdminListProjectProviderChoicesErrors,
   AdminListProjectProviderChoicesResponses,
   AdminListProjectsData,
+  AdminListProjectSecretGrantsData,
+  AdminListProjectSecretGrantsErrors,
+  AdminListProjectSecretGrantsResponses,
   AdminListProjectsErrors,
   AdminListProjectsResponses,
   AdminProjectSettingsHistoryData,
@@ -121,9 +136,15 @@ import type {
   AdminRemoveGitConnectionData,
   AdminRemoveGitConnectionErrors,
   AdminRemoveGitConnectionResponses,
+  AdminRemoveOrganizationSecretData,
+  AdminRemoveOrganizationSecretErrors,
+  AdminRemoveOrganizationSecretResponses,
   AdminRemovePlaneConnectionData,
   AdminRemovePlaneConnectionErrors,
   AdminRemovePlaneConnectionResponses,
+  AdminReplaceOrganizationSecretValueData,
+  AdminReplaceOrganizationSecretValueErrors,
+  AdminReplaceOrganizationSecretValueResponses,
   AdminReplaceProjectSettingsData,
   AdminReplaceProjectSettingsErrors,
   AdminReplaceProjectSettingsResponses,
@@ -148,6 +169,12 @@ import type {
   AdminRetryTaskData,
   AdminRetryTaskErrors,
   AdminRetryTaskResponses,
+  AdminRevokeOrganizationSecretVersionData,
+  AdminRevokeOrganizationSecretVersionErrors,
+  AdminRevokeOrganizationSecretVersionResponses,
+  AdminRevokeProjectSecretGrantData,
+  AdminRevokeProjectSecretGrantErrors,
+  AdminRevokeProjectSecretGrantResponses,
   AdminStartCodexDeviceAttemptData,
   AdminStartCodexDeviceAttemptErrors,
   AdminStartCodexDeviceAttemptResponses,
@@ -203,12 +230,18 @@ import type {
   CreateOrganizationData,
   CreateOrganizationErrors,
   CreateOrganizationResponses,
+  CreateOrganizationSecretData,
+  CreateOrganizationSecretErrors,
+  CreateOrganizationSecretResponses,
   CreatePlaneConnectionData,
   CreatePlaneConnectionErrors,
   CreatePlaneConnectionResponses,
   CreateProjectData,
   CreateProjectErrors,
   CreateProjectResponses,
+  CreateProjectSecretGrantData,
+  CreateProjectSecretGrantErrors,
+  CreateProjectSecretGrantResponses,
   CsrfTokenData,
   CsrfTokenErrors,
   CsrfTokenResponses,
@@ -284,6 +317,12 @@ import type {
   ListMembersData,
   ListMembersErrors,
   ListMembersResponses,
+  ListOrganizationSecretsData,
+  ListOrganizationSecretsErrors,
+  ListOrganizationSecretsResponses,
+  ListOrganizationSecretVersionsData,
+  ListOrganizationSecretVersionsErrors,
+  ListOrganizationSecretVersionsResponses,
   ListPlaneConnectionsData,
   ListPlaneConnectionsErrors,
   ListPlaneConnectionsResponses,
@@ -294,6 +333,9 @@ import type {
   ListProjectRolesErrors,
   ListProjectRolesResponses,
   ListProjectsData,
+  ListProjectSecretGrantsData,
+  ListProjectSecretGrantsErrors,
+  ListProjectSecretGrantsResponses,
   ListProjectsErrors,
   ListProjectsResponses,
   ListTaskEventsData,
@@ -377,6 +419,9 @@ import type {
   RemoveMemberData,
   RemoveMemberErrors,
   RemoveMemberResponses,
+  RemoveOrganizationSecretData,
+  RemoveOrganizationSecretErrors,
+  RemoveOrganizationSecretResponses,
   RemovePlaneConnectionData,
   RemovePlaneConnectionErrors,
   RemovePlaneConnectionResponses,
@@ -389,6 +434,9 @@ import type {
   RenameOrganizationData,
   RenameOrganizationErrors,
   RenameOrganizationResponses,
+  ReplaceOrganizationSecretValueData,
+  ReplaceOrganizationSecretValueErrors,
+  ReplaceOrganizationSecretValueResponses,
   ReplaceProjectSettingsData,
   ReplaceProjectSettingsErrors,
   ReplaceProjectSettingsResponses,
@@ -413,6 +461,12 @@ import type {
   RetryTaskData,
   RetryTaskErrors,
   RetryTaskResponses,
+  RevokeOrganizationSecretVersionData,
+  RevokeOrganizationSecretVersionErrors,
+  RevokeOrganizationSecretVersionResponses,
+  RevokeProjectSecretGrantData,
+  RevokeProjectSecretGrantErrors,
+  RevokeProjectSecretGrantResponses,
   StartCodexDeviceAttemptData,
   StartCodexDeviceAttemptErrors,
   StartCodexDeviceAttemptResponses,
@@ -1181,6 +1235,58 @@ export const changeAdminProjectRole = <ThrowOnError extends boolean = false>(
     },
   });
 
+export const adminListProjectSecretGrants = <ThrowOnError extends boolean = false>(
+  options: Options<AdminListProjectSecretGrantsData, ThrowOnError>,
+): RequestResult<
+  AdminListProjectSecretGrantsResponses,
+  AdminListProjectSecretGrantsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    AdminListProjectSecretGrantsResponses,
+    AdminListProjectSecretGrantsErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/secret-grants',
+    ...options,
+  });
+
+export const adminCreateProjectSecretGrant = <ThrowOnError extends boolean = false>(
+  options: Options<AdminCreateProjectSecretGrantData, ThrowOnError>,
+): RequestResult<
+  AdminCreateProjectSecretGrantResponses,
+  AdminCreateProjectSecretGrantErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AdminCreateProjectSecretGrantResponses,
+    AdminCreateProjectSecretGrantErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/secret-grants',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const adminRevokeProjectSecretGrant = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRevokeProjectSecretGrantData, ThrowOnError>,
+): RequestResult<
+  AdminRevokeProjectSecretGrantResponses,
+  AdminRevokeProjectSecretGrantErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    AdminRevokeProjectSecretGrantResponses,
+    AdminRevokeProjectSecretGrantErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/projects/{project_id}/secret-grants/{grant_id}',
+    ...options,
+  });
+
 export const adminReadProjectSettings = <ThrowOnError extends boolean = false>(
   options: Options<AdminReadProjectSettingsData, ThrowOnError>,
 ): RequestResult<AdminReadProjectSettingsResponses, AdminReadProjectSettingsErrors, ThrowOnError> =>
@@ -1342,6 +1448,104 @@ export const reactivateOrganization = <ThrowOnError extends boolean = false>(
       'Content-Type': 'application/json',
       ...options.headers,
     },
+  });
+
+export const adminListOrganizationSecrets = <ThrowOnError extends boolean = false>(
+  options: Options<AdminListOrganizationSecretsData, ThrowOnError>,
+): RequestResult<
+  AdminListOrganizationSecretsResponses,
+  AdminListOrganizationSecretsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    AdminListOrganizationSecretsResponses,
+    AdminListOrganizationSecretsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations/{organization_id}/secrets', ...options });
+
+export const adminCreateOrganizationSecret = <ThrowOnError extends boolean = false>(
+  options: Options<AdminCreateOrganizationSecretData, ThrowOnError>,
+): RequestResult<
+  AdminCreateOrganizationSecretResponses,
+  AdminCreateOrganizationSecretErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AdminCreateOrganizationSecretResponses,
+    AdminCreateOrganizationSecretErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/secrets',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const adminRemoveOrganizationSecret = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRemoveOrganizationSecretData, ThrowOnError>,
+): RequestResult<
+  AdminRemoveOrganizationSecretResponses,
+  AdminRemoveOrganizationSecretErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    AdminRemoveOrganizationSecretResponses,
+    AdminRemoveOrganizationSecretErrors,
+    ThrowOnError
+  >({ url: '/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}', ...options });
+
+export const adminReplaceOrganizationSecretValue = <ThrowOnError extends boolean = false>(
+  options: Options<AdminReplaceOrganizationSecretValueData, ThrowOnError>,
+): RequestResult<
+  AdminReplaceOrganizationSecretValueResponses,
+  AdminReplaceOrganizationSecretValueErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).patch<
+    AdminReplaceOrganizationSecretValueResponses,
+    AdminReplaceOrganizationSecretValueErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const adminListOrganizationSecretVersions = <ThrowOnError extends boolean = false>(
+  options: Options<AdminListOrganizationSecretVersionsData, ThrowOnError>,
+): RequestResult<
+  AdminListOrganizationSecretVersionsResponses,
+  AdminListOrganizationSecretVersionsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    AdminListOrganizationSecretVersionsResponses,
+    AdminListOrganizationSecretVersionsErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions',
+    ...options,
+  });
+
+export const adminRevokeOrganizationSecretVersion = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRevokeOrganizationSecretVersionData, ThrowOnError>,
+): RequestResult<
+  AdminRevokeOrganizationSecretVersionResponses,
+  AdminRevokeOrganizationSecretVersionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    AdminRevokeOrganizationSecretVersionResponses,
+    AdminRevokeOrganizationSecretVersionErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/admin/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}',
+    ...options,
   });
 
 /**
@@ -2189,6 +2393,46 @@ export const restoreProject = <ThrowOnError extends boolean = false>(
     ...options,
   });
 
+export const listProjectSecretGrants = <ThrowOnError extends boolean = false>(
+  options: Options<ListProjectSecretGrantsData, ThrowOnError>,
+): RequestResult<ListProjectSecretGrantsResponses, ListProjectSecretGrantsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListProjectSecretGrantsResponses,
+    ListProjectSecretGrantsErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/projects/{project_id}/secret-grants',
+    ...options,
+  });
+
+export const createProjectSecretGrant = <ThrowOnError extends boolean = false>(
+  options: Options<CreateProjectSecretGrantData, ThrowOnError>,
+): RequestResult<CreateProjectSecretGrantResponses, CreateProjectSecretGrantErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateProjectSecretGrantResponses,
+    CreateProjectSecretGrantErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/projects/{project_id}/secret-grants',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const revokeProjectSecretGrant = <ThrowOnError extends boolean = false>(
+  options: Options<RevokeProjectSecretGrantData, ThrowOnError>,
+): RequestResult<RevokeProjectSecretGrantResponses, RevokeProjectSecretGrantErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RevokeProjectSecretGrantResponses,
+    RevokeProjectSecretGrantErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/projects/{project_id}/secret-grants/{grant_id}',
+    ...options,
+  });
+
 export const readProjectSettings = <ThrowOnError extends boolean = false>(
   options: Options<ReadProjectSettingsData, ThrowOnError>,
 ): RequestResult<ReadProjectSettingsResponses, ReadProjectSettingsErrors, ThrowOnError> =>
@@ -2312,6 +2556,89 @@ export const changeProjectState = <ThrowOnError extends boolean = false>(
       'Content-Type': 'application/json',
       ...options.headers,
     },
+  });
+
+export const listOrganizationSecrets = <ThrowOnError extends boolean = false>(
+  options: Options<ListOrganizationSecretsData, ThrowOnError>,
+): RequestResult<ListOrganizationSecretsResponses, ListOrganizationSecretsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListOrganizationSecretsResponses,
+    ListOrganizationSecretsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/secrets', ...options });
+
+export const createOrganizationSecret = <ThrowOnError extends boolean = false>(
+  options: Options<CreateOrganizationSecretData, ThrowOnError>,
+): RequestResult<CreateOrganizationSecretResponses, CreateOrganizationSecretErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateOrganizationSecretResponses,
+    CreateOrganizationSecretErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/secrets',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const removeOrganizationSecret = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveOrganizationSecretData, ThrowOnError>,
+): RequestResult<RemoveOrganizationSecretResponses, RemoveOrganizationSecretErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RemoveOrganizationSecretResponses,
+    RemoveOrganizationSecretErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/secrets/{secret_id}', ...options });
+
+export const replaceOrganizationSecretValue = <ThrowOnError extends boolean = false>(
+  options: Options<ReplaceOrganizationSecretValueData, ThrowOnError>,
+): RequestResult<
+  ReplaceOrganizationSecretValueResponses,
+  ReplaceOrganizationSecretValueErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).patch<
+    ReplaceOrganizationSecretValueResponses,
+    ReplaceOrganizationSecretValueErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/secrets/{secret_id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const listOrganizationSecretVersions = <ThrowOnError extends boolean = false>(
+  options: Options<ListOrganizationSecretVersionsData, ThrowOnError>,
+): RequestResult<
+  ListOrganizationSecretVersionsResponses,
+  ListOrganizationSecretVersionsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListOrganizationSecretVersionsResponses,
+    ListOrganizationSecretVersionsErrors,
+    ThrowOnError
+  >({ url: '/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions', ...options });
+
+export const revokeOrganizationSecretVersion = <ThrowOnError extends boolean = false>(
+  options: Options<RevokeOrganizationSecretVersionData, ThrowOnError>,
+): RequestResult<
+  RevokeOrganizationSecretVersionResponses,
+  RevokeOrganizationSecretVersionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    RevokeOrganizationSecretVersionResponses,
+    RevokeOrganizationSecretVersionErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/organizations/{organization_id}/secrets/{secret_id}/versions/{version_id}',
+    ...options,
   });
 
 export const listTasks = <ThrowOnError extends boolean = false>(

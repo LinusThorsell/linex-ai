@@ -113,7 +113,7 @@ pub(super) fn routes() -> Router<AuthState> {
     routes
 }
 
-async fn require_tls(
+pub(super) async fn require_tls(
     Extension(id): Extension<CorrelationId>,
     request: Request,
     next: Next,
@@ -210,7 +210,7 @@ fn path<T>(input: Result<Path<T>, PathRejection>, id: CorrelationId) -> Result<T
         .map_err(|_| ApiError::new(ErrorCode::NotFound, id))
 }
 
-async fn authority(
+pub(super) async fn authority(
     state: &AuthState,
     browser: &AuthenticatedBrowser,
     org: OrganizationId,

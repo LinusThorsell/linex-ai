@@ -299,6 +299,7 @@ pub(super) async fn insert_execution(
     seed: ExecutionSeed,
     at: UtcTimestamp,
 ) -> Result<ExecutionProjection, WorkflowFailure> {
+    let bindings = super::secrets::resolve_pins(tx, s, seed.settings_revision).await?;
     let credential_version = credential_pin(tx, s).await?;
     let number=sqlx::query_scalar::<_,i64>("SELECT COALESCE(max(attempt_number),0)+1 FROM linex.executions WHERE organization_id=$1 AND project_id=$2 AND task_id=$3").bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).fetch_one(&mut **tx).await.map_err(db)?;
     sqlx::query("INSERT INTO linex.execution_snapshots(id,organization_id,project_id,task_id,settings_revision_id,created_at) VALUES($1,$2,$3,$4,$5,$6)").bind(seed.snapshot_id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(seed.settings_revision.as_uuid()).bind(at.as_offset_datetime()).execute(&mut **tx).await.map_err(db)?;
@@ -308,6 +309,7 @@ pub(super) async fn insert_execution(
     }
     sqlx::query("INSERT INTO linex.executions(id,organization_id,project_id,task_id,attempt_number,attempt_type,origin,command_id,snapshot_id,settings_revision_id,requested_cli,requested_model,requested_reasoning,created_at,retention_days,settings_number,credential_version_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)")
             .bind(seed.id.as_uuid()).bind(s.org.as_uuid()).bind(s.project.as_uuid()).bind(seed.task_id.as_uuid()).bind(number).bind(seed.attempt_type.as_str()).bind(seed.origin.as_str()).bind(seed.command_id.map(DomainEventId::as_uuid)).bind(seed.snapshot_id.as_uuid()).bind(seed.settings_revision.as_uuid()).bind(seed.requested_cli).bind(seed.requested_model).bind(seed.requested_reasoning).bind(at.as_offset_datetime()).bind(i32::from(seed.retention_days)).bind(seed.settings_number.get()).bind(credential_version).execute(&mut **tx).await.map_err(db)?;
+    super::secrets::insert_pins(tx, s, seed.id, seed.settings_revision, &bindings).await?;
     let initial = ExecutionProjection::initial(at);
     event(
         tx,

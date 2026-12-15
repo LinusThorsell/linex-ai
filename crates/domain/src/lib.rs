@@ -36,6 +36,8 @@ pub use time::{TimestampError, UtcTimestamp};
 pub mod project;
 pub use project::*;
 pub mod project_settings;
-pub use id::{SecretGrantId, SecretVersionId, SettingsRevisionId};
+pub use id::{SecretGrantId, SecretId, SecretVersionId, SettingsRevisionId};
 pub use project_settings::*;
 pub mod workflow;
+
+pub mod secrets;

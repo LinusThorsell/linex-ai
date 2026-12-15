@@ -75,7 +75,9 @@ pub(crate) fn idempotency(
     key_digest.update(operation);
     key_digest.update(b"\0");
     key_digest.update(key.as_bytes());
-    let mut fingerprint_input = Vec::with_capacity(operation.len() + canonical_request.len() + 1);
+    let mut fingerprint_input = zeroize::Zeroizing::new(Vec::with_capacity(
+        operation.len() + canonical_request.len() + 1,
+    ));
     fingerprint_input.extend_from_slice(operation);
     fingerprint_input.push(0);
     fingerprint_input.extend_from_slice(canonical_request);

@@ -34,6 +34,8 @@ pub enum CredentialType {
     CodexChatGpt,
     CodexDeviceChallenge,
     CodexChatGptRefresh,
+    OciRegistrySecret,
+    AgentEnvironmentSecret,
 }
 impl CredentialType {
     #[must_use]
@@ -47,6 +49,8 @@ impl CredentialType {
             Self::CodexChatGpt => "codex_chatgpt",
             Self::CodexDeviceChallenge => "codex_device_challenge",
             Self::CodexChatGptRefresh => "codex_chatgpt_refresh",
+            Self::OciRegistrySecret => "oci_registry_secret",
+            Self::AgentEnvironmentSecret => "agent_environment_secret",
         }
     }
 }

@@ -128,6 +128,15 @@ async fn apply_observation(
             if matches!(
                 locked.status.lifecycle,
                 TaskLifecycle::Queued | TaskLifecycle::RevisionQueued
+            ) && !super::super::secrets::claim_ready(tx, s, candidate.settings_revision).await?
+            {
+                TaskInput::SetScheduling(linex_domain::workflow::TaskScheduling::paused(
+                    linex_domain::workflow::PauseReason::SecretUnavailable,
+                    None,
+                ))
+            } else if matches!(
+                locked.status.lifecycle,
+                TaskLifecycle::Queued | TaskLifecycle::RevisionQueued
             ) && let Some(pause) = super::super::codex_queue::gate(tx, s).await?
             {
                 TaskInput::SetScheduling(queued_scheduling(
@@ -400,6 +409,18 @@ pub(in crate::workflow) async fn begin_observation(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
+    let active = sqlx::query_scalar::<_, bool>(
+        "SELECT lifecycle_state='active' FROM linex.organizations WHERE id=$1 FOR SHARE",
+    )
+    .bind(route.organization.as_uuid())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?;
+    if active != Some(true) {
+        return Err(TenancyFailure::OrganizationSuspended.into());
+    }
+    #[cfg(test)]
+    crate::context::pause_after_organization_lock(route.organization).await;
     let locked_project: Option<i64> = sqlx::query_scalar(
                 "SELECT revision FROM linex.projects WHERE organization_id=$1 AND id=$2 AND ordinary_access FOR UPDATE",
             ).bind(route.organization.as_uuid()).bind(route.project.as_uuid())

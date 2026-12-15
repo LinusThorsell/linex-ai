@@ -20,10 +20,17 @@ const TABLES: &[&str] = &[
     "execution_stage_results",
     "execution_results",
     "execution_corrections",
+    "organization_secrets",
+    "secret_value_versions",
+    "secret_value_envelopes",
+    "project_secret_grants",
+    "settings_secret_context",
+    "settings_secret_references",
+    "execution_secret_pins",
 ];
-const COLUMN_DIGEST: &str = "4fce5234a747ad360edb7e1fbeb8c6659a03714454cc7c65534b684e125f84a70337e3a4c4a3e0fc976779759566c9b0";
-const CONSTRAINT_DIGEST: &str = "8f66cebd9503ba26ecf2f55f8fa4f2f12b0d8ef610602549329a48c12ec75c687c6233e44a61b33d28446e32ddbc09a7";
-const INDEX_DIGEST: &str = "c3ca7ae3564e95ec1bea5b1aa580d334f63e9215ae085ec69fcdbfa00a754e6eb7edd6c511e47897890c4f52da2392c9";
+const COLUMN_DIGEST: &str = "9505f5ed64043ab35bcab3f78e57179bf012751fbdcd093d36a5767d0d7e9d48870ecd39cad24bcc056eb254d4f0a32f";
+const CONSTRAINT_DIGEST: &str = "c51ab1b59b6aa987b6c22f8782969afd303fcef8233f0b1f049ac108c692898109bd9863b94353300363f35e9d4203d9";
+const INDEX_DIGEST: &str = "cd866b7a4b07c274b4cf2f09cf0ba6ec0e1094ac2dd676b695337e529b6a732c36b0d7add4583f199f68cc9beaba4be3";
 
 fn failure() -> PersistenceError {
     PersistenceError::new(PersistenceErrorKind::InsecureStructure)

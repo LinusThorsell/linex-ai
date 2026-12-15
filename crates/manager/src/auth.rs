@@ -18,6 +18,7 @@ use crate::config::SessionConfig;
 
 #[derive(Clone)]
 pub struct AuthState {
+    pub secrets: Option<crate::http::secrets::SecretsApi>,
     pub codex_credentials: Option<crate::http::codex_credentials::CodexApi>,
     pub tasks: Option<crate::http::tasks::TaskApi>,
     pub project_setup: Option<crate::http::project_setup::ProjectSetupState>,
@@ -106,6 +107,7 @@ impl AuthState {
         }
         Ok(Self {
             codex_credentials: None,
+            secrets: None,
             tasks: None,
             project_setup: None,
             project_settings: Some(persistence.clone()),

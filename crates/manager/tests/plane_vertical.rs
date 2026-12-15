@@ -322,10 +322,14 @@ async fn plane_connection_vertical_contract() {
     )
     .unwrap();
     auth.plane_connections = Some(service);
+    auth.secrets = Some(linex_manager::http::secrets::SecretsApi {
+        repository: p.clone(),
+        encryption: encryption.clone(),
+    });
     auth.project_setup = Some(setup_vertical::state(p.clone(), encryption.clone()));
     let app = router_with_auth(
         Arc::new(UnavailableDatabaseProbe),
-        ProxyPolicy::new(vec![]),
+        ProxyPolicy::new(vec!["127.0.0.1/32".parse().unwrap()]),
         Some(auth),
     );
     let owner_cookie = issue(&p, identities[1].user_id, 0x41).await;

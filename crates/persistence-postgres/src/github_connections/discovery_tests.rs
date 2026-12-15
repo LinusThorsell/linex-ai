@@ -280,7 +280,11 @@ async fn postgres_m3_3_1_upgrade_contract() {
     assert!(absent);
     let runtime = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
     migrate(&runtime, &f.migration_url).await;
-    assert_eq!(embedded_migrator().iter().last().unwrap().version, 27);
+    assert!(
+        embedded_migrator()
+            .iter()
+            .any(|migration| migration.version == 27)
+    );
     let existing = GitConnectionRepository::read(f.second.as_ref(), f.authority.clone(), before.id)
         .await
         .unwrap();

@@ -26,6 +26,7 @@ mod pool;
 mod project_catalog;
 mod projects;
 mod rate_limit;
+mod secrets;
 mod session;
 mod settings_catalog;
 mod setup_catalog;

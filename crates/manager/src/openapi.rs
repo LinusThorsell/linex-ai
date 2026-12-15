@@ -112,6 +112,15 @@ use crate::http::{
         ,crate::http::plane_connections::remove_plane_connection
         ,crate::http::plane_connections::request_plane_operation
         ,crate::http::plane_connections::read_plane_operation
+        ,crate::http::secrets::list
+        ,crate::http::secrets::create
+        ,crate::http::secrets::replace
+        ,crate::http::secrets::remove
+        ,crate::http::secrets::versions
+        ,crate::http::secrets::revoke_version
+        ,crate::http::secrets::grants
+        ,crate::http::secrets::grant
+        ,crate::http::secrets::revoke_grant
         ,crate::http::codex_credentials::read
         ,crate::http::codex_credentials::connect_key
         ,crate::http::codex_credentials::remove
@@ -262,6 +271,7 @@ fn add_plane_administration_contract(document: &mut serde_json::Value) {
                 && (p.contains("/connections/plane")
                     || p.contains("/connections/github")
                     || p.contains("/credentials/codex")
+                    || p.contains("/secrets")
                     || (p.contains("/projects") && !p.ends_with("/codex-health"))
                     || (p.contains("/tasks/{task_id}/")
                         && (p.contains("/commands/") || p.contains("/operations/"))))

@@ -477,6 +477,12 @@
         variant="outline">Codex credentials</Button
       >
       <Button
+        href={resolve('/admin/organizations/[organization_id]/secrets', {
+          organization_id: organization.id,
+        })}
+        variant="outline">Secrets</Button
+      >
+      <Button
         href={resolve('/admin/organizations/[organization_id]/projects', {
           organization_id: organization.id,
         })}

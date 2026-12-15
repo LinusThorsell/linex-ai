@@ -58,3 +58,5 @@ pub use tenant_job::{TenantJob, TenantJobScope};
 pub mod project_settings;
 pub mod project_setup;
 pub mod workflow;
+
+pub mod secrets;

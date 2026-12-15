@@ -425,7 +425,6 @@ async fn postgres_m3_6_contract() {
         ProjectReadinessBlocker::PlaneIngestionPending,
         ProjectReadinessBlocker::CodexCredentialPending,
         ProjectReadinessBlocker::MachineSelectionPending,
-        ProjectReadinessBlocker::SecretValidationPending,
     ] {
         assert!(blockers.contains(&blocker));
     }

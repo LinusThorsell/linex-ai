@@ -32,7 +32,7 @@ function generateOpenApi(path) {
   const result = spawnSync(
     'cargo',
     ['run', '--quiet', '--locked', '-p', 'linex-manager', '--', 'openapi'],
-    { cwd: root, encoding: 'utf8' },
+    { cwd: root, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 },
   );
   if (result.status !== 0) {
     throw new Error(`Rust OpenAPI generation failed: ${spawnFailureDetail(result)}`);
