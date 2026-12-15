@@ -288,4 +288,5 @@ pub trait ExecutionSecretRepository: Send + Sync {
     ) -> BoxFuture<'a, Result<Vec<AdmittedSecret>, SecretUseFailure>>;
 }
 
+pub mod environment;
 pub mod oci;

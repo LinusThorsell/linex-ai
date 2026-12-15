@@ -1194,3 +1194,6 @@ async fn race_oci_admission(
         .unwrap_err();
     assert_eq!(denied, SecretUseFailure::SecretUnavailable);
 }
+
+#[path = "environment_use_tests.rs"]
+mod environment_use;

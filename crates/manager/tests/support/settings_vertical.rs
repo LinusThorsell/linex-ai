@@ -1,5 +1,6 @@
 //! Real HTTP/session/CSRF/RBAC/PostgreSQL/Bash settings contract.
 use super::{Router, StatusCode, Value, json, request, request_headers};
+use base64::{Engine as _, engine::general_purpose};
 use linex_domain::OrganizationId;
 use tower::ServiceExt as _;
 #[allow(
@@ -446,6 +447,12 @@ async fn secret_round_trip(
     admin: &str,
 ) -> (Value, Value) {
     const CANARY: &str = "synthetic-http-project-secret-only-once";
+    let encoded = general_purpose::STANDARD.encode(CANARY);
+    let assert_metadata_only = |value: &Value| {
+        let payload = value.to_string();
+        assert!(!payload.contains(CANARY));
+        assert!(!payload.contains(&encoded));
+    };
     let collection = format!("/api/v1/organizations/{org}/secrets");
     let tls = ("Forwarded", "for=192.0.2.77;proto=https");
     let key = ("Idempotency-Key", "synthetic-http-secret-create-1");
@@ -468,7 +475,7 @@ async fn secret_round_trip(
     .await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(headers["etag"], "\"rev-1\"");
-    assert!(!secret.to_string().contains(CANARY));
+    assert_metadata_only(&secret);
     assert_eq!(
         request(app, "POST", &collection, owner, Some(body), &[tls, key]).await,
         (StatusCode::CREATED, secret.clone())
@@ -478,6 +485,7 @@ async fn secret_round_trip(
         &[tls,key]).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(error["error"]["code"], "idempotency_key_reused");
+    assert_metadata_only(&error);
     let admin_collection = format!("/api/v1/admin/organizations/{org}/secrets");
     assert_eq!(
         request(app, "GET", &admin_collection, admin, None, &[])
@@ -505,7 +513,7 @@ async fn secret_round_trip(
     let (status, history) = request(app, "GET", &version, owner, None, &[]).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(history["items"][0]["id"], secret["current_version_id"]);
-    assert!(!history.to_string().contains(CANARY));
+    assert_metadata_only(&history);
     let path = format!("/api/v1/organizations/{org}/projects/{project}/secret-grants");
     let (status, grant) = request(
         app,
@@ -518,7 +526,7 @@ async fn secret_round_trip(
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
-    assert!(!grant.to_string().contains(CANARY));
+    assert_metadata_only(&grant);
     (secret, grant["id"].clone())
 }
 

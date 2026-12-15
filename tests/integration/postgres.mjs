@@ -22,7 +22,7 @@ const contractShards = {
   'ingestion-delivery': ['3_6_ingestion_delivery'],
   'ingestion-lifecycle': ['3_6_ingestion_lifecycle'],
   refresh: ['3_6_refresh'],
-  credentials: ['5_3', '5_3_upgrade', '5_4', '5_4_upgrade', '5_5'],
+  credentials: ['5_3', '5_3_upgrade', '5_4', '5_4_upgrade', '5_5', '5_6'],
   workflow: ['4_1', '4_3', '4_4'],
   'workflow-http': ['4_5', '4_6'],
 };
@@ -49,6 +49,8 @@ canaries.push(
   'synthetic-refresh-material-a-canary',
   'synthetic-refresh-material-b-canary',
   'synthetic-project-secret-rotation-canary',
+  'synthetic-stage-secondary-canary',
+  'synthetic-stage-replacement-canary',
   'synthetic-http-project-secret-only-once',
   'synthetic-http-registry-password-once',
   'synthetic-check-credential-NH83',

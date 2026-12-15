@@ -97,3 +97,48 @@ configuration and the agent's Docker credential store.
 | Populated forward upgrade, frozen history, forced RLS, and catalog integrity                                    | `postgres_m5_4_upgrade_contract` and the schema startup contract                                                                                                                                            | `make lint`, `make test-integration`, `make compose-smoke`       |
 | Write-only API, CSRF, trusted TLS, reasoned administration, identity, and supported HTTP aliases                | `secret_values_are_write_only_in_generated_operations`, `plane_connection_vertical_contract`                                                                                                                | `make test-unit`, `make test-integration`, `make generate-check` |
 | Secret entry, keyboard operation, stage warnings, and delayed tenant responses                                  | `organization-secrets.spec.ts`, `project-settings.spec.ts`                                                                                                                                                  | `make test-e2e`                                                  |
+
+## Stage environment delivery
+
+Each start obtains a fresh admission for bootstrap, Codex, app start,
+validation or app stop. Unselected stages get an empty secret batch. The
+Manager uses immutable version pins, and the admission transaction serializes
+against revocation. A required revoked or unavailable binding denies the
+whole stage with `secret_unavailable`. Review the project's approved grants
+and pinned versions to recover. Queued work has the same pause reason.
+A process already given a value may finish under the execution policy.
+
+The Supervisor confirms the assignment, fence and stage, then spawns the
+unprivileged child with an explicit baseline and only that stage's bindings.
+A selected name overrides the corresponding baseline variable. There is no
+secret interpolation, prompt or stdin insertion, parent environment update,
+project file, public response or object key. The audit records admission
+metadata, and successful spawn yields a distinct local launch receipt.
+Unsupported launch configurations and OS environment limits produce safe
+setup feedback. The worker route remains disabled pending the M6.4 verifier
+for both worker proofs. See [ADR-0042](../adr/0042-stage-environment-and-output-boundary.md).
+
+The execution retains redaction patterns for all admitted stages until
+teardown. Linex renders detected values as `[REDACTED: <name>]`. It recognizes
+raw UTF-8, padded and unpadded standard and URL-safe Base64, upper- and
+lowercase hex, fully percent-encoded strings, URI-component and form
+percent encoding, and JSON string escaping. The earliest match takes
+precedence. At that byte, the longest match wins and aliases with the
+same representation use the lexicographically smallest name. Empty values
+are delivered as empty variables and do not produce patterns.
+
+The process helper captures stdout and stderr independently, joining reads
+before sanitizing either stream. It suppresses streams and text fields over
+1 MiB, invalid UTF-8, or output exceeding the redaction work limit. A
+replacement that would publish a known pattern also suppresses the entire
+field. The redactor retains at most 32 MiB of distinct pattern bytes per
+execution. The Supervisor refuses a new stage when it cannot register its
+patterns. Sensitive artifact source paths are rejected. The caller must
+discard suppressed content and use only the typed reason. M7.5 owns the
+durable output pipeline, path containment, and opaque object keys.
+
+Repository code, Codex and their descendants can read, copy or exfiltrate
+values given to them. Redaction protects only recognized values and encodings
+in text handled by Linex. Arbitrary transformations, fragments split across
+independent streams or fields, binary content and output outside Linex fall
+outside this protection.

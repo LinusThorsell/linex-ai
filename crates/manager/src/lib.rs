@@ -13,3 +13,6 @@ pub mod shutdown;
 pub mod telemetry;
 
 pub mod oci;
+
+#[cfg(unix)]
+pub mod stage_environment;
