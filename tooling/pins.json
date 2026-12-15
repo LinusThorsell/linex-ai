@@ -112,6 +112,24 @@
     }
   },
   "rustDependencies": {
+    "flate2": {
+      "version": "1.1.11",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-lang/flate2-rs",
+      "defaultFeatures": false,
+      "features": ["rust_backend"],
+      "crates": ["linex-manager"],
+      "kind": "normal"
+    },
+    "tar": {
+      "version": "0.4.47",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/composefs/tar-rs",
+      "defaultFeatures": false,
+      "features": [],
+      "crates": ["linex-manager"],
+      "kind": "normal"
+    },
     "futures-util": {
       "version": "0.3.34",
       "license": "MIT OR Apache-2.0",

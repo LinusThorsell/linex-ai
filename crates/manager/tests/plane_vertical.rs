@@ -19,10 +19,12 @@ use linex_application::{
         ProviderPage, ProviderResult, RateObservation, ResourceScope, TicketDiscoveryProvider,
         TicketRequestAccess,
     },
+    secrets::oci::{OciFailure, OciRegistryCheck, RegistryCredential},
 };
 use linex_domain::{
     CorrelationId, DisplayName, GitHubLogin, GitHubUserId, MembershipId, NormalizedEmail,
     OrganizationId, OrganizationName, SessionId, UserId, VerifiedEmail, VerifiedEmailSnapshot,
+    secrets::RegistryRepository,
 };
 use linex_manager::{
     auth::{AuthState, OsSecureRandom, hash_secret},
@@ -53,6 +55,30 @@ use std::{
 use tower::ServiceExt as _;
 
 const CANARY: &str = "synthetic-plane-vertical-key-canary";
+struct FixtureRegistry;
+
+impl OciRegistryCheck for FixtureRegistry {
+    fn check<'a>(
+        &'a self,
+        target: &'a RegistryRepository,
+        credential: RegistryCredential,
+    ) -> BoxFuture<'a, Result<(), OciFailure>> {
+        Box::pin(async move {
+            let matched = credential.fields().is_some_and(|(username, password)| {
+                username == "synthetic-registry-user"
+                    && password == "synthetic-http-registry-password-once"
+            });
+            if target.hostname() == "registry.acme.com"
+                && target.repository() == "team/release"
+                && matched
+            {
+                Ok(())
+            } else {
+                Err(OciFailure::Denied)
+            }
+        })
+    }
+}
 #[path = "support/project_vertical.rs"]
 mod project_vertical;
 #[path = "support/settings_vertical.rs"]
@@ -325,6 +351,8 @@ async fn plane_connection_vertical_contract() {
     auth.secrets = Some(linex_manager::http::secrets::SecretsApi {
         repository: p.clone(),
         encryption: encryption.clone(),
+        oci_checks: p.clone(),
+        registry: Arc::new(FixtureRegistry),
     });
     auth.project_setup = Some(setup_vertical::state(p.clone(), encryption.clone()));
     let app = router_with_auth(

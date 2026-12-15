@@ -158,3 +158,77 @@ test('delayed registry reads and writes stay scoped when switching organizations
   await expect(page.getByText('Secret saved.', { exact: true })).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText(canary);
 });
+
+test('OCI checks require explicit scope and discard delayed results after a tenant switch', async ({
+  page,
+}) => {
+  await setup(page);
+  const registry = { ...metadata, kind: 'oci_registry' };
+  const path = `${api()}/${secretId}/versions/${versionId}/test`;
+  let checks = 0;
+  let release!: () => void;
+  let finished!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const replySent = new Promise<void>((resolve) => {
+    finished = resolve;
+  });
+  await page.route(api(), (route) => {
+    if (route.request().method() === 'GET')
+      return json(route, { items: [registry], next_cursor: null });
+    return route.fallback();
+  });
+  await page.route(path, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    checks += 1;
+    expect(route.request().headers()['if-match']).toBe('"rev-1"');
+    expect(route.request().postDataJSON()).toEqual({
+      hostname: 'registry.acme.com',
+      repository: 'team/private',
+    });
+    if (checks === 2) await paused;
+    await json(route, {
+      version_id: versionId,
+      hostname: 'registry.acme.com',
+      repository: 'team/private',
+      health: checks === 2 ? 'denied' : 'healthy',
+      checked_at: date,
+    });
+    if (checks === 2) finished();
+  });
+
+  await page.goto(`/organizations/${org}/secrets`);
+  await page
+    .getByRole('button', { name: /Check credential for Deployment integration/ })
+    .press('Enter');
+  expect(checks).toBe(0);
+  await expect(page.getByLabel('Registry hostname', { exact: true })).toBeFocused();
+  await page.keyboard.type('registry.acme.com');
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel('Registry repository', { exact: true })).toBeFocused();
+  await page.keyboard.type('team/private');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Run check' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(
+    page.getByText('Authenticated repository read succeeded.', { exact: false }),
+  ).toBeVisible();
+  expect(checks).toBe(1);
+  const accessibility = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+
+  const delayed = page.waitForRequest(
+    (request) => request.url() === path && request.method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Run check' }).press('Enter');
+  await delayed;
+  await page.getByRole('combobox', { name: 'Organization', exact: true }).selectOption(other);
+  await expect(page.getByText('No secrets have been created.')).toBeVisible();
+  release();
+  await replySent;
+  await expect(page.getByText('The registry denied the credential.')).toHaveCount(0);
+  await expect(page.getByLabel('Registry hostname')).toHaveCount(0);
+});

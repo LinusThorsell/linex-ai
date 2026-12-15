@@ -15,41 +15,42 @@ The walking skeleton uses `make test-walking-skeleton`.
 
 ## PostgreSQL and Manager
 
-| Job                           | Case                                    | What it proves                                                                                                                                     |
-| ----------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Schema                        | Startup and migration harness           | Empty and upgraded databases, readiness and liveness, safe role configuration, TLS, frozen history, and query plans on a real server               |
-| Schema                        | M2.2                                    | All supported migration prefixes, incompatible or corrupt history, migrator concurrency, and OAuth/session persistence                             |
-| Schema                        | M2.3                                    | Organization membership, audit, idempotency, cursor and revision handling, and final-Owner protection                                              |
-| Schema                        | M2.4                                    | Project role changes and concurrent membership, promotion, and suspension                                                                          |
-| Schema                        | M2.5                                    | Catalog grants and policies plus runtime-role RLS and isolation                                                                                    |
-| Plane                         | M3.2                                    | Plane credential and operation persistence, stale completion ordering, lease fencing, and revocation                                               |
-| Plane admission               | M3.2 admission                          | Concurrent rate reservations, stale throttling observations, and replica restart                                                                   |
-| Plane recovery                | M3.2 recovery                           | Abandoned-check recovery, stale lease rejection, and workspace-scoped health                                                                       |
-| Plane plans                   | M3.2 query plans                        | Bounded connection, health, and limiter queries with representative data under the runtime role                                                    |
-| Providers                     | M3.3                                    | GitHub installation, repository, authorization, and operation persistence                                                                          |
-| Providers                     | M5.1                                    | Concurrent key rotation, retirement, retained references, and scoped access                                                                        |
-| GitHub installation discovery | M3.3.1                                  | Runtime-role scope, installation selection, stale completion and claims                                                                            |
-| GitHub installation discovery | M3.3.1 upgrade                          | Migration 27 preserves existing authorization state and enables discovery                                                                          |
-| GitHub installation discovery | Manager HTTP                            | Consent completion, candidate selection, replay safety, and session authorization                                                                  |
-| Projects                      | M3.4                                    | Project mappings, lifecycle, deletion and recovery, and access                                                                                     |
-| Projects                      | M3.5                                    | Immutable settings revisions, conflicts, and inheritance                                                                                           |
-| Setup                         | M3.6                                    | Setup, webhook verification, concurrent reconciliation, and recovery                                                                               |
-| Ingestion delivery            | M3.6 ingestion delivery                 | Signed intake, object-write failure and replay, competing consumers, lease fencing, audit rollback, tenant isolation, and raw retention            |
-| Ingestion lifecycle           | M3.6 ingestion lifecycle                | Out-of-order events, eligibility, cancellation, suspension, browser proof renewal, and monitoring after setup changes                              |
-| Browser refresh               | M3.6 refresh                            | Three Manager HTTP refresh scenarios across independent pools using a fresh setup observation                                                      |
-| Credentials                   | M5.3                                    | Pinned credential checkout, refresh conflicts and generations, queue throttling, and isolation across executions                                   |
-| Credentials                   | M5.3 upgrade                            | Migration 26 preserves the active credential and leaves existing executions unpinned                                                               |
-| Credentials                   | M5.4                                    | Two-pool secret registry, settings and execution pins, key rotation, revoked use and queue reconciliation                                          |
-| Credentials                   | M5.4 upgrade                            | Migration 28 preserves preexisting settings and executions and keeps unresolved references ineligible                                              |
-| Workflow                      | M4.1                                    | Execution persistence, immutable records, assignment identities, and scoped references                                                             |
-| Workflow                      | M4.3                                    | Transactional state transitions, revisions, and task and execution fencing                                                                         |
-| Workflow                      | M4.4                                    | Durable jobs, retry and lease behavior, competing claims, and stale fences                                                                         |
-| Workflow HTTP                 | M4.5                                    | Outbox intent and effect reconciliation, provider state, and HTTP completion health                                                                |
-| Workflow HTTP                 | M4.6                                    | Task queries, ordering, Viewer-safe projections, HTTP command and removal paths, and isolation                                                     |
-| Plane vertical                | Plane connection                        | Real HTTP session, authorization, connection operations, and persisted credential confidentiality                                                  |
-| GitHub vertical               | GitHub connection                       | OAuth callback, repository and admin operations, Plane ingestion, and task reads through Manager                                                   |
-| Key vertical                  | Credential connection and key lifecycle | Codex API-key and device-login scoping and leases, key rotation across retained envelope families and pins, and a plaintext scan of persisted rows |
-| Walking skeleton              | Fake-backed lifecycle                   | Signed ingress through durable jobs, verification, review and merge, and Plane outbox completion, with production fake rejection                   |
+| Job                           | Case                                    | What it proves                                                                                                                                                   |
+| ----------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Schema                        | Startup and migration harness           | Empty and upgraded databases, readiness and liveness, safe role configuration, TLS, frozen history, and query plans on a real server                             |
+| Schema                        | M2.2                                    | All supported migration prefixes, incompatible or corrupt history, migrator concurrency, and OAuth/session persistence                                           |
+| Schema                        | M2.3                                    | Organization membership, audit, idempotency, cursor and revision handling, and final-Owner protection                                                            |
+| Schema                        | M2.4                                    | Project role changes and concurrent membership, promotion, and suspension                                                                                        |
+| Schema                        | M2.5                                    | Catalog grants and policies plus runtime-role RLS and isolation                                                                                                  |
+| Plane                         | M3.2                                    | Plane credential and operation persistence, stale completion ordering, lease fencing, and revocation                                                             |
+| Plane admission               | M3.2 admission                          | Concurrent rate reservations, stale throttling observations, and replica restart                                                                                 |
+| Plane recovery                | M3.2 recovery                           | Abandoned-check recovery, stale lease rejection, and workspace-scoped health                                                                                     |
+| Plane plans                   | M3.2 query plans                        | Bounded connection, health, and limiter queries with representative data under the runtime role                                                                  |
+| Providers                     | M3.3                                    | GitHub installation, repository, authorization, and operation persistence                                                                                        |
+| Providers                     | M5.1                                    | Concurrent key rotation, retirement, retained references, and scoped access                                                                                      |
+| GitHub installation discovery | M3.3.1                                  | Runtime-role scope, installation selection, stale completion and claims                                                                                          |
+| GitHub installation discovery | M3.3.1 upgrade                          | Migration 27 preserves existing authorization state and enables discovery                                                                                        |
+| GitHub installation discovery | Manager HTTP                            | Consent completion, candidate selection, replay safety, and session authorization                                                                                |
+| Projects                      | M3.4                                    | Project mappings, lifecycle, deletion and recovery, and access                                                                                                   |
+| Projects                      | M3.5                                    | Immutable settings revisions, conflicts, and inheritance                                                                                                         |
+| Setup                         | M3.6                                    | Setup, webhook verification, concurrent reconciliation, and recovery                                                                                             |
+| Ingestion delivery            | M3.6 ingestion delivery                 | Signed intake, object-write failure and replay, competing consumers, lease fencing, audit rollback, tenant isolation, and raw retention                          |
+| Ingestion lifecycle           | M3.6 ingestion lifecycle                | Out-of-order events, eligibility, cancellation, suspension, browser proof renewal, and monitoring after setup changes                                            |
+| Browser refresh               | M3.6 refresh                            | Three Manager HTTP refresh scenarios across independent pools using a fresh setup observation                                                                    |
+| Credentials                   | M5.3                                    | Pinned credential checkout, refresh conflicts and generations, queue throttling, and isolation across executions                                                 |
+| Credentials                   | M5.3 upgrade                            | Migration 26 preserves the active credential and leaves existing executions unpinned                                                                             |
+| Credentials                   | M5.4                                    | Two-pool secret registry, settings and execution pins, key rotation, revoked use and queue reconciliation                                                        |
+| Credentials                   | M5.4 upgrade                            | Migration 28 preserves preexisting settings and executions and keeps unresolved references ineligible                                                            |
+| Credentials                   | M5.5                                    | Populated migration 29 upgrade, Owner-approved target, delayed authority and version fences, exact namespace match, and two-pool OCI admission versus revocation |
+| Workflow                      | M4.1                                    | Execution persistence, immutable records, assignment identities, and scoped references                                                                           |
+| Workflow                      | M4.3                                    | Transactional state transitions, revisions, and task and execution fencing                                                                                       |
+| Workflow                      | M4.4                                    | Durable jobs, retry and lease behavior, competing claims, and stale fences                                                                                       |
+| Workflow HTTP                 | M4.5                                    | Outbox intent and effect reconciliation, provider state, and HTTP completion health                                                                              |
+| Workflow HTTP                 | M4.6                                    | Task queries, ordering, Viewer-safe projections, HTTP command and removal paths, and isolation                                                                   |
+| Plane vertical                | Plane connection                        | Real HTTP session, authorization, connection operations, and persisted credential confidentiality                                                                |
+| GitHub vertical               | GitHub connection                       | OAuth callback, repository and admin operations, Plane ingestion, and task reads through Manager                                                                 |
+| Key vertical                  | Credential connection and key lifecycle | Codex API-key and device-login scoping and leases, key rotation across retained envelope families and pins, and a plaintext scan of persisted rows               |
+| Walking skeleton              | Fake-backed lifecycle                   | Signed ingress through durable jobs, verification, review and merge, and Plane outbox completion, with production fake rejection                                 |
 
 The migration harness and M2.2 overlap on clean installation. The harness
 also verifies the deployed command, process readiness, and runtime role.
@@ -97,3 +98,8 @@ Run all browser tests with `nix-shell --run 'make test-e2e'`. Set
 `PLAYWRIGHT_TEST_SHARD=1/3`, `2/3`, or `3/3` in the Nix shell to match one CI
 job. The matrix aims for less than ten minutes per job, including
 runner setup and builds.
+
+The isolated TLS registry and disposable rootless Docker contract is opt-in.
+Run `nix-shell --run 'node tests/contract/oci/rootless.mjs'` on Linux with
+Docker, user namespaces, and a local daemon that can start the nested test
+runtime. The fixture uses synthetic TLS and credential material.

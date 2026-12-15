@@ -548,6 +548,8 @@ fn authentication_state(
                 auth.secrets = Some(linex_manager::http::secrets::SecretsApi {
                     repository: persistence.clone(),
                     encryption: keyring.clone(),
+                    oci_checks: persistence.clone(),
+                    registry: Arc::new(linex_manager::oci::RegistryClient),
                 });
                 auth.codex_credentials = Some(codex_api(
                     config,

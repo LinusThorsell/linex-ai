@@ -857,3 +857,340 @@ async fn race_claim_with_revocation(
     let (claim, ()) = tokio::join!(claim, revoke);
     assert_eq!(applied(claim).lifecycle, TaskLifecycle::Provisioning);
 }
+
+fn oci_value(keys: &Key<'_>, f: &Fixture, secret: SecretId) -> EncryptedSecretValue {
+    let username = ProtocolSecret::new(b"fixture".to_vec());
+    let password = ProtocolSecret::new(b"synthetic-check-credential-NH83".to_vec());
+    let value = SecretValue::registry(&username, &password).unwrap();
+    EncryptedSecretValue::seal(keys, f.owner.organization_id(), secret, &value).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires disposable PostgreSQL 18.6"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one migrated fixture exercises the complete check lifecycle"
+)]
+async fn postgres_m5_5_contract() {
+    use linex_application::secrets::oci::{OciCheck, OciCheckRepository};
+    use linex_domain::secrets::RegistryRepository;
+
+    let mut f = fixture_through(Some(28)).await;
+    let owner = ConnectionAuthority::Owner(f.owner);
+    let key_fixture = KeyFixture::default();
+    let keys = Key {
+        fixture: &key_fixture,
+        write: OLD,
+    };
+    let secret = SecretId::generate();
+    let created = f
+        .first
+        .create_secret(
+            owner.clone(),
+            CreateSecret {
+                display_name: "Synthetic OCI registry credential".into(),
+                value: oci_value(&keys, &f, secret),
+                idempotency: test_idempotency(98),
+            },
+        )
+        .await
+        .unwrap();
+    let runtime = required_test_url("LINEX_TEST_DATABASE_RUNTIME_URL");
+    migrate(&runtime, &f.migration).await;
+
+    let mut request = OciCheck {
+        secret,
+        version: created.current_version_id.unwrap(),
+        revision: Revision::new(created.revision).unwrap(),
+        target: RegistryRepository::parse("registry.oci-broker.dev", "team/private").unwrap(),
+    };
+    let admin = ConnectionAuthority::Administrator {
+        context: f.scoped_admin,
+        reason: AdministrativeReason::new("Verify owner-approved registry target").unwrap(),
+    };
+    assert!(matches!(
+        f.first.admit_oci_check(&admin, &request, &keys).await,
+        Err(TenancyFailure::Forbidden)
+    ));
+    let foreign = ConnectionAuthority::Owner(f.other);
+    assert!(matches!(
+        f.second.admit_oci_check(&foreign, &request, &keys).await,
+        Err(TenancyFailure::NotFound)
+    ));
+    let admitted = f
+        .first
+        .admit_oci_check(&owner, &request, &keys)
+        .await
+        .unwrap();
+    assert!(
+        admitted
+            .credential
+            .fields()
+            .is_some_and(|(username, _)| username == "fixture")
+    );
+    let admin_admitted = f
+        .second
+        .admit_oci_check(&admin, &request, &keys)
+        .await
+        .unwrap();
+    let observation = f
+        .first
+        .finish_oci_check(&admin, request.clone(), admin_admitted.fence, Ok(()))
+        .await
+        .unwrap();
+    assert!(observation.result.is_ok());
+
+    let other_target = OciCheck {
+        target: RegistryRepository::parse("registry.oci-broker.dev", "team/another").unwrap(),
+        ..request.clone()
+    };
+    assert!(matches!(
+        f.second.admit_oci_check(&admin, &other_target, &keys).await,
+        Err(TenancyFailure::Forbidden)
+    ));
+    f.second
+        .admit_oci_check(&owner, &other_target, &keys)
+        .await
+        .unwrap();
+    f.second
+        .admit_oci_check(&owner, &request, &keys)
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.first
+            .finish_oci_check(&owner, request.clone(), admitted.fence, Ok(()))
+            .await,
+        Err(TenancyFailure::RevisionConflict)
+    ));
+
+    let old = f
+        .first
+        .admit_oci_check(&owner, &request, &keys)
+        .await
+        .unwrap();
+    let replaced = f
+        .second
+        .change_secret(
+            owner.clone(),
+            secret,
+            request.revision,
+            SecretChange::Replace(oci_value(&keys, &f, secret)),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.first
+            .finish_oci_check(&owner, request.clone(), old.fence, Ok(()))
+            .await,
+        Err(TenancyFailure::RevisionConflict)
+    ));
+    request.revision = Revision::new(replaced.revision).unwrap();
+    request.version = replaced.current_version_id.unwrap();
+    assert!(matches!(
+        f.second.admit_oci_check(&admin, &request, &keys).await,
+        Err(TenancyFailure::Forbidden)
+    ));
+    oci_check_fences_owner_role_changes(&f, &owner, &request, &keys).await;
+    let pending = f
+        .first
+        .admit_oci_check(&owner, &request, &keys)
+        .await
+        .unwrap();
+
+    race_oci_admission(&mut f, &owner, &request, &keys).await;
+    assert!(matches!(
+        f.first
+            .finish_oci_check(&owner, request, pending.fence, Ok(()))
+            .await,
+        Err(TenancyFailure::RevisionConflict)
+    ));
+}
+
+async fn oci_check_fences_owner_role_changes(
+    f: &Fixture,
+    owner: &ConnectionAuthority,
+    check: &linex_application::secrets::oci::OciCheck,
+    keys: &Key<'_>,
+) {
+    use linex_application::secrets::oci::OciCheckRepository;
+
+    f.first
+        .add_membership_as_owner(
+            f.owner,
+            AddMembershipCommand {
+                membership_id: MembershipId::generate(),
+                email: NormalizedEmail::new("w-member@example.invalid").unwrap(),
+                role: OrganizationRole::Owner,
+                idempotency: test_idempotency(100),
+            },
+        )
+        .await
+        .unwrap();
+    let admitted = f.first.admit_oci_check(owner, check, keys).await.unwrap();
+    let reason = AdministrativeReason::new("Exercise delayed OCI check authorization").unwrap();
+    let revision = Revision::new(admitted.fence.owner_membership_revision.unwrap()).unwrap();
+    let downgraded = f
+        .second
+        .change_membership_as_admin(
+            f.scoped_admin,
+            &reason,
+            f.owner.membership_id(),
+            revision,
+            OrganizationRole::Member,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.first
+            .finish_oci_check(owner, check.clone(), admitted.fence, Ok(()))
+            .await,
+        Err(TenancyFailure::Forbidden)
+    ));
+    f.second
+        .change_membership_as_admin(
+            f.scoped_admin,
+            &reason,
+            f.owner.membership_id(),
+            downgraded.revision,
+            OrganizationRole::Owner,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.first
+            .finish_oci_check(owner, check.clone(), admitted.fence, Ok(()))
+            .await,
+        Err(TenancyFailure::RevisionConflict)
+    ));
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "the same immutable pin passes scope and two-pool race checks"
+)]
+async fn race_oci_admission(
+    f: &mut Fixture,
+    owner: &ConnectionAuthority,
+    check: &linex_application::secrets::oci::OciCheck,
+    keys: &Key<'_>,
+) {
+    use std::time::Duration;
+
+    let project = f.grant.scope().project_id().unwrap();
+    let grant = f
+        .first
+        .create_grant(
+            owner.clone(),
+            CreateGrant {
+                project,
+                secret: check.secret,
+                scope: GrantScope::OciRegistry {
+                    hostname: "registry.oci-broker.dev".into(),
+                    namespace_prefix: "team/private".into(),
+                },
+                idempotency: test_idempotency(99),
+            },
+        )
+        .await
+        .unwrap();
+    let current = f.first.current(f.config).await.unwrap();
+    let mut requested = current.head.unwrap().requested;
+    requested.secrets.push(SecretReference {
+        grant_id: grant.id,
+        version_id: check.version,
+        environment_name: None,
+        stages: vec![],
+    });
+    let accepted = f
+        .first
+        .replace(
+            f.config,
+            ReplaceProjectSettings {
+                expected_project_revision: current.project_revision,
+                expected_settings_number: Some(f.number),
+                requested,
+            },
+        )
+        .await
+        .unwrap();
+    f.settings = accepted.id;
+    f.number = accepted.number;
+    set_test_project_lifecycle(f, project, "enabled").await;
+    let (assignment, _) = assign(f, "oci-admission-revocation").await;
+    let request = |hostname, repository| SecretUse::Registry {
+        grant: grant.id,
+        hostname,
+        repository,
+    };
+    for (hostname, repository) in [
+        ("registry.oci-broker.dev.evil.org", "team/private"),
+        ("registry.oci-broker.dev", "team/private-extra"),
+    ] {
+        let denied = f
+            .first
+            .admit_secret_use(assignment, request(hostname, repository), keys)
+            .await
+            .unwrap_err();
+        assert_eq!(denied, SecretUseFailure::SecretUnavailable);
+    }
+    for stale in [
+        ExecutionCredentialScope {
+            fence: assignment.fence + 1,
+            ..assignment
+        },
+        ExecutionCredentialScope {
+            assignment: DomainEventId::generate(),
+            ..assignment
+        },
+    ] {
+        let denied = f
+            .second
+            .admit_secret_use(
+                stale,
+                request("registry.oci-broker.dev", "team/private"),
+                keys,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(denied, SecretUseFailure::AssignmentUnavailable);
+    }
+    let (entered, release) =
+        crate::context::install_organization_lock_barrier(f.owner.organization_id());
+    let admission = f.first.admit_secret_use(
+        assignment,
+        request("registry.oci-broker.dev", "team/private/child"),
+        keys,
+    );
+    let revoke = async {
+        tokio::time::timeout(Duration::from_secs(5), entered.wait())
+            .await
+            .unwrap();
+        let write = f.second.change_secret(
+            owner.clone(),
+            check.secret,
+            check.revision,
+            SecretChange::RevokeVersion(check.version),
+        );
+        tokio::pin!(write);
+        let pending = tokio::time::timeout(Duration::from_millis(100), &mut write).await;
+        release.wait().await;
+        assert!(
+            pending.is_err(),
+            "revocation must wait for the in-flight admission"
+        );
+        write.await.unwrap();
+    };
+    let (admitted, ()) = tokio::join!(admission, revoke);
+    let admitted = admitted.unwrap();
+    assert_eq!(admitted[0].version, check.version);
+    let denied = f
+        .second
+        .admit_secret_use(
+            assignment,
+            request("registry.oci-broker.dev", "team/private"),
+            keys,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(denied, SecretUseFailure::SecretUnavailable);
+}

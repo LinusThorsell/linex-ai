@@ -98,8 +98,21 @@ test('fixed M2R.1 policy remains immutable while generated evidence includes lat
   assert.equal(observations.routine_definitions.length, 15);
   assert.equal(observations.trigger_definitions.length, 0);
   assert.equal(observations.rust_call_sites.length, 0);
-  assert.equal(observations.rls_policy_references.length, 289);
-  assert.equal(observations.final_rls_policies.length, 282);
+  assert.equal(observations.rls_policy_references.length, 292);
+  assert.equal(observations.final_rls_policies.length, 285);
+  assert.deepEqual(
+    observations.final_rls_policies
+      .filter(({ table }) => table === 'linex.secret_oci_check_targets')
+      .map(({ name }) => name)
+      .sort(),
+    ['secret_oci_check_targets_owner', 'secret_oci_check_targets_read'],
+  );
+  assert.ok(
+    observations.final_rls_policies.some(
+      ({ table, name }) =>
+        table === 'linex.secret_value_envelopes' && name === 'secret_value_envelopes_oci_check',
+    ),
+  );
   assert.deepEqual(
     observations.final_rls_policies
       .filter(({ table }) => table === 'linex.codex_refresh_current')
